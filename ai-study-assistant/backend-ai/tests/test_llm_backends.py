@@ -237,3 +237,134 @@ def test_vllm_backend_without_cuda_degrades_gracefully(monkeypatch):
     assert "not ready" in engine.generate_rag_response(prompt="q", system_prompt="s")
     with pytest.raises(RuntimeError):
         engine.generate_structured_output(prompt="p", schema_class=_Schema)
+
+
+# --- Speculative decoding -------------------------------------------------------------------------------------
+
+def test_speculative_kwargs_disabled_for_none_and_unknown_method():
+    assert llm_module.build_speculative_kwargs("none", 5, 4, "", "0.9.1") == {}
+    assert llm_module.build_speculative_kwargs("", 5, 4, "", "0.9.1") == {}
+    assert llm_module.build_speculative_kwargs("medusa", 5, 4, "", "0.9.1") == {}
+
+
+def test_speculative_kwargs_draft_without_model_warns_and_returns_empty(caplog):
+    with caplog.at_level("WARNING", logger=llm_module.logger.name):
+        assert llm_module.build_speculative_kwargs("draft", 5, 4, "  ", "0.9.1") == {}
+    assert any("DRAFT_MODEL" in r.getMessage() for r in caplog.records)
+
+
+def test_speculative_kwargs_legacy_vllm_below_0_7():
+    assert llm_module.build_speculative_kwargs("ngram", 5, 4, "", "0.6.2") == {
+        "speculative_model": "[ngram]",
+        "num_speculative_tokens": 5,
+        "ngram_prompt_lookup_max": 4,
+        "use_v2_block_manager": True,
+    }
+    assert llm_module.build_speculative_kwargs("draft", 3, 4, "Qwen/Qwen2.5-0.5B-Instruct", "0.6.6") == {
+        "speculative_model": "Qwen/Qwen2.5-0.5B-Instruct",
+        "num_speculative_tokens": 3,
+        "use_v2_block_manager": True,
+    }
+
+
+def test_speculative_kwargs_modern_vllm_uses_speculative_config():
+    assert llm_module.build_speculative_kwargs("ngram", 5, 4, "", "0.7.0") == {
+        "speculative_config": {"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 4}
+    }
+    assert llm_module.build_speculative_kwargs("draft", 3, 4, "tiny/draft", "0.10.2") == {
+        "speculative_config": {"method": "draft_model", "num_speculative_tokens": 3, "model": "tiny/draft"}
+    }
+    # Unknown version -> treated as a recent release.
+    assert "speculative_config" in llm_module.build_speculative_kwargs("ngram", 5, 4, "", None)
+
+
+def _vllm_engine_with(monkeypatch, fake_llm_cls):
+    import sys
+
+    monkeypatch.setattr(settings, "llm_backend", "vllm")
+    monkeypatch.setattr(sys.modules["torch"].cuda, "is_available", staticmethod(lambda: True))
+    monkeypatch.setattr(sys.modules["vllm"], "LLM", fake_llm_cls)
+    monkeypatch.setattr(llm_module, "_installed_vllm_version", lambda: "0.6.2")
+    return LLMEngineManager()
+
+
+def test_vllm_defaults_pass_no_speculative_quantization_or_dtype(monkeypatch):
+    calls = []
+
+    class FakeLLM:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    engine = _vllm_engine_with(monkeypatch, FakeLLM)
+
+    assert isinstance(engine.llm, FakeLLM) and len(calls) == 1
+    assert calls[0]["max_model_len"] == settings.llm_max_model_len == 4096
+    assert not {"quantization", "dtype", "speculative_model", "speculative_config"} & set(calls[0])
+
+
+def test_vllm_passes_quantization_dtype_and_max_len_when_set(monkeypatch):
+    calls = []
+
+    class FakeLLM:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(settings, "llm_quantization", "awq")
+    monkeypatch.setattr(settings, "llm_dtype", "float16")
+    monkeypatch.setattr(settings, "llm_max_model_len", 2048)
+    _vllm_engine_with(monkeypatch, FakeLLM)
+
+    assert calls[0]["quantization"] == "awq" and calls[0]["dtype"] == "float16"
+    assert calls[0]["max_model_len"] == 2048
+
+
+def test_vllm_speculation_enabled_merges_kwargs(monkeypatch):
+    calls = []
+
+    class FakeLLM:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(settings, "llm_speculative_method", "ngram")
+    _vllm_engine_with(monkeypatch, FakeLLM)
+
+    assert len(calls) == 1
+    assert calls[0]["speculative_model"] == "[ngram]" and calls[0]["use_v2_block_manager"] is True
+
+
+def test_vllm_speculation_failure_retries_once_without_it(monkeypatch):
+    calls = []
+
+    class FakeLLM:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise RuntimeError("speculative config not supported")
+
+    monkeypatch.setattr(settings, "llm_speculative_method", "ngram")
+    engine = _vllm_engine_with(monkeypatch, FakeLLM)
+
+    assert len(calls) == 2
+    assert "speculative_model" in calls[0] and "speculative_model" not in calls[1]
+    assert isinstance(engine.llm, FakeLLM)            # fail-open: engine still came up
+
+
+def test_vllm_failure_without_speculation_is_not_retried(monkeypatch):
+    calls = []
+
+    class FakeLLM:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+            raise RuntimeError("OOM")
+
+    engine = _vllm_engine_with(monkeypatch, FakeLLM)
+
+    assert len(calls) == 1 and engine.llm is None
+
+
+def test_ollama_ignores_speculative_setting_and_logs_once(monkeypatch, caplog):
+    monkeypatch.setattr(settings, "llm_speculative_method", "ngram")
+    with caplog.at_level("INFO", logger=llm_module.logger.name):
+        engine = _ollama_engine(monkeypatch)
+    assert engine.llm is None
+    assert sum("ignored on the Ollama" in r.getMessage() for r in caplog.records) == 1

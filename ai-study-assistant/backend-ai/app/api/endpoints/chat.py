@@ -28,57 +28,6 @@ from app.rag.vector_store import vector_store
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-IDENTITY_KEYWORDS = (
-    "bạn là ai", "bạn là gì", "bạn tên gì", "tên bạn là gì", "giới thiệu về bạn",
-    "bạn làm được gì", "bạn có thể làm gì", "bạn giúp được gì", "bạn có khả năng gì",
-    "who are you", "what are you", "what is your name", "introduce yourself",
-    "what can you do", "what are your capabilities", "your capabilities",
-    "what are your functions", "what are your features", "what are your skills",
-    "what are your abilities", "what are your strengths", "what are your weaknesses",
-    "what are your limitations", "what are your restrictions", "what are your constraints",
-    "what are your boundaries", "what are your rules", "what are your guidelines",
-    "what are your policies", "what are your procedures", "what are your protocols",
-    "what are your standards", "what are your requirements", "what are your expectations", 
-    "who r u", "what r u", "ur name", "ur capabilities", "ur functions", "ur features",
-    "ur skills", "ur abilities", "ur strengths", "ur weaknesses", "ur limitations", "ur restrictions", "ur constraints", "ur boundaries", "ur rules",
-    "ur guidelines", "ur policies", "ur procedures", "ur protocols", "ur standards", "ur requirements", "ur expectations"
-)
-EXPLAIN_INTENT_KEYWORDS = (
-    "explain", "giải thích", "please explain", "can you explain",
-    "tại sao", "vì sao", "lý do là gì", "vì lý do gì", "giải thích giúp tôi",
-    "explain why", "explain how", "explain the reason", "explain the cause",
-    "explain the meaning", "explain the concept", "explain the idea",
-    "explain the principle", "explain the mechanism", "explain the process",
-    "explain the function", "explain the purpose", "explain the significance",
-    "explain the importance", "explain the relevance", "explain the implications",
-    "explain the consequences", "explain the effects", "explain the impact",
-    "explain the outcome", "explain the result", "explain the conclusion",
-    "explain the inference", "explain the deduction", "explain the reasoning",
-    "explain the logic", "explain the rationale", "explain the justification",
-    "explain the argument", "explain the evidence", "explain the data",
-    "explain the statistics", "explain the research", "explain the study",
-    "explain the experiment", "explain the observation", "explain the phenomenon",
-    "explain the theory", "explain the hypothesis", "explain the model",
-    "explain the framework", "explain the approach", "explain the method",
-    "explain the technique", "explain the strategy", "explain the plan",
-    "explain the procedure", "explain the protocol", "explain the guideline",
-)
-
-QUIZ_KEYWORDS = (
-    "quiz", "trắc nghiệm", "câu hỏi ôn tập", "làm bài kiểm tra",
-    "create a quiz", "generate quiz", "make a quiz", "test me", "quiz me",
-)
-
-SUMMARY_KEYWORDS = (
-    "tóm tắt", "summary", "summarize", "summarise",
-    "give me a summary", "please summarize", "give a summary",
-    "what is the main idea", "overview of", "briefly explain",
-    "tổng quan", "nội dung chính",
-    "tóm tắt nội dung", "tóm tắt ý chính", "tóm tắt bài học",
-    "tóm tắt chương", "tóm tắt bài giảng", "tóm tắt giáo trình", "tóm tắt tài liệu", "tóm tắt slide",
-    "tóm tắt bài báo", "tóm tắt nghiên cứu", "tóm tắt báo cáo", "tóm tắt luận văn", "tóm tắt luận án", "tóm tắt sách", "tóm tắt tài liệu học thuật",
-)
-
 # Pydantic schemas
 class HistoryMessage(BaseModel):
     role: str = Field(pattern="^(user|assistant)$")
@@ -122,11 +71,10 @@ class QueryResponse(BaseModel):
     supported_ratio: Optional[float] = None
     unsupported_claims: List[str] = []
     invalid_citations: List[int] = []
+    # Streaming-only latency metrics (None when no token was generated, e.g. cache hit / tool-only answer).
+    ttft_ms: Optional[float] = None               # request start -> first generated token
+    tokens_per_s: Optional[float] = None          # only when the backend reports eval_count and eval_duration
 
-
-def _is_identity_question(question: str) -> bool:
-    lowered = question.lower().strip()
-    return len(lowered) <= 80 and any(kw in lowered for kw in IDENTITY_KEYWORDS)
 
 def _identity_answer(question: str) -> str:
     # IDENTITY_SYSTEM is already a complete answer; previously, an identical paragraph was appended,
@@ -478,7 +426,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
 
     latency_ms = (time.perf_counter() - start_time) * 1000
     if latency_ms > settings.max_response_latency_ms:
-        logger.warning(
+        logger.info(
             f"Query latency {latency_ms:.0f}ms exceeds threshold "
             f"{settings.max_response_latency_ms}ms"
         )
@@ -580,6 +528,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                          "status": "done", "detail": detail, "ms": ms})
 
         route_box: Dict[str, Any] = {"route": RouteDecision(intent="qa")}
+        metrics_box: Dict[str, Optional[float]] = {}
 
         def final(intent: str, answer: str, citations: List[Citation], standalone_query: str,
                   cached: bool = False, verification: Optional[Dict[str, Any]] = None) -> str:
@@ -592,6 +541,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 domain=route.domain,
                 tts_text=route.tts_text,
                 tool_used=route.tools[0].name if route.tools else None,
+                **metrics_box,
                 **(verification or {}),
             )
             return _sse({"type": "result", "data": response.model_dump()})
@@ -737,6 +687,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             yield running("generate", gen_label)
             parts: List[str] = []
             failure: Optional[str] = None
+            first_token_ms: Optional[float] = None
+            backend_stats: Dict[str, Any] = {}
             async with aclosing(aiter_blocking(
                 llm_engine.stream_rag_response(user_prompt, system_prompt), heartbeat_s
             )) as stream:
@@ -747,8 +699,12 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                         failure = str(ev["error"])
                         break
                     elif "token" in ev:
+                        if first_token_ms is None:
+                            first_token_ms = (time.perf_counter() - start_time) * 1000
                         parts.append(ev["token"])
                         yield _sse({"type": "token", "text": ev["token"]})
+                    elif ev.get("done"):
+                        backend_stats = ev
             answer = "".join(parts).strip()
             if failure is None and not answer:
                 failure = "The model returned an empty answer. Please try again."
@@ -760,8 +716,15 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
 
             latency_ms = (time.perf_counter() - start_time) * 1000
             if latency_ms > settings.max_response_latency_ms:
-                logger.warning(f"Query latency {latency_ms:.0f}ms exceeds threshold "
-                               f"{settings.max_response_latency_ms}ms")
+                logger.info(f"Query latency {latency_ms:.0f}ms exceeds threshold "
+                            f"{settings.max_response_latency_ms}ms")
+            if first_token_ms is not None:
+                metrics_box["ttft_ms"] = first_token_ms
+                if first_token_ms > settings.max_ttft_ms:
+                    logger.warning(f"TTFT {first_token_ms:.0f}ms exceeds target {settings.max_ttft_ms}ms")
+            eval_count, eval_duration = backend_stats.get("eval_count"), backend_stats.get("eval_duration")
+            if eval_count and eval_duration:  # Ollama reports eval_duration in nanoseconds.
+                metrics_box["tokens_per_s"] = float(eval_count) / (float(eval_duration) / 1e9)
             citations = _build_citations(hits)
 
             # 5. Groundedness check: is each claim of the answer supported by the retrieved passages?

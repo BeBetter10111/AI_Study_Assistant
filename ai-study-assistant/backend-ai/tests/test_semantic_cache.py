@@ -23,6 +23,9 @@ VECTORS = {
     "queue la gi": [0.0, 0.0, 1.0, 0.0],
     "slide 3 noi gi": [0.0, 0.0, 0.0, 1.0],
     "slide 4 noi gi": [0.0, 0.0, 0.0, 1.0],             # IDENTICAL embedding; only the number differs
+    "x là gì": [0.0, 1.0, 0.0, 0.0],
+    "x không phải là gì": [0.0, 1.0, 0.0, 0.0],         # IDENTICAL embedding; only the negation differs
+    "x nghĩa là gì": [0.0, 0.97, 0.243, 0.0],           # paraphrase of "x là gì", cosine ≈ 0.970
     "x1": [0.0, 0.0, 0.7, 0.7],
     "x2": [0.0, 0.7, 0.7, 0.0],
     "x3": [0.7, 0.0, 0.0, 0.7],
@@ -112,6 +115,28 @@ async def test_questions_differing_only_in_numbers_never_match(cache):
     assert await _lookup(cache, "slide 4 noi gi") is None
     hit = await _lookup(cache, "slide 3 noi gi")
     assert hit is not None and hit.payload["answer"] == "Slide 3: ..."
+
+
+async def test_question_and_its_negation_never_match(cache):
+    await _store(cache, "x là gì", answer="X là ...")
+    assert await _lookup(cache, "x không phải là gì") is None
+    hit = await _lookup(cache, "x là gì")
+    assert hit is not None and hit.payload["answer"] == "X là ..."
+    await _store(cache, "x không phải là gì", answer="X không phải ...")
+    assert (await _lookup(cache, "x không phải là gì")).payload["answer"] == "X không phải ..."
+
+
+async def test_paraphrases_without_negation_still_hit(cache):
+    await _store(cache, "x là gì", answer="X là ...")
+    hit = await _lookup(cache, "x nghĩa là gì")
+    assert hit is not None and hit.payload["answer"] == "X là ..."
+
+
+def test_negation_signature():
+    assert sc._negations("X là gì") == frozenset()
+    assert sc._negations("X Không Phải là gì") == frozenset({"không phải"})
+    assert sc._negations("It isn't X, and not Y; no way") == frozenset({"n't", "not", "no"})
+    assert sc._negations("nothing, note, cannot") == frozenset({"cannot"})  # word boundaries only
 
 
 async def test_other_user_never_sees_my_answers(cache):

@@ -18,13 +18,22 @@ class Settings(BaseSettings):
     llm_model_name: str = "change-me"
     llm_tensor_parallel_size: int = 4
     gpu_memory_utilization: float = 0.85
+    llm_quantization: str = ""              # "" (off) | awq | gptq | fp8 — passed to vllm.LLM only when set
+    llm_dtype: str = "auto"                 # passed to vllm.LLM only when not "auto" (vLLM's own default)
+    llm_max_model_len: int = 4096           # context window limit for RAG (was hardcoded)
+    # Speculative decoding (vLLM only; ignored on Ollama). Output distribution is unchanged.
+    llm_speculative_method: str = "none"    # none | ngram | draft
+    llm_speculative_tokens: int = 5
+    llm_speculative_ngram_max: int = 4      # ngram / prompt-lookup window
+    llm_speculative_draft_model: str = ""   # required for method="draft"
 
     ollama_base_url: str = "http://host.docker.internal:11434"
     ollama_model_name: str = "qwen2.5:7b"
     ollama_num_ctx: int = 8192
     ollama_timeout_s: float = 300.0
 
-    max_response_latency_ms: int = 800
+    max_response_latency_ms: int = 800  # Kept for compatibility; total latency is only logged (info) now.
+    max_ttft_ms: int = 2000  # Time-to-first-token target on /query/stream; a warning is logged above it.
 
     # --- Post-generation verification (groundedness check + confidence badge), see app/rag/verification.py ---
     verification_enabled: bool = True

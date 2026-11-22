@@ -1,26 +1,3 @@
-"""Semantic cache trên Redis: câu hỏi tương tự câu đã trả lời => trả lại câu trả lời, bỏ qua
-tìm kiếm + re-rank + LLM.
-
-Chạy trên Redis thường (``redis:7-alpine`` trong docker-compose) — không cần RediSearch/Redis Stack.
-Mỗi phạm vi chỉ giữ vài trăm mục nên so cosine bằng numpy là đủ nhanh (vài ms).
-
-An toàn dữ liệu (quan trọng hơn tốc độ)
----------------------------------------
-* The cache key includes ``owner_id`` => one user's answer is never returned to another user.
-* The key also includes the selected documents, intent (qa/explanation/summarization), ``top_k``, and a "fingerprint"
-  của model (LLM + embedding + re-ranker): đổi model là cache cũ tự không còn khớp.
-* ``generation`` is tracked per user: increment it after a new document is embedded => old answers (based on
-  tập tài liệu cũ) không bị dùng lại. Mục cũ tự hết hạn theo TTL.
-* Two questions that differ only by a NUMBER ("slide 3" vs "slide 4", "chapter 2" vs "chapter 5") are NEVER
-  được coi là trùng, dù embedding rất giống nhau.
-* Only COMPLETE answers with citations are cached. Errors and "no content found" responses are not cached,
-  hay câu trả lời bị ngắt giữa chừng.
-
-Chịu lỗi (fail-open)
---------------------
-Redis chậm / chết => bỏ qua cache (log cảnh báo) và chat vẫn chạy bình thường. Sau một lỗi, cache bị
-tạm tắt ``_COOLDOWN_S`` giây để không phải chờ timeout ở mỗi request.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -29,6 +6,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
@@ -47,6 +25,17 @@ _DIGITS = re.compile(r"\d+")
 
 def _numbers(text: str) -> frozenset:
     return frozenset(_DIGITS.findall(text))
+
+
+# Negation words (longest first so "không phải" is one token). Cosine similarity can match a question with its negation.
+_NEGATION = re.compile(
+    r"(?<!\w)(not|no|never|cannot|without|except|không phải|không|chưa|chẳng|đừng)(?!\w)|(?<=\w)(n't)(?!\w)"
+)
+
+
+def _negations(text: str) -> frozenset:
+    norm = unicodedata.normalize("NFC", text).lower().replace("\u2019", "'")
+    return frozenset(m.group(1) or m.group(2) for m in _NEGATION.finditer(norm))
 
 
 def _normalise(vec: np.ndarray) -> np.ndarray:
@@ -175,6 +164,7 @@ class SemanticCache:
             rows = await pipe.execute()
 
             query_numbers = _numbers(session.query)
+            query_negations = _negations(session.query)
             best_id, best_sim, best_q = None, -1.0, ""
             stale: List[bytes] = []
             for entry_id, (emb, q) in zip(ids, rows):
@@ -186,7 +176,7 @@ class SemanticCache:
                     continue  # Embedding model has a different dimension -> skip this entry.
                 sim = float(np.dot(vec, session.embedding))
                 matched = q.decode("utf-8") if isinstance(q, (bytes, bytearray)) else str(q or "")
-                if sim > best_sim and _numbers(matched) == query_numbers:
+                if sim > best_sim and _numbers(matched) == query_numbers and _negations(matched) == query_negations:
                     best_id, best_sim, best_q = entry_id, sim, matched
             if stale:
                 await r.zrem(session.index_key, *stale)
