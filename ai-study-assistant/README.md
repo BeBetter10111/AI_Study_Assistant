@@ -26,10 +26,44 @@ docker compose up --build
 
 ## Main Constraints
 
-- Query response time is ≤ 800 ms
+- Time to first token (TTFT) on `/api/chat/query/stream` targets ≤ 2000 ms (`MAX_TTFT_MS`); total answer time depends on answer length and is only logged
 - No unrestricted web search (Grounded RAG only, to reduce hallucinations)
 - LLM inference is distributed across four independent NVIDIA A16 GPU cores without VRAM overflow
 - The entire architecture is packaged with Docker
+
+## Measuring latency
+
+- Each SSE `step` event (`intent`, `search`, `generate`, `verify`) with `status: "done"` carries an `ms` value for that step.
+- The final `result` frame of `/api/chat/query/stream` adds `ttft_ms` (request start to first token) and, when the
+  backend reports `eval_count` and `eval_duration` (Ollama), `tokens_per_s`. Both are `null` when no token was
+  generated (cache hit, tool-only answer) or the backend does not report them. `latency_ms` is the total time.
+- A warning is logged when `ttft_ms` exceeds `MAX_TTFT_MS` (default 2000). `MAX_RESPONSE_LATENCY_MS` is kept for
+  compatibility and now only produces an info log.
+
+## vLLM tuning (vLLM backend only)
+
+Defaults are unchanged. These settings are passed to `vllm.LLM` only when set:
+`LLM_QUANTIZATION` (`awq`|`gptq`|`fp8`), `LLM_DTYPE` (default `auto`), `LLM_MAX_MODEL_LEN` (default `4096`).
+
+**Unmeasured, benchmark before adopting:** tensor parallel 4 for a 7B model adds all-reduce overhead on 16 GB GPUs.
+Consider `LLM_TENSOR_PARALLEL_SIZE=2` (two replicas) or four independent single-GPU replicas, combined with
+quantization so the weights and KV cache fit in 16 GB.
+
+### Speculative decoding (optional, off by default)
+
+`LLM_SPECULATIVE_METHOD=none|ngram|draft`, `LLM_SPECULATIVE_TOKENS` (5), `LLM_SPECULATIVE_NGRAM_MAX` (4),
+`LLM_SPECULATIVE_DRAFT_MODEL` (required for `draft`). Ignored on the Ollama backend. If the engine fails to start with
+speculation enabled, it logs the error and retries once without it.
+
+- `ngram` (prompt lookup) suits RAG because answers often copy spans of the retrieved context.
+- The speedup depends on the acceptance rate and shrinks at large batch sizes.
+- Speculative decoding does not change the output distribution.
+- Compatibility with Outlines guided decoding is version-dependent: verify quiz and flashcard generation before enabling.
+
+## Security
+
+Never share your `.env` or application logs. Copy `.env.example` to `.env` and fill in real values locally. If a `.env`
+or logs were ever shared, rotate the SMTP, JWT and database credentials.
 
 ## RAG Evaluation with RAGAS
 
