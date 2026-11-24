@@ -16,9 +16,9 @@ class Settings(BaseSettings):
 
     llm_backend: str = "vllm"
     llm_model_name: str = "change-me"
-    llm_tensor_parallel_size: int = 4
-    gpu_memory_utilization: float = 0.85
-    llm_quantization: str = ""              # "" (off) | awq | gptq | fp8 — passed to vllm.LLM only when set
+    # llm_tensor_parallel_size: int = 4
+    # gpu_memory_utilization: float = 0.85
+    llm_quantization: str = "awq"              # "" (off) | awq | gptq | fp8 — passed to vllm.LLM only when set
     llm_dtype: str = "auto"                 # passed to vllm.LLM only when not "auto" (vLLM's own default)
     llm_max_model_len: int = 4096           # context window limit for RAG (was hardcoded)
     # Speculative decoding (vLLM only; ignored on Ollama). Output distribution is unchanged.
@@ -124,7 +124,7 @@ class Settings(BaseSettings):
     # indefinitely, exhausting the thread pool (default 40) and blocking logins. 0 = unlimited.
     max_concurrent_generations: int = 4
     # Upload: concurrent MinIO writes, maximum wait time for a slot, and per-user limits.
-    max_concurrent_uploads: int = 3
+    max_concurrent_uploads: int = 4
     upload_slot_wait_s: float = 30.0
     max_documents_per_user: int = 1000
     max_storage_per_user_mb: int = 3 * 1024

@@ -1,16 +1,3 @@
-"""Làm chậm việc dò mật khẩu THEO TỪNG TÀI KHOẢN (rate limit theo IP không chặn được kẻ dùng nhiều IP).
-
-Cơ chế "khóa mềm" (không khóa cứng, để kẻ xấu không dùng nó khóa người khác):
-
-* Each FAILED login increments the account counter (which expires after ``login_fail_window_s``).
-* When the counter reaches ``login_fail_threshold``, the account gets only ONE attempt per ``login_soft_lock_interval_s``
-  giây, bất kể từ IP nào: dò mật khẩu bị chặn ở mức vài lần/phút, còn chủ tài khoản chỉ phải chờ vài giây.
-* A blocked attempt does NOT check the password (so it does not become a "password correctness oracle" for attackers) and does not increment the counter.
-* A successful login clears the counter.
-* This also applies to NONEXISTENT accounts (keyed by the identifier string), so account existence is not revealed.
-
-Lưu trong Redis (đúng với nhiều worker); Redis lỗi => dùng bộ nhớ trong tiến trình thay vì bỏ trống phòng thủ.
-"""
 from __future__ import annotations
 
 import asyncio
