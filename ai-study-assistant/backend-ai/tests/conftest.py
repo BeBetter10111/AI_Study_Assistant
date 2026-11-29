@@ -126,15 +126,6 @@ def _install_heavy_stubs() -> None:
 _install_heavy_stubs()
 
 
-@pytest.fixture(autouse=True)
-def _limiter_off_by_default(monkeypatch):
-    """slowapi counters are process-wide, so tests that register many users would hit 10/minute and flake.
-    Tests that exercise rate limiting enable it explicitly."""
-    from app.api.security.rate_limiter import limiter
-
-    monkeypatch.setattr(limiter, "enabled", False)
-
-
 @pytest.fixture
 async def app_client():
     """AsyncClient gắn thẳng vào FastAPI app, dùng SQLite trong bộ nhớ thay
@@ -163,3 +154,7 @@ async def app_client():
         yield client
 
     await test_engine.dispose()
+
+
+# Practice-room integration fixture (shared SQLite file between the async API and the sync worker).
+from tests.practice_fixtures import practice  # noqa: E402,F401

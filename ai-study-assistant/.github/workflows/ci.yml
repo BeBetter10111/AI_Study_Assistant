@@ -74,3 +74,17 @@ jobs:
 
       - name: Test (pytest)
         run: pytest -v
+
+  # Practice-room judge: build the nsjail image and prove the sandbox isolates untrusted code
+  # (no file system, network, fork bomb, runaway CPU/memory/output). GitHub-hosted runners allow --privileged.
+  judge-sandbox:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build judge image
+        run: docker build -f backend-ai/Dockerfile.judge -t asa_judge:ci backend-ai
+
+      - name: Sandbox self-test (nsjail)
+        run: docker run --rm --privileged --read-only --tmpfs /tmp:size=512m,mode=1777 -e JUDGE_TOKEN=ci asa_judge:ci python -m judge.selftest

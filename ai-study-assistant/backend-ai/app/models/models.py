@@ -1,7 +1,21 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import declarative_base, relationship
 
@@ -30,6 +44,12 @@ class User(Base):
 
 
 class PasswordResetToken(Base):
+    """Mã xác nhận đặt lại mật khẩu (UUID gửi qua email).
+
+    Chỉ lưu SHA-256 của mã, không lưu mã gốc: lộ DB cũng không dùng được mã.
+    Mỗi mã dùng một lần, hết hạn sau PASSWORD_RESET_EXPIRE_MINUTES.
+    """
+
     __tablename__ = "password_reset_tokens"
 
     id              = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -44,6 +64,12 @@ class PasswordResetToken(Base):
 
 
 class UserRLState(Base):
+    """Trạng thái RL bền vững theo user — thay thế dict in-memory.
+
+    Mỗi user có đúng một row, được upsert sau mỗi lần submit quiz.
+    Đây là ground truth; Redis là cache nhanh phía trên.
+    """
+
     __tablename__ = "user_rl_states"
 
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), primary_key=True, nullable=False)
@@ -127,109 +153,157 @@ class ChatMessage(Base):
     conversation = relationship("Conversation", back_populates="messages")
 
 
-class KGNode(Base):
-    """Concept of the knowledge graph extracted from one document (GraphRAG / mindmap)."""
+# =================================================================================================================
+# Practice room: problem bank, submissions, hints, streak / coins / badges, AI problem-generation jobs.
+# JSON payloads are stored as TEXT (same convention as UserRLState.reward_history_json) so the schema stays
+# portable between Postgres and the SQLite database used by the test suite.
+# =================================================================================================================
 
-    __tablename__ = "kg_nodes"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"),
-                         nullable=False, index=True)
-    name = Column(String(255), nullable=False)
-    norm_name = Column(String(255), nullable=False, index=True)   # accent-folded, lower-cased (dedup key)
-    type = Column(String(64), nullable=True)
-    chunk_indices = Column(Text, nullable=False, default="[]")   # JSON list of chunk indices mentioning it
-
-
-class KGEdge(Base):
-    __tablename__ = "kg_edges"
+class Problem(Base):
+    __tablename__ = "problems"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"),
-                         nullable=False, index=True)
-    source_id = Column(UUID(as_uuid=True), ForeignKey("kg_nodes.id", ondelete="CASCADE"), nullable=False)
-    target_id = Column(UUID(as_uuid=True), ForeignKey("kg_nodes.id", ondelete="CASCADE"), nullable=False)
-    relation = Column(String(128), nullable=False, default="related_to")
-    weight = Column(Float, nullable=False, default=1.0)
-    chunk_index = Column(Integer, nullable=True)
+    slug = Column(String(80), unique=True, index=True, nullable=False)
+    title = Column(String(200), nullable=False)
+    statement_md = Column(Text, nullable=False)
+    input_format = Column(Text, nullable=False, default="")
+    output_format = Column(Text, nullable=False, default="")
+    constraints_md = Column(Text, nullable=False, default="")
+    difficulty = Column(String(16), nullable=False, default="easy")       # easy | medium | hard
+    topics = Column(String(255), nullable=False, default="")              # comma-separated tags
+    time_limit_ms = Column(Integer, nullable=False, default=1000)
+    memory_mb = Column(Integer, nullable=False, default=256)
+    checker = Column(String(32), nullable=False, default="tokens")        # tokens | exact | float:<eps>
+    # Hidden from members: used to compute expected outputs, find counterexamples and guard hints.
+    reference_solution = Column(Text, nullable=False)
+    # Optional `generate(rng, size) -> str` program for random small inputs (differential testing).
+    generator_code = Column(Text, nullable=True)
+    status = Column(String(16), nullable=False, default="draft", index=True)  # draft | published | rejected
+    source = Column(String(16), nullable=False, default="manual")             # manual | ai
+    review_json = Column(Text, nullable=True)  # pipeline log / reviewer notes for the club board
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now(), onupdate=_utcnow)
+    published_at = Column(DateTime(timezone=True), nullable=True)
+
+    tests = relationship("ProblemTest", back_populates="problem", cascade="all, delete-orphan",
+                         passive_deletes=True, order_by="ProblemTest.idx")
 
 
-class Exam(Base):
-    """Exam generated from a syllabus (student exam-prep mode). The answer key stays on the server."""
-
-    __tablename__ = "exams"
+class ProblemTest(Base):
+    __tablename__ = "problem_tests"
+    __table_args__ = (UniqueConstraint("problem_id", "idx", name="uq_problem_tests_idx"),)
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
-    title = Column(String(200), nullable=False, default="")
-    syllabus = Column(Text, nullable=False, default="")
-    num_questions = Column(Integer, nullable=False, default=0)
-    duration_min = Column(Integer, nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-
-
-class ExamQuestion(Base):
-    __tablename__ = "exam_questions"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    exam_id = Column(UUID(as_uuid=True), ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    problem_id = Column(UUID(as_uuid=True), ForeignKey("problems.id", ondelete="CASCADE"), nullable=False, index=True)
     idx = Column(Integer, nullable=False)
-    topic = Column(String(255), nullable=False, default="")
-    question = Column(Text, nullable=False)
-    options_json = Column(Text, nullable=False, default="[]")
-    correct_index = Column(Integer, nullable=False)
-    explanation = Column(Text, nullable=False, default="")
+    input = Column(Text, nullable=False)
+    expected_output = Column(Text, nullable=False)
+    is_sample = Column(Boolean, nullable=False, default=False)
+    tag = Column(String(32), nullable=False, default="basic")  # sample | basic | edge | min | max | large | random
+
+    problem = relationship("Problem", back_populates="tests")
 
 
-class ExamAttempt(Base):
-    __tablename__ = "exam_attempts"
+class Submission(Base):
+    __tablename__ = "submissions"
+    __table_args__ = (Index("idx_submissions_user_problem", "user_id", "problem_id", "created_at"),)
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    exam_id = Column(UUID(as_uuid=True), ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
-    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    answers_json = Column(Text, nullable=False, default="[]")
-    correct = Column(Integer, nullable=False, default=0)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    problem_id = Column(UUID(as_uuid=True), ForeignKey("problems.id", ondelete="CASCADE"), nullable=False)
+    language = Column(String(16), nullable=False, default="python")
+    code = Column(Text, nullable=False)
+    status = Column(String(16), nullable=False, default="queued")   # queued | running | done | error
+    verdict = Column(String(8), nullable=True)                      # AC | WA | TLE | MLE | RE | OLE | CE | SE
+    passed = Column(Integer, nullable=False, default=0)
     total = Column(Integer, nullable=False, default=0)
-    score = Column(Float, nullable=False, default=0.0)          # percent 0..100
-    per_topic_json = Column(Text, nullable=False, default="{}")  # {topic: {"correct": c, "total": n}}
-    duration_s = Column(Float, nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    time_ms = Column(Integer, nullable=True)
+    memory_kb = Column(Integer, nullable=True)
+    results_json = Column(Text, nullable=True)
+    diagnosis_json = Column(Text, nullable=True)
+    reward_json = Column(Text, nullable=True)
+    # Suspected cheating: never earns coins / streak (set by the anti-plagiarism check).
+    flagged = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+    finished_at = Column(DateTime(timezone=True), nullable=True)
 
 
-class QuestionBankItem(Base):
-    """Lecturer question bank: MCQ / short answer / essay with answer key and grading rubric."""
-
-    __tablename__ = "question_bank_items"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
-    topic = Column(String(255), nullable=False, default="")
-    qtype = Column(String(16), nullable=False, default="mcq")          # mcq | short_answer | essay
-    difficulty = Column(String(8), nullable=False, default="medium")   # easy | medium | hard
-    question = Column(Text, nullable=False)
-    options_json = Column(Text, nullable=True)
-    correct_index = Column(Integer, nullable=True)
-    answer_key = Column(Text, nullable=False, default="")
-    rubric_json = Column(Text, nullable=True)
-    explanation = Column(Text, nullable=False, default="")
-    source_ref = Column(String(255), nullable=True)
-    status = Column(String(16), nullable=False, default="draft")       # draft | approved
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at = Column(DateTime(timezone=True), server_default=func.now())
-
-
-class ExamPaper(Base):
-    """A composed exam paper (snapshot of bank items so later edits do not change an issued paper)."""
-
-    __tablename__ = "exam_papers"
+class HintRequest(Base):
+    __tablename__ = "hint_requests"
+    __table_args__ = (UniqueConstraint("submission_id", "level", name="uq_hint_submission_level"),)
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    title = Column(String(200), nullable=False, default="")
-    snapshot_json = Column(Text, nullable=False, default="{}")
-    total_points = Column(Float, nullable=False, default=0.0)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    submission_id = Column(UUID(as_uuid=True), ForeignKey("submissions.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    problem_id = Column(UUID(as_uuid=True), ForeignKey("problems.id", ondelete="CASCADE"), nullable=False)
+    level = Column(Integer, nullable=False)
+    content = Column(Text, nullable=False)
+    source = Column(String(16), nullable=False, default="template")  # llm | template
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+
+
+class UserProblemSolve(Base):
+    """Lần AC ĐẦU TIÊN của user cho một bài — khoá chính kép bảo đảm thưởng đúng một lần."""
+
+    __tablename__ = "user_problem_solves"
+
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    problem_id = Column(UUID(as_uuid=True), ForeignKey("problems.id", ondelete="CASCADE"), primary_key=True)
+    submission_id = Column(UUID(as_uuid=True), ForeignKey("submissions.id", ondelete="SET NULL"), nullable=True)
+    solved_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+    local_date = Column(Date, nullable=False)
+    hints_used = Column(Integer, nullable=False, default=0)
+    coins = Column(Integer, nullable=False, default=0)
+
+
+class UserStreak(Base):
+    __tablename__ = "user_streaks"
+
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    current = Column(Integer, nullable=False, default=0)
+    longest = Column(Integer, nullable=False, default=0)
+    last_active_date = Column(Date, nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now(), onupdate=_utcnow)
+
+
+class CoinTransaction(Base):
+    """Sổ cái xu (chỉ thêm). Số dư = tổng ``amount``. (reason, ref) duy nhất => cộng thưởng idempotent."""
+
+    __tablename__ = "coin_transactions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "reason", "ref", name="uq_coin_tx_ref"),
+        Index("idx_coin_tx_user_date", "user_id", "local_date"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    amount = Column(Integer, nullable=False)
+    reason = Column(String(32), nullable=False)   # solve | streak_bonus | badge | shop (phase 2) | adjust
+    ref = Column(String(128), nullable=False)
+    note = Column(String(255), nullable=False, default="")
+    local_date = Column(Date, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+
+
+class UserBadge(Base):
+    __tablename__ = "user_badges"
+
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    code = Column(String(48), primary_key=True)
+    awarded_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+
+
+class ProblemGenerationJob(Base):
+    __tablename__ = "problem_generation_jobs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    requested_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    topic = Column(String(200), nullable=False)
+    difficulty = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, default="queued")  # queued | running | succeeded | failed
+    log_json = Column(Text, nullable=True)
+    problem_id = Column(UUID(as_uuid=True), ForeignKey("problems.id", ondelete="SET NULL"), nullable=True)
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+    finished_at = Column(DateTime(timezone=True), nullable=True)

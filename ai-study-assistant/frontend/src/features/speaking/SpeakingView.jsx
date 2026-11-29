@@ -22,9 +22,9 @@ function Alignment({ ops }) {
     <p className="align">
       {ops.map((o, i) => {
         if (o.type === "equal") return <span key={i} className="w w--ok">{o.hyp} </span>;
-        if (o.type === "sub") return <span key={i} className="w w--bad" title={`Mẫu: ${o.ref}`}>{o.hyp} </span>;
-        if (o.type === "del") return <span key={i} className="w w--miss" title="Bị bỏ sót">{o.ref} </span>;
-        return <span key={i} className="w w--extra" title="Từ thừa">{o.hyp} </span>;
+        if (o.type === "sub") return <span key={i} className="w w--bad" title={`Reference: ${o.ref}`}>{o.hyp} </span>;
+        if (o.type === "del") return <span key={i} className="w w--miss" title="Omitted">{o.ref} </span>;
+        return <span key={i} className="w w--extra" title="Extra word">{o.hyp} </span>;
       })}
     </p>
   );
@@ -80,7 +80,7 @@ export default function SpeakingView() {
       const res = await practiceSpeech(blob, `recording.${extFor(mime)}`, language, reference.trim());
       setResult(res.data);
     } catch (err) {
-      setError(getErrorMessage(err, "Không phân tích được bản ghi."));
+      setError(getErrorMessage(err, "Could not analyze the recording."));
     } finally {
       setBusy(false);
     }
@@ -90,7 +90,7 @@ export default function SpeakingView() {
     setError(null);
     setResult(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setError("Trình duyệt không hỗ trợ ghi âm (cần HTTPS hoặc localhost).");
+      setError("This browser does not support recording (HTTPS or localhost is required).");
       return;
     }
     try {
@@ -113,7 +113,7 @@ export default function SpeakingView() {
       setSeconds(0);
       timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
     } catch {
-      setError("Không truy cập được micro. Hãy cấp quyền micro cho trang này.");
+      setError("Microphone access failed. Please allow microphone access for this page.");
     }
   };
 
@@ -134,12 +134,12 @@ export default function SpeakingView() {
   return (
     <div className="page">
       <header className="page-head">
-        <h1 className="page-title">Luyện nói</h1>
-        <p className="page-sub">Nghe câu mẫu, ghi âm lại và nhận phản hồi về độ chính xác, tốc độ, ngắt nghỉ và độ rõ.</p>
+        <h1 className="page-title">Speaking Practice</h1>
+        <p className="page-sub">Listen to a sample, record yourself, and receive feedback on accuracy, pace, pauses, and clarity.</p>
       </header>
       {unavailable && (
         <p className="note note--err">
-          Máy chủ chưa bật nhận dạng giọng nói. Cài <code>faster-whisper</code> và đặt <code>STT_ENABLED=true</code>.
+          Speech recognition is not enabled on the server. Install <code>faster-whisper</code> and set <code>STT_ENABLED=true</code>.
         </p>
       )}
       {error && <p className="note note--err">{error}</p>}
@@ -147,36 +147,36 @@ export default function SpeakingView() {
       <section className="card card-pad" style={{ display: "grid", gap: 14 }}>
         <div className="exam-row">
           <div className="field">
-            <label htmlFor="sp-lang">Ngôn ngữ</label>
+            <label htmlFor="sp-lang">Language</label>
             <select id="sp-lang" className="input" value={language} onChange={(e) => setLanguage(e.target.value)}>
               <option value="en">English</option>
-              <option value="vi">Tiếng Việt</option>
-              <option value="auto">Tự nhận diện</option>
+              <option value="vi">Vietnamese</option>
+              <option value="auto">Auto-detect</option>
             </select>
           </div>
           <div className="field">
-            <label htmlFor="sp-rate">Tốc độ đọc mẫu: {rate.toFixed(1)}×</label>
+            <label htmlFor="sp-rate">Sample playback speed: {rate.toFixed(1)}×</label>
             <input id="sp-rate" type="range" min={0.6} max={1.2} step={0.1} value={rate} onChange={(e) => setRate(Number(e.target.value))} />
           </div>
         </div>
         <div className="field">
-          <label htmlFor="sp-ref">Câu mẫu (tuỳ chọn — để trống nếu nói tự do)</label>
+          <label htmlFor="sp-ref">Sample sentence (optional — leave blank for free speech)</label>
           <textarea id="sp-ref" className="input" rows={3} maxLength={2000} value={reference} onChange={(e) => setReference(e.target.value)}
             placeholder="The weather is lovely today, so I decided to go for a walk." />
         </div>
         <div className="actions">
-          <button type="button" className="btn" onClick={speak} disabled={!reference.trim()}>Nghe mẫu</button>
+          <button type="button" className="btn" onClick={speak} disabled={!reference.trim()}>Listen to sample</button>
           {!recording ? (
             <button type="button" className="btn btn--primary btn--lg" onClick={start} disabled={busy || unavailable}>
-              {busy ? "Đang phân tích…" : "Bắt đầu ghi âm"}
+              {busy ? "Analyzing…" : "Start recording"}
             </button>
           ) : (
             <button type="button" className="btn btn--primary btn--lg rec" onClick={stop}>
-              Dừng ({seconds}s / {maxSeconds}s)
+              Stop ({seconds}s / {maxSeconds}s)
             </button>
           )}
         </div>
-        <p className="field-hint">Bản ghi chỉ được xử lý tạm thời để nhận dạng, không lưu trên máy chủ. Nghe mẫu dùng giọng đọc của trình duyệt.</p>
+        <p className="field-hint">The recording is processed temporarily for recognition and is not saved on the server. Samples use the browser&apos;s speech voice.</p>
         {audioUrl && <audio controls src={audioUrl} style={{ width: "100%" }} />}
       </section>
 
@@ -184,27 +184,27 @@ export default function SpeakingView() {
         <section className="card card-pad" style={{ display: "grid", gap: 14, marginTop: 14 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
             <div className="result-score">{result.overall_score != null ? Math.round(result.overall_score) : "—"}</div>
-            <span className="field-hint">Điểm tổng hợp /100</span>
+            <span className="field-hint">Overall score /100</span>
           </div>
           <div>
-            <h3 className="card-title">{result.reference ? "So với câu mẫu" : "Máy nghe được"}</h3>
-            {result.reference ? <Alignment ops={result.reference.alignment} /> : <p>{result.transcript || "(không nghe rõ)"}</p>}
+            <h3 className="card-title">{result.reference ? "Compared with sample" : "Recognized speech"}</h3>
+            {result.reference ? <Alignment ops={result.reference.alignment} /> : <p>{result.transcript || "(could not recognize speech)"}</p>}
             {result.reference && (
               <p className="field-hint">
-                Xanh: đúng · Đỏ: nói khác mẫu · Gạch/xám: bỏ sót · Tím: từ thừa. Độ chính xác {Math.round(result.reference.accuracy * 100)}% (WER {result.reference.wer}).
+                Green: correct · Red: different word · Gray: omitted · Purple: extra word. Accuracy {Math.round(result.reference.accuracy * 100)}% (WER {result.reference.wer}).
               </p>
             )}
           </div>
           <div className="metrics">
-            <Metric label="Từ/phút" value={m.wpm} hint={`Khoảng thoải mái ${m.pace_band[0]}–${m.pace_band[1]}`} />
-            <Metric label="Ngắt dài" value={m.long_pauses} hint="Khoảng lặng ≥ 0,7 giây" />
-            <Metric label="Từ đệm" value={m.fillers} />
-            <Metric label="Độ rõ" value={m.clarity != null ? `${Math.round(m.clarity)}%` : null}
-              hint="Mức chắc chắn của máy nhận dạng, gợi ý cho độ rõ phát âm (không phải chấm âm vị)" />
+            <Metric label="Words/min" value={m.wpm} hint={`Comfortable range ${m.pace_band[0]}–${m.pace_band[1]}`} />
+            <Metric label="Long pauses" value={m.long_pauses} hint="Silence ≥ 0.7 seconds" />
+            <Metric label="Fillers" value={m.fillers} />
+            <Metric label="Clarity" value={m.clarity != null ? `${Math.round(m.clarity)}%` : null}
+              hint="Recognition confidence, used as an indication of pronunciation clarity (not a phoneme assessment)" />
           </div>
           {m.low_confidence_words.length > 0 && (
             <div>
-              <h3 className="card-title">Từ nên luyện lại</h3>
+              <h3 className="card-title">Words to practice</h3>
               <div className="chips">
                 {m.low_confidence_words.map((w, i) => <span key={i} className="badge badge--warn">{w.word} · {Math.round(w.confidence * 100)}%</span>)}
               </div>
@@ -212,13 +212,13 @@ export default function SpeakingView() {
           )}
           {result.grammar?.suggestions?.length > 0 && (
             <div>
-              <h3 className="card-title">Ngữ pháp</h3>
-              <p className="explain">Gợi ý: {result.grammar.corrected}</p>
+              <h3 className="card-title">Grammar</h3>
+              <p className="explain">Suggestion: {result.grammar.corrected}</p>
               <ul>{result.grammar.suggestions.map((s, i) => <li key={i}>{s}</li>)}</ul>
             </div>
           )}
           <div>
-            <h3 className="card-title">Nhận xét</h3>
+            <h3 className="card-title">Feedback</h3>
             <ul>{result.tips.map((t, i) => <li key={i}>{t}</li>)}</ul>
           </div>
         </section>

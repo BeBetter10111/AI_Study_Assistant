@@ -76,100 +76,130 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, created_at);
 
--- Knowledge graph (GraphRAG / mindmap), see scripts/migrations/004_knowledge_graph.sql
-CREATE TABLE IF NOT EXISTS kg_nodes (
-    id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    owner_id      UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    document_id   UUID         NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    name          VARCHAR(255) NOT NULL,
-    norm_name     VARCHAR(255) NOT NULL,
-    type          VARCHAR(64),
-    chunk_indices TEXT         NOT NULL DEFAULT '[]'
+-- Practice room: problem bank, submissions, hints, streak / coins / badges, AI problem-generation jobs.
+-- Idempotent: safe to run on an existing database (the backend also applies it at start-up via app/core/schema.py).
+
+CREATE TABLE IF NOT EXISTS problems (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    slug VARCHAR(80) UNIQUE NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    statement_md TEXT NOT NULL,
+    input_format TEXT NOT NULL DEFAULT '',
+    output_format TEXT NOT NULL DEFAULT '',
+    constraints_md TEXT NOT NULL DEFAULT '',
+    difficulty VARCHAR(16) NOT NULL DEFAULT 'easy',
+    topics VARCHAR(255) NOT NULL DEFAULT '',
+    time_limit_ms INT NOT NULL DEFAULT 1000,
+    memory_mb INT NOT NULL DEFAULT 256,
+    checker VARCHAR(32) NOT NULL DEFAULT 'tokens',
+    reference_solution TEXT NOT NULL,
+    generator_code TEXT,
+    status VARCHAR(16) NOT NULL DEFAULT 'draft',
+    source VARCHAR(16) NOT NULL DEFAULT 'manual',
+    review_json TEXT,
+    created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now(),
+    published_at TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS kg_edges (
-    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-    owner_id    UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    document_id UUID         NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-    source_id   UUID         NOT NULL REFERENCES kg_nodes(id) ON DELETE CASCADE,
-    target_id   UUID         NOT NULL REFERENCES kg_nodes(id) ON DELETE CASCADE,
-    relation    VARCHAR(128) NOT NULL DEFAULT 'related_to',
-    weight      FLOAT        NOT NULL DEFAULT 1.0,
-    chunk_index INT
+CREATE TABLE IF NOT EXISTS problem_tests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    problem_id UUID NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+    idx INT NOT NULL,
+    input TEXT NOT NULL,
+    expected_output TEXT NOT NULL,
+    is_sample BOOLEAN NOT NULL DEFAULT false,
+    tag VARCHAR(32) NOT NULL DEFAULT 'basic',
+    CONSTRAINT uq_problem_tests_idx UNIQUE (problem_id, idx)
 );
 
-CREATE INDEX IF NOT EXISTS idx_kg_nodes_owner_doc ON kg_nodes(owner_id, document_id);
-CREATE INDEX IF NOT EXISTS idx_kg_nodes_norm      ON kg_nodes(owner_id, norm_name);
-CREATE INDEX IF NOT EXISTS idx_kg_edges_owner_doc ON kg_edges(owner_id, document_id);
-CREATE INDEX IF NOT EXISTS idx_kg_edges_source    ON kg_edges(source_id);
-CREATE INDEX IF NOT EXISTS idx_kg_edges_target    ON kg_edges(target_id);
+CREATE TABLE IF NOT EXISTS submissions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    problem_id UUID NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+    language VARCHAR(16) NOT NULL DEFAULT 'python',
+    code TEXT NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'queued',
+    verdict VARCHAR(8),
+    passed INT NOT NULL DEFAULT 0,
+    total INT NOT NULL DEFAULT 0,
+    time_ms INT,
+    memory_kb INT,
+    results_json TEXT,
+    diagnosis_json TEXT,
+    reward_json TEXT,
+    flagged BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    finished_at TIMESTAMPTZ
+);
 
--- Exam-prep mode and lecturer question bank, see scripts/migrations/005_exam_lecturer.sql
-CREATE TABLE IF NOT EXISTS exams (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        document_id UUID REFERENCES documents(id) ON DELETE SET NULL,
-        title VARCHAR(200) NOT NULL DEFAULT '',
-        syllabus TEXT NOT NULL DEFAULT '',
-        num_questions INT NOT NULL DEFAULT 0,
-        duration_min INT,
-        created_at TIMESTAMPTZ DEFAULT now()
-    );
+CREATE TABLE IF NOT EXISTS hint_requests (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    submission_id UUID NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    problem_id UUID NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+    level INT NOT NULL,
+    content TEXT NOT NULL,
+    source VARCHAR(16) NOT NULL DEFAULT 'template',
+    created_at TIMESTAMPTZ DEFAULT now(),
+    CONSTRAINT uq_hint_submission_level UNIQUE (submission_id, level)
+);
 
-CREATE TABLE IF NOT EXISTS exam_questions (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        exam_id UUID NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-        idx INT NOT NULL,
-        topic VARCHAR(255) NOT NULL DEFAULT '',
-        question TEXT NOT NULL,
-        options_json TEXT NOT NULL DEFAULT '[]',
-        correct_index INT NOT NULL,
-        explanation TEXT NOT NULL DEFAULT ''
-    );
+CREATE TABLE IF NOT EXISTS user_problem_solves (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    problem_id UUID NOT NULL REFERENCES problems(id) ON DELETE CASCADE,
+    submission_id UUID REFERENCES submissions(id) ON DELETE SET NULL,
+    solved_at TIMESTAMPTZ DEFAULT now(),
+    local_date DATE NOT NULL,
+    hints_used INT NOT NULL DEFAULT 0,
+    coins INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, problem_id)
+);
 
-CREATE TABLE IF NOT EXISTS exam_attempts (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        exam_id UUID NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
-        owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        answers_json TEXT NOT NULL DEFAULT '[]',
-        correct INT NOT NULL DEFAULT 0,
-        total INT NOT NULL DEFAULT 0,
-        score FLOAT NOT NULL DEFAULT 0,
-        per_topic_json TEXT NOT NULL DEFAULT '{}',
-        duration_s FLOAT,
-        created_at TIMESTAMPTZ DEFAULT now()
-    );
+CREATE TABLE IF NOT EXISTS user_streaks (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    current INT NOT NULL DEFAULT 0,
+    longest INT NOT NULL DEFAULT 0,
+    last_active_date DATE,
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
 
-CREATE TABLE IF NOT EXISTS question_bank_items (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        document_id UUID REFERENCES documents(id) ON DELETE SET NULL,
-        topic VARCHAR(255) NOT NULL DEFAULT '',
-        qtype VARCHAR(16) NOT NULL DEFAULT 'mcq',
-        difficulty VARCHAR(8) NOT NULL DEFAULT 'medium',
-        question TEXT NOT NULL,
-        options_json TEXT,
-        correct_index INT,
-        answer_key TEXT NOT NULL DEFAULT '',
-        rubric_json TEXT,
-        explanation TEXT NOT NULL DEFAULT '',
-        source_ref VARCHAR(255),
-        status VARCHAR(16) NOT NULL DEFAULT 'draft',
-        created_at TIMESTAMPTZ DEFAULT now(),
-        updated_at TIMESTAMPTZ DEFAULT now()
-    );
+CREATE TABLE IF NOT EXISTS coin_transactions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    amount INT NOT NULL,
+    reason VARCHAR(32) NOT NULL,
+    ref VARCHAR(128) NOT NULL,
+    note VARCHAR(255) NOT NULL DEFAULT '',
+    local_date DATE NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    CONSTRAINT uq_coin_tx_ref UNIQUE (user_id, reason, ref)
+);
 
-CREATE TABLE IF NOT EXISTS exam_papers (
-        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        title VARCHAR(200) NOT NULL DEFAULT '',
-        snapshot_json TEXT NOT NULL DEFAULT '{}',
-        total_points FLOAT NOT NULL DEFAULT 0,
-        created_at TIMESTAMPTZ DEFAULT now()
-    );
-CREATE INDEX IF NOT EXISTS idx_exams_owner ON exams(owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_exam_questions_exam ON exam_questions(exam_id, idx);
-CREATE INDEX IF NOT EXISTS idx_exam_attempts_owner ON exam_attempts(owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_exam_attempts_exam ON exam_attempts(exam_id);
-CREATE INDEX IF NOT EXISTS idx_bank_owner ON question_bank_items(owner_id, topic);
-CREATE INDEX IF NOT EXISTS idx_papers_owner ON exam_papers(owner_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS user_badges (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code VARCHAR(48) NOT NULL,
+    awarded_at TIMESTAMPTZ DEFAULT now(),
+    PRIMARY KEY (user_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS problem_generation_jobs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    requested_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    topic VARCHAR(200) NOT NULL,
+    difficulty VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'queued',
+    log_json TEXT,
+    problem_id UUID REFERENCES problems(id) ON DELETE SET NULL,
+    error TEXT,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    finished_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_problems_status ON problems(status);
+CREATE INDEX IF NOT EXISTS idx_problem_tests_problem ON problem_tests(problem_id);
+CREATE INDEX IF NOT EXISTS idx_submissions_user_problem ON submissions(user_id, problem_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);
+CREATE INDEX IF NOT EXISTS idx_coin_tx_user_date ON coin_transactions(user_id, local_date);
+CREATE INDEX IF NOT EXISTS idx_hint_requests_user_problem ON hint_requests(user_id, problem_id);

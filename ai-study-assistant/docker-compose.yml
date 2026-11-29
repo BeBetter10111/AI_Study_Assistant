@@ -1,5 +1,6 @@
 # AI Study Assistant — dev stack
-# Services: FastAPI backend, ReactJS frontend, PostgreSQL, Qdrant, MinIO, Redis, Celery worker
+# Services: FastAPI backend, ReactJS frontend, PostgreSQL, Qdrant, MinIO, Redis, Celery workers,
+#           and the code judge (nsjail sandbox) for the practice room.
 services:
   postgres:
     image: postgres:16
@@ -85,6 +86,8 @@ services:
       - "8000:8000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # judge_net: the API calls the judge when the board imports a problem or runs the AI problem pipeline.
+    networks: [default, judge_net]
     volumes:
       - ./backend-ai:/app
       # The backend runs as an unprivileged user (uid 10001): writable directories (ONNX models, Hugging Face cache) are named
@@ -114,6 +117,57 @@ services:
       - onnx_models:/home/app/models
       - hf_cache:/home/app/.cache/huggingface
 
+  # Practice room: judges submissions (queue "practice"), separate from document ingestion so a long PDF
+  # never delays a verdict. Talks to the judge over the internal judge_net network.
+  practice-worker:
+    build: ./backend-ai
+    image: asa_backend:latest
+    container_name: asa_practice_worker
+    command: celery -A app.worker.celery_app worker -Q practice -n practice@%h --loglevel=info --concurrency=${PRACTICE_WORKER_CONCURRENCY:-4}
+    env_file: .env
+    networks: [default, judge_net]
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend-ai:
+        condition: service_healthy
+      judge:
+        condition: service_healthy
+    volumes:
+      - ./backend-ai:/app
+      - onnx_models:/home/app/models
+      - hf_cache:/home/app/.cache/huggingface
+
+  # Code judge: runs untrusted code (submissions, AI-written solutions/generators) inside nsjail.
+  # - Image contains only backend-ai/judge/ (no DB credentials, no models); its only secret is JUDGE_TOKEN.
+  # - Attached ONLY to judge_net, which is `internal: true` => no route to the internet, Postgres, Redis or MinIO.
+  # - privileged: nsjail needs to create user/PID/mount/network namespaces and map the sandbox uid (99999).
+  #   Sandboxed programs never run as root and see only a read-only /usr + /lib, a tmpfs /tmp, no /proc, no network.
+  #   Verify after every deploy:  docker compose exec judge python -m judge.selftest
+  judge:
+    build:
+      context: ./backend-ai
+      dockerfile: Dockerfile.judge
+    image: asa_judge:latest
+    container_name: asa_judge
+    privileged: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    environment:
+      JUDGE_TOKEN: ${JUDGE_TOKEN:?Set JUDGE_TOKEN in .env (e.g. openssl rand -hex 32)}
+      JUDGE_MAX_PARALLEL: ${JUDGE_MAX_PARALLEL:-4}
+    networks: [judge_net]
+    pids_limit: 1024
+    mem_limit: 4g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8080/health', timeout=3).status == 200 else sys.exit(1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
   frontend:
     build: ./frontend
     container_name: asa_frontend
@@ -132,6 +186,11 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+networks:
+  default: {}
+  judge_net:
+    internal: true
 
 volumes:
   pg_data:

@@ -1,9 +1,9 @@
 import { useState } from "react";
 
 const LABEL = {
-  high: { text: "Độ tin cậy cao", tone: "ok" },
-  medium: { text: "Độ tin cậy trung bình", tone: "warn" },
-  low: { text: "Độ tin cậy thấp", tone: "err" },
+  high: { text: "High confidence", tone: "ok" },
+  medium: { text: "Medium confidence", tone: "warn" },
+  low: { text: "Low confidence", tone: "err" },
 };
 
 // Groundedness of the answer in the retrieved passages (see backend app/rag/verification.py). It is a heuristic
@@ -20,7 +20,7 @@ export default function ConfidenceBadge({ confidence, label, unsupportedClaims =
         className={`badge badge--${info.tone} confidence-btn`}
         onClick={() => hasDetails && setOpen((v) => !v)}
         aria-expanded={hasDetails ? open : undefined}
-        title="Mức độ câu trả lời được các đoạn tài liệu hỗ trợ"
+        title="How strongly the document passages support this answer"
       >
         {info.text}: {Math.round(confidence * 100)}%{hasDetails ? (open ? " ▴" : " ▾") : ""}
       </button>
@@ -28,7 +28,7 @@ export default function ConfidenceBadge({ confidence, label, unsupportedClaims =
         <div className="confidence-detail">
           {unsupportedClaims.length > 0 && (
             <>
-              <p className="field-hint">Các câu chưa tìm thấy căn cứ rõ ràng trong tài liệu:</p>
+              <p className="field-hint">Sentences without clear supporting evidence in the documents:</p>
               <ul>
                 {unsupportedClaims.map((c, i) => (
                   <li key={i}>{c}</li>
@@ -37,7 +37,7 @@ export default function ConfidenceBadge({ confidence, label, unsupportedClaims =
             </>
           )}
           {invalidCitations.length > 0 && (
-            <p className="field-hint">Trích dẫn không tồn tại: {invalidCitations.map((n) => `[${n}]`).join(", ")}</p>
+            <p className="field-hint">Missing citations: {invalidCitations.map((n) => `[${n}]`).join(", ")}</p>
           )}
         </div>
       )}

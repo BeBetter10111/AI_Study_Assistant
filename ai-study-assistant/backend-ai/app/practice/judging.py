@@ -1,0 +1,126 @@
+"""Luồng chấm một bài nộp (chạy trong Celery worker ``practice``, session đồng bộ).
+
+queued -> running -> judge (sandbox) -> so đáp án -> chẩn đoán (+ phản ví dụ) -> thưởng nếu AC -> done
+Mỗi bước chuyển trạng thái được publish qua Redis để trình duyệt cập nhật ngay.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Callable, Dict, List, Optional
+
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models.models import Problem, Submission
+from app.practice import gamification
+from app.practice.checker import AC, RE, SE, VERDICT_LABELS, WA, Grading, JudgeCase, grade
+from app.practice.diagnosis import diagnose, find_counterexample
+from app.practice.judge_client import JudgeClient, JudgeUnavailable
+
+logger = logging.getLogger(__name__)
+
+Publisher = Callable[[object, Dict], None]
+STDERR_PREVIEW = 1500
+OUTPUT_PREVIEW = 2000
+
+
+def visible_results(grading: Grading, tests: List[JudgeCase]) -> List[Dict]:
+    """Kết quả từng test cho người học: test mẫu thấy đủ input/đáp án/output; test ẩn chỉ thấy trạng thái + loại test."""
+    by_idx = {t.idx: t for t in tests}
+    rows = []
+    for outcome in grading.tests:
+        row = {"idx": outcome.idx, "verdict": outcome.verdict, "time_ms": outcome.time_ms,
+               "memory_kb": outcome.memory_kb, "tag": outcome.tag, "is_sample": outcome.is_sample}
+        if outcome.is_sample:
+            case = by_idx[outcome.idx]
+            row.update(input=case.input[:OUTPUT_PREVIEW], expected=case.expected[:OUTPUT_PREVIEW],
+                       output=outcome.stdout[:OUTPUT_PREVIEW], stderr=outcome.stderr[-STDERR_PREVIEW:])
+        rows.append(row)
+    return rows
+
+
+def summary_event(sub: Submission) -> Dict:
+    return {
+        "type": "submission", "submission_id": str(sub.id), "problem_id": str(sub.problem_id),
+        "status": sub.status, "verdict": sub.verdict, "verdict_label": VERDICT_LABELS.get(sub.verdict or "", ""),
+        "passed": sub.passed, "total": sub.total,
+        "reward": json.loads(sub.reward_json) if sub.reward_json else None,
+    }
+
+
+def _sample_counterexample(grading: Grading, tests: List[JudgeCase]) -> Optional[Dict]:
+    """Nếu đã sai ngay ở test mẫu thì test mẫu đó chính là phản ví dụ (người học vốn đã thấy nó)."""
+    by_idx = {t.idx: t for t in tests}
+    for outcome in grading.tests:
+        if outcome.is_sample and outcome.verdict in (WA, RE):
+            case = by_idx[outcome.idx]
+            return {"input": case.input, "expected": case.expected, "actual": outcome.stdout,
+                    "verdict": outcome.verdict, "error": None, "from_sample": True}
+    return None
+
+
+def judge_submission(session: Session, submission_id, judge: JudgeClient, publish: Publisher,
+                     final_attempt: bool = True) -> Optional[Dict]:
+    sub = session.get(Submission, submission_id)
+    if sub is None:
+        logger.warning("Submission %s not found", submission_id)
+        return None
+    if sub.status == "done":
+        return summary_event(sub)  # idempotent: a retried task does not judge twice
+    problem = session.get(Problem, sub.problem_id)
+    tests = [JudgeCase(idx=t.idx, input=t.input, expected=t.expected_output, is_sample=t.is_sample, tag=t.tag)
+             for t in problem.tests]
+
+    sub.status = "running"
+    session.commit()
+    publish(sub.user_id, summary_event(sub))
+
+    try:
+        response = judge.execute(
+            source=sub.code, language=sub.language,
+            tests=[{"id": str(t.idx), "input": t.input} for t in tests],
+            time_limit_ms=problem.time_limit_ms, memory_mb=problem.memory_mb,
+        )
+    except (JudgeUnavailable, ValueError) as exc:
+        logger.error("Judging %s failed: %s", sub.id, exc)
+        if not final_attempt and isinstance(exc, JudgeUnavailable):
+            sub.status = "queued"
+            session.commit()
+            raise
+        sub.status, sub.verdict, sub.total = "error", SE, len(tests)
+        sub.diagnosis_json = json.dumps({"category": "system", "headline": "Hệ thống chấm đang gặp sự cố. "
+                                         "Bài nộp này không bị tính, hãy thử lại sau."}, ensure_ascii=False)
+        sub.finished_at = datetime.now(timezone.utc)
+        session.commit()
+        publish(sub.user_id, summary_event(sub))
+        return summary_event(sub)
+
+    grading = grade(tests, response, problem.checker)
+    diagnosis = diagnose(grading, sub.code)
+    if grading.verdict in (WA, RE):
+        diagnosis["counterexample"] = _sample_counterexample(grading, tests) or find_counterexample(
+            judge, source=sub.code, reference=problem.reference_solution, generator_code=problem.generator_code or "",
+            checker=problem.checker, time_limit_ms=problem.time_limit_ms, memory_mb=problem.memory_mb,
+            runs=settings.practice_counterexample_runs, seed_text=str(sub.id),
+        )
+
+    sub.verdict = grading.verdict
+    sub.passed, sub.total = grading.passed, grading.total
+    sub.time_ms, sub.memory_kb = grading.time_ms, grading.memory_kb
+    sub.results_json = json.dumps({
+        "tests": visible_results(grading, tests),
+        "compile_message": grading.compile_message, "compile_line": grading.compile_line,
+    }, ensure_ascii=False)
+    sub.diagnosis_json = json.dumps(diagnosis, ensure_ascii=False)
+    sub.status = "done"
+    sub.finished_at = datetime.now(timezone.utc)
+
+    if grading.verdict == AC:
+        reward = gamification.award_for_accepted(session, sub, problem)
+        sub.reward_json = json.dumps(reward, ensure_ascii=False)
+    session.commit()
+    event = summary_event(sub)
+    publish(sub.user_id, event)
+    return event

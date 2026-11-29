@@ -25,6 +25,8 @@ export default function Sidebar({
   fallbackName,
   onLogout,
   onClose,
+  isAdmin = false,
+  streak = null,
 }) {
   const fileInput = useRef(null);
   const folderInput = useRef(null);
@@ -96,30 +98,38 @@ export default function Sidebar({
         <button
           type="button"
           className="nav-item"
-          aria-current={view === "exam" ? "page" : undefined}
-          onClick={() => go("exam")}
+          aria-current={view === "practice" ? "page" : undefined}
+          onClick={() => go("practice")}
         >
-          <Icon name="exam" />
-          Ôn thi
+          <Icon name="code" />
+          Luyện code
+          {streak && streak.current > 0 && (
+            <span className={`nav-streak${streak.today_done ? " is-lit" : ""}`} title="Chuỗi ngày luyện tập">
+              <Icon name="flame" size={14} />
+              {streak.current}
+            </span>
+          )}
         </button>
         <button
           type="button"
           className="nav-item"
-          aria-current={view === "speaking" ? "page" : undefined}
-          onClick={() => go("speaking")}
+          aria-current={view === "achievements" ? "page" : undefined}
+          onClick={() => go("achievements")}
         >
-          <Icon name="mic" />
-          Luyện nói
+          <Icon name="trophy" />
+          Thành tích
         </button>
-        <button
-          type="button"
-          className="nav-item"
-          aria-current={view === "lecturer" ? "page" : undefined}
-          onClick={() => go("lecturer")}
-        >
-          <Icon name="teacher" />
-          Giảng viên
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={view === "admin" ? "page" : undefined}
+            onClick={() => go("admin")}
+          >
+            <Icon name="shield" />
+            Quản trị đề
+          </button>
+        )}
       </nav>
 
       <div className="sb-section">

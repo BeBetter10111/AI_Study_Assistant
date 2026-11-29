@@ -42,7 +42,7 @@ export default function MindmapPanel({ documentId, onClose }) {
       .then((res) => !cancelled && setState({ loading: false, error: null, data: res.data }))
       .catch((err) =>
         !cancelled &&
-        setState({ loading: false, error: getErrorMessage(err, "Không tải được sơ đồ tư duy."), data: null })
+        setState({ loading: false, error: getErrorMessage(err, "Could not load the mind map."), data: null })
       );
     return () => {
       cancelled = true;
@@ -63,19 +63,19 @@ export default function MindmapPanel({ documentId, onClose }) {
   }, [selected, edges]);
 
   return (
-    <div className="mindmap" role="region" aria-label="Sơ đồ tư duy">
+    <div className="mindmap" role="region" aria-label="Mind map">
       <div className="mindmap-head">
-        <b>Sơ đồ tư duy</b>
-        {state.data?.enabled && <span className="mindmap-stats">{nodes.length} khái niệm · {edges.length} quan hệ</span>}
-        <button type="button" className="mindmap-close" onClick={onClose} aria-label="Đóng sơ đồ tư duy">×</button>
+        <b>Mind map</b>
+        {state.data?.enabled && <span className="mindmap-stats">{nodes.length} concepts · {edges.length} relationships</span>}
+        <button type="button" className="mindmap-close" onClick={onClose} aria-label="Close mind map">×</button>
       </div>
-      {state.loading && <p className="msg-extra">Đang tải…</p>}
+      {state.loading && <p className="msg-extra">Loading…</p>}
       {state.error && <p className="note note--err">{state.error}</p>}
       {state.data && !state.data.enabled && (
-        <p className="msg-extra">Đồ thị tri thức đang tắt (đặt KG_ENABLED=true ở backend rồi tải lại tài liệu).</p>
+        <p className="msg-extra">The knowledge graph is disabled (set KG_ENABLED=true in the backend and re-upload the document).</p>
       )}
       {state.data?.enabled && nodes.length === 0 && (
-        <p className="msg-extra">Chưa có khái niệm nào cho tài liệu này.</p>
+        <p className="msg-extra">No concepts are available for this document.</p>
       )}
       {nodes.length > 0 && (
         <svg viewBox={`0 0 ${W} ${H}`} className="mindmap-svg">
@@ -115,7 +115,7 @@ export default function MindmapPanel({ documentId, onClose }) {
         <p className="msg-extra">
           <b>{byId.get(selected).name}</b>
           {byId.get(selected).chunk_indices?.length > 0 &&
-            ` — xuất hiện ở đoạn ${byId.get(selected).chunk_indices.slice(0, 8).join(", ")}`}
+            ` — appears in passage${byId.get(selected).chunk_indices.length === 1 ? "" : "s"} ${byId.get(selected).chunk_indices.slice(0, 8).join(", ")}`}
         </p>
       )}
     </div>

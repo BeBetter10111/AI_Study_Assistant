@@ -20,11 +20,13 @@ import SignupPage from "./features/auth/SignupPage";
 import ForgotPasswordPage from "./features/auth/ForgotPasswordPage";
 import VerifyCodePage from "./features/auth/VerifyCodePage";
 import ResetPasswordPage from "./features/auth/ResetPasswordPage";
-import ExamView from "./features/exam/ExamView";
-import LecturerView from "./features/lecturer/LecturerView";
-import SpeakingView from "./features/speaking/SpeakingView";
 import ProfilePage from "./features/profile/ProfilePage";
 import SettingsPage from "./features/settings/SettingsPage";
+import PracticePage from "./features/practice/PracticePage";
+import ProblemPage from "./features/practice/ProblemPage";
+import AchievementsPage from "./features/practice/AchievementsPage";
+import ProblemAdminPage from "./features/admin/ProblemAdminPage";
+import { getStats, startPracticeSocket, stopPracticeSocket } from "./services/practice";
 import Sidebar from "./components/Sidebar";
 import ConfirmDialog from "./components/ConfirmDialog";
 import Icon from "./components/Icons";
@@ -33,11 +35,22 @@ const UPLOAD_CONCURRENCY = 3;
 const ALLOWED_EXT = /\.(pdf|docx|pptx|md)$/i;
 const DONE_STATUSES = ["embedded", "failed"];
 
-// Screens available after login. Store the route in the URL hash (#/profile) so reloads stay on the same screen.
-const VIEWS = ["chat", "quiz", "flashcard", "exam", "speaking", "lecturer", "profile", "settings"];
-const readView = () => {
-  const name = window.location.hash.replace(/^#\/?/, "");
-  return VIEWS.includes(name) ? name : "chat";
+// Screens available after login. Store the route in the URL hash (#/profile, #/practice/<slug>) so reloads stay
+// on the same screen.
+const VIEWS = ["chat", "quiz", "flashcard", "profile", "settings", "practice", "achievements", "admin"];
+const PRACTICE_VIEWS = ["practice", "achievements"];
+const readRoute = () => {
+  const [name, ...rest] = window.location.hash.replace(/^#\/?/, "").split("/");
+  const view = VIEWS.includes(name) ? name : "chat";
+  let param = null;
+  if (view === "practice" && rest.length && rest[0]) {
+    try {
+      param = decodeURIComponent(rest.join("/"));
+    } catch {
+      param = null;
+    }
+  }
+  return { view, param };
 };
 
 // The server list is the source of truth; retain local-only items (uploading / failed uploads).
@@ -83,7 +96,9 @@ export default function App() {
   const [resetEmail, setResetEmail] = useState("");
   const [resetToken, setResetToken] = useState(null); 
   const [loginNotice, setLoginNotice] = useState(null);
-  const [view, setView] = useState(readView);
+  const [route, setRoute] = useState(readRoute);
+  const view = route.view;
+  const [practiceStats, setPracticeStats] = useState(null);
   const [navOpen, setNavOpen] = useState(false);
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [pendingDelete, setPendingDelete] = useState(null); // {type: "document" | "conversation", id, name}
@@ -95,10 +110,9 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [documentId, setDocumentId] = useState(null);
   const [uploads, setUploads] = useState([]); 
-  const [quizTopic, setQuizTopic] = useState(""); // weak topic sent from exam mode to the quiz screen
 
   useEffect(() => {
-    const onHash = () => setView(readView());
+    const onHash = () => setRoute(readRoute());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -110,6 +124,7 @@ export default function App() {
 
   // Expired / revoked token (e.g. after changing the password elsewhere): return to the login screen.
   const expireSession = useCallback(() => {
+    setPracticeStats(null);
     setAuthToken(null);
     localStorage.removeItem("auth_token");
     localStorage.removeItem("auth_email");
@@ -178,6 +193,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    setPracticeStats(null);
     setAuthToken(null);
     localStorage.removeItem("auth_token");
     localStorage.removeItem("auth_email");
@@ -261,6 +277,26 @@ export default function App() {
       cancelled = true;
     };
   }, [userEmail, refreshConversations]);
+
+  // Practice room: live verdict socket for the whole session + streak/coin stats for the header and sidebar.
+  const refreshStats = useCallback(() => {
+    getStats()
+      .then((res) => setPracticeStats(res.data))
+      .catch(() => {
+        /* the practice room is optional: keep the previous numbers */
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!userEmail) return undefined;
+    startPracticeSocket();
+    refreshStats();
+    return () => stopPracticeSocket();
+  }, [userEmail, refreshStats]);
+
+  useEffect(() => {
+    if (userEmail && PRACTICE_VIEWS.includes(view)) refreshStats();
+  }, [userEmail, view, refreshStats]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -411,6 +447,8 @@ export default function App() {
   }
 
   const scopeName = documentId ? uploads.find((u) => u.id === documentId)?.name : null;
+  const isAdmin = (profile?.role || "").toLowerCase() === "admin";
+  const openProblem = (slug) => navigate(`practice/${encodeURIComponent(slug)}`);
   const scopeLabel = scopeName || "Tất cả tài liệu";
 
   return (
@@ -441,6 +479,8 @@ export default function App() {
         fallbackName={userEmail}
         onLogout={() => setConfirmingLogout(true)}
         onClose={() => setNavOpen(false)}
+        isAdmin={isAdmin}
+        streak={practiceStats?.streak}
       />
       <div className="scrim" onClick={() => setNavOpen(false)} />
 
@@ -471,29 +511,41 @@ export default function App() {
           />
         </main>
         <main className="view" hidden={view !== "quiz"}>
-          <QuizPlayer documentId={documentId} scopeLabel={scopeLabel} prefillTopic={quizTopic} />
+          <QuizPlayer documentId={documentId} scopeLabel={scopeLabel} />
         </main>
         <main className="view" hidden={view !== "flashcard"}>
           <FlashcardDeck documentId={documentId} scopeLabel={scopeLabel} />
         </main>
-        <main className="view" hidden={view !== "exam"}>
-          <ExamView
-            documentId={documentId}
-            scopeLabel={scopeLabel}
-            onPracticeTopic={(topic) => {
-              setQuizTopic(topic);
-              navigate("quiz");
-            }}
-          />
-        </main>
-        {view === "speaking" && (
+        {view === "practice" && (
           <main className="view">
-            <SpeakingView />
+            {route.param ? (
+              <ProblemPage
+                key={route.param}
+                slug={route.param}
+                onBack={() => navigate("practice")}
+                onStatsChanged={refreshStats}
+              />
+            ) : (
+              <PracticePage stats={practiceStats} onOpenProblem={openProblem} />
+            )}
           </main>
         )}
-        <main className="view" hidden={view !== "lecturer"}>
-          <LecturerView documentId={documentId} scopeLabel={scopeLabel} />
-        </main>
+        {view === "achievements" && (
+          <main className="view">
+            <AchievementsPage stats={practiceStats} />
+          </main>
+        )}
+        {view === "admin" && (
+          <main className="view">
+            {isAdmin ? (
+              <ProblemAdminPage onTryProblem={openProblem} />
+            ) : (
+              <div className="page">
+                <p className="page-sub">{profile ? "Trang này chỉ dành cho Ban CLB." : "Đang tải…"}</p>
+              </div>
+            )}
+          </main>
+        )}
         {view === "profile" && (
           <main className="view">
             <ProfilePage profile={profile} onUpdated={setProfile} />

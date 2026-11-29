@@ -8,7 +8,7 @@ import { askQuestionStream, createConversation, getErrorMessage } from "../../se
 // when the user opens a different conversation, so these values only need to be read during initialization.
 export default function ChatWindow({
   documentId = null,
-  scopeLabel = "Tất cả tài liệu",
+  scopeLabel = "All documents",
   hasDocuments = false,
   conversationId = null,
   initialMessages = [],
@@ -103,7 +103,7 @@ export default function ChatWindow({
         console.warn("Could not create a conversation; this chat will not be saved:", err?.message);
         // Conversation limit reached (403): the assistant can still respond, but explain why this conversation was not saved.
         if (err?.response?.status === 403) {
-          saveWarning = `${getErrorMessage(err, "")} Cuộc trò chuyện này sẽ không được lưu.`.trim();
+          saveWarning = `${getErrorMessage(err, "")} This conversation will not be saved.`.trim();
         }
       }
     }
@@ -175,7 +175,7 @@ export default function ChatWindow({
       );
       if (!answered && !failed) {
         markPartial();
-        setError("Trợ lý không trả về câu trả lời. Vui lòng thử lại.");
+        setError("The assistant did not return an answer. Please try again.");
       }
     } catch (err) {
       markPartial();
@@ -205,11 +205,11 @@ export default function ChatWindow({
       <div className="chat-scroll" ref={scrollRef}>
         {isEmpty ? (
           <div className="hero">
-            <h1 className="hero-title">Hôm nay bạn muốn ôn gì?</h1>
+            <h1 className="hero-title">What would you like to study today?</h1>
             <p className="hero-sub">
               {hasDocuments
-                ? "Hỏi bất kỳ điều gì về tài liệu đã tải lên."
-                : "Tải tài liệu lên ở thanh bên rồi đặt câu hỏi về nội dung."}
+                ? "Ask anything about the documents you uploaded."
+                : "Upload documents from the sidebar, then ask questions about their content."}
             </p>
           </div>
         ) : (
@@ -230,23 +230,23 @@ export default function ChatWindow({
                   />
                   {message.ttsText && typeof window !== "undefined" && window.speechSynthesis && (
                     <button type="button" className="msg-action" onClick={() => speak(message.ttsText, index)}>
-                      {speakingIndex === index ? "Dừng đọc" : "Nghe phát âm"}
+                      {speakingIndex === index ? "Stop reading" : "Listen to pronunciation"}
                     </button>
                   )}
-                  {message.toolUsed && <p className="msg-extra">Đã dùng công cụ: {message.toolUsed}</p>}
-                  {message.partial && <p className="msg-extra">Câu trả lời chưa hoàn chỉnh (đã dừng hoặc bị gián đoạn).</p>}
+                  {message.toolUsed && <p className="msg-extra">Tool used: {message.toolUsed}</p>}
+                  {message.partial && <p className="msg-extra">The answer is incomplete (stopped or interrupted).</p>}
                   {message.cached && (
-                    <p className="msg-extra">Trả lời từ một câu hỏi tương tự đã hỏi trước đó.</p>
+                    <p className="msg-extra">Answer from a previously asked, similar question.</p>
                   )}
                   {message.steps && message.steps.length > 0 && (
                     <details className="msg-extra">
-                      <summary>Xem các bước xử lý</summary>
+                      <summary>View processing steps</summary>
                       <StepList steps={message.steps} />
                     </details>
                   )}
                   {message.citations && message.citations.length > 0 && (
                     <details className="msg-extra">
-                      <summary>Nguồn trích dẫn ({message.citations.length})</summary>
+                      <summary>Citations ({message.citations.length})</summary>
                       <ul className="sources">
                         {message.citations.map((citation, cIndex) => (
                           <li key={cIndex} className="source">
@@ -265,7 +265,7 @@ export default function ChatWindow({
               <div className="live msg-extra" role="status">
                 {steps.length === 0 ? (
                   <span className="step">
-                    <span className="spinner" /> Đang bắt đầu…
+                    <span className="spinner" /> Starting…
                   </span>
                 ) : (
                   <StepList steps={steps} />
@@ -291,8 +291,8 @@ export default function ChatWindow({
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Đặt câu hỏi về tài liệu của bạn…"
-            aria-label="Câu hỏi"
+            placeholder="Ask a question about your documents…"
+            aria-label="Question"
             rows={1}
             disabled={isLoading}
           />
@@ -302,11 +302,11 @@ export default function ChatWindow({
             </span>
             {documentId && (
               <button type="button" className="msg-action" onClick={() => setShowMindmap((v) => !v)} aria-pressed={showMindmap}>
-                Sơ đồ tư duy
+                Mind map
               </button>
             )}
             {isLoading ? (
-              <button type="button" className="send" onClick={handleStop} aria-label="Dừng trả lời" title="Dừng">
+              <button type="button" className="send" onClick={handleStop} aria-label="Stop answer" title="Stop">
                 <Icon name="stop" size={17} />
               </button>
             ) : (
@@ -315,7 +315,7 @@ export default function ChatWindow({
                 className="send"
                 onClick={handleSend}
                 disabled={!input.trim()}
-                aria-label="Gửi câu hỏi"
+                aria-label="Send question"
               >
                 <Icon name="send" size={17} />
               </button>

@@ -1,0 +1,64 @@
+{
+  "slug": "tong-hai-so",
+  "title": "Tổng hai số",
+  "difficulty": "easy",
+  "topics": [
+    "nhap-xuat",
+    "so-hoc"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "checker": "tokens",
+  "statement_md": "Bài khởi động của CLB: cho hai số nguyên $a$ và $b$, hãy in ra tổng của chúng.\n\nĐừng quên rằng số có thể **âm** và rất **lớn**.",
+  "input_format": "Một dòng gồm hai số nguyên a và b, cách nhau bởi dấu cách.",
+  "output_format": "In ra một số nguyên duy nhất là a + b.",
+  "constraints_md": "- -10^18 ≤ a, b ≤ 10^18",
+  "reference_solution": "import sys\na, b = map(int, sys.stdin.read().split())\nprint(a + b)\n",
+  "generator": "def generate(rng, size):\n    bound = min(10 ** 18, 10 ** min(18, size))\n    return f\"{rng.randint(-bound, bound)} {rng.randint(-bound, bound)}\\n\"\n",
+  "tests": [
+    {
+      "input": "3 5\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "8\n"
+    },
+    {
+      "input": "-7 2\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "-5\n"
+    },
+    {
+      "input": "0 0\n",
+      "tag": "zero"
+    },
+    {
+      "input": "-1 1\n",
+      "tag": "edge"
+    },
+    {
+      "input": "1000000000000000000 1000000000000000000\n",
+      "tag": "max"
+    },
+    {
+      "input": "-1000000000000000000 -1000000000000000000\n",
+      "tag": "min"
+    },
+    {
+      "input": "999999999999999999 -1\n",
+      "tag": "edge"
+    }
+  ],
+  "random_tests": [
+    {
+      "size": 9,
+      "count": 2,
+      "tag": "random"
+    },
+    {
+      "size": 18,
+      "count": 1,
+      "tag": "large"
+    }
+  ]
+}

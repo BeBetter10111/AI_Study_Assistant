@@ -17,7 +17,7 @@ function Bar({ value, low, high, weak }) {
 }
 
 // Exam-prep mode: syllabus -> exam -> server-side grading -> per-topic report.
-export default function ExamView({ documentId = null, scopeLabel = "Tất cả tài liệu", onPracticeTopic }) {
+export default function ExamView({ documentId = null, scopeLabel = "All documents", onPracticeTopic }) {
   const [tab, setTab] = useState("new");
   const [phase, setPhase] = useState(PHASE.HOME);
   const [title, setTitle] = useState("");
@@ -39,7 +39,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
     try {
       setHistory((await listExams()).data);
     } catch (err) {
-      setError(getErrorMessage(err, "Không tải được danh sách đề thi."));
+      setError(getErrorMessage(err, "Could not load the exam list."));
     }
   }, []);
 
@@ -48,7 +48,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
     if (tab === "report") {
       getWeakTopics()
         .then((res) => setReport(res.data))
-        .catch((err) => setError(getErrorMessage(err, "Không tải được báo cáo.")));
+        .catch((err) => setError(getErrorMessage(err, "Could not load the report.")));
     }
   }, [tab, refreshHistory]);
 
@@ -76,7 +76,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
       });
       begin(res.data);
     } catch (err) {
-      setError(getErrorMessage(err, "Không tạo được đề thi."));
+      setError(getErrorMessage(err, "Could not generate the exam."));
     } finally {
       setBusy(false);
     }
@@ -93,7 +93,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
       setPhase(PHASE.RESULT);
     } catch (err) {
       submittingRef.current = false;
-      setError(getErrorMessage(err, "Không nộp được bài."));
+      setError(getErrorMessage(err, "Could not submit the exam."));
     } finally {
       setBusy(false);
     }
@@ -115,7 +115,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
       begin((await getExam(id)).data);
       setTab("new");
     } catch (err) {
-      setError(getErrorMessage(err, "Không mở được đề thi."));
+      setError(getErrorMessage(err, "Could not open the exam."));
     }
   };
 
@@ -124,7 +124,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
       await deleteExam(id);
       refreshHistory();
     } catch (err) {
-      setError(getErrorMessage(err, "Không xoá được đề thi."));
+      setError(getErrorMessage(err, "Could not delete the exam."));
     }
   };
 
@@ -136,22 +136,22 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
         <header className="page-head">
           <h1 className="page-title">{exam.title}</h1>
           <p className="page-sub">
-            {answered}/{exam.num_questions} câu đã trả lời
+            {answered}/{exam.num_questions} questions answered
             {secondsLeft != null && (
               <span className={`badge ${secondsLeft < 60 ? "badge--err" : "badge--ok"}`} style={{ marginLeft: 10 }}>
-                Còn {fmtTime(secondsLeft)}
+                Time left: {fmtTime(secondsLeft)}
               </span>
             )}
           </p>
         </header>
         {error && <p className="note note--err">{error}</p>}
         {exam.skipped_topics?.length > 0 && (
-          <p className="note">Chủ đề chưa có nội dung trong tài liệu nên bị bỏ qua: {exam.skipped_topics.join(", ")}.</p>
+          <p className="note">Topics with no matching document content were skipped: {exam.skipped_topics.join(", ")}.</p>
         )}
         {exam.questions.map((q) => (
           <section key={q.index} className="card card-pad exam-q">
             <p className="field-hint">
-              Câu {q.index + 1} · {q.topic}
+              Question {q.index + 1} · {q.topic}
             </p>
             <h2 className="question">{q.question}</h2>
             <div className="options">
@@ -172,7 +172,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
         ))}
         <div className="actions">
           <button type="button" className="btn btn--primary btn--lg" disabled={busy} onClick={handleSubmit}>
-            {busy ? "Đang chấm…" : "Nộp bài"}
+            {busy ? "Grading…" : "Submit exam"}
           </button>
         </div>
       </div>
@@ -184,17 +184,17 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
     return (
       <div className="page">
         <header className="page-head">
-          <h1 className="page-title">Kết quả</h1>
-          <p className="page-sub">Chấm điểm trên máy chủ, đáp án chỉ hiện sau khi nộp.</p>
+          <h1 className="page-title">Results</h1>
+          <p className="page-sub">Graded on the server; answers are shown only after submission.</p>
         </header>
         <section className="card card-pad" style={{ display: "grid", gap: 14 }}>
           <div className="result-score">{result.score}%</div>
           <p className="page-sub">
-            Đúng {result.correct}/{result.total} câu
-            {result.unanswered > 0 ? ` · bỏ trống ${result.unanswered}` : ""}
-            {result.overtime ? " · quá giờ" : ""}
+            Correct: {result.correct}/{result.total}
+            {result.unanswered > 0 ? ` · unanswered: ${result.unanswered}` : ""}
+            {result.overtime ? " · overtime" : ""}
           </p>
-          <h3 className="card-title">Theo chủ đề</h3>
+          <h3 className="card-title">By topic</h3>
           {result.per_topic.map((t) => (
             <div key={t.topic} className="topic-row">
               <span>{t.topic}</span>
@@ -206,23 +206,23 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
           ))}
           {result.weak_topics.length > 0 && (
             <div>
-              <h3 className="card-title">Cần ôn lại</h3>
+              <h3 className="card-title">Needs review</h3>
               <div className="actions">
                 {result.weak_topics.map((t) => (
                   <button key={t} type="button" className="btn" onClick={() => onPracticeTopic?.(t)}>
-                    Luyện quiz: {t}
+                    Practice quiz: {t}
                   </button>
                 ))}
               </div>
             </div>
           )}
         </section>
-        <h3 className="card-title" style={{ margin: "18px 0 8px" }}>Xem lại đáp án</h3>
+        <h3 className="card-title" style={{ margin: "18px 0 8px" }}>Review answers</h3>
         {result.review.map((r) => (
           <section key={r.index} className="card card-pad exam-q">
             <p className="field-hint">
-              Câu {r.index + 1} · {r.topic} ·{" "}
-              <span className={`badge badge--${r.is_correct ? "ok" : "err"}`}>{r.is_correct ? "Đúng" : "Sai"}</span>
+              Question {r.index + 1} · {r.topic} ·{" "}
+              <span className={`badge badge--${r.is_correct ? "ok" : "err"}`}>{r.is_correct ? "Correct" : "Incorrect"}</span>
             </p>
             <h2 className="question">{r.question}</h2>
             <div className="options">
@@ -243,10 +243,10 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
         ))}
         <div className="actions">
           <button type="button" className="btn btn--primary btn--lg" onClick={() => setPhase(PHASE.HOME)}>
-            Xong
+            Done
           </button>
           <button type="button" className="btn btn--lg" onClick={() => begin(exam)}>
-            Làm lại đề này
+            Retake this exam
           </button>
         </div>
       </div>
@@ -257,11 +257,11 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
   return (
     <div className="page">
       <header className="page-head">
-        <h1 className="page-title">Ôn thi</h1>
-        <p className="page-sub">Tạo đề từ đề cương, làm bài có giới hạn thời gian và xem báo cáo chủ đề yếu.</p>
+        <h1 className="page-title">Exam Practice</h1>
+        <p className="page-sub">Create an exam from a syllabus, take it with a time limit, and review weak topics.</p>
       </header>
       <div className="tabs" role="tablist">
-        {[["new", "Tạo đề"], ["history", "Đề đã tạo"], ["report", "Chủ đề yếu"]].map(([key, label]) => (
+        {[["new", "Create"], ["history", "History"], ["report", "Weak topics"]].map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} className="tab" onClick={() => setTab(key)}>
             {label}
           </button>
@@ -272,36 +272,36 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
       {tab === "new" && (
         <section className="card card-pad" style={{ display: "grid", gap: 14 }}>
           <div className="field">
-            <label htmlFor="exam-title">Tên đề (tuỳ chọn)</label>
+            <label htmlFor="exam-title">Exam title (optional)</label>
             <input id="exam-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
           </div>
           <div className="field">
-            <label htmlFor="exam-syllabus">Đề cương (mỗi chủ đề một dòng)</label>
+            <label htmlFor="exam-syllabus">Syllabus (one topic per line)</label>
             <textarea
               id="exam-syllabus"
               className="input"
               rows={6}
               value={syllabus}
               onChange={(e) => setSyllabus(e.target.value)}
-              placeholder={"1. Stack và Queue\n2. Danh sách liên kết\n3. Cây nhị phân"}
+              placeholder={"1. Stacks and queues\n2. Linked lists\n3. Binary trees"}
             />
           </div>
           <div className="exam-row">
             <div className="field">
-              <label htmlFor="exam-n">Số câu</label>
+              <label htmlFor="exam-n">Number of questions</label>
               <input id="exam-n" type="number" min={1} max={40} className="input input--num" value={numQuestions}
                 onChange={(e) => setNumQuestions(e.target.value)} />
             </div>
             <div className="field">
-              <label htmlFor="exam-d">Thời gian (phút, tuỳ chọn)</label>
+              <label htmlFor="exam-d">Time limit (minutes, optional)</label>
               <input id="exam-d" type="number" min={1} max={600} className="input input--num" value={duration}
                 onChange={(e) => setDuration(e.target.value)} />
             </div>
           </div>
-          <p className="field-hint">Phạm vi tài liệu: {scopeLabel}. Câu hỏi chỉ được tạo từ nội dung có trong tài liệu.</p>
+          <p className="field-hint">Scope: {scopeLabel}. Questions are generated only from document content.</p>
           <div className="actions">
             <button type="button" className="btn btn--primary btn--lg" disabled={busy || syllabus.trim().length < 3} onClick={handleGenerate}>
-              {busy ? "Đang tạo đề…" : "Tạo đề thi"}
+              {busy ? "Generating exam…" : "Generate exam"}
             </button>
           </div>
         </section>
@@ -310,21 +310,21 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
       {tab === "history" && (
         <section className="card card-pad">
           {history.length === 0 ? (
-            <p className="field-hint">Chưa có đề nào.</p>
+            <p className="field-hint">No exams yet.</p>
           ) : (
             history.map((h) => (
               <div key={h.id} className="list-row">
                 <div>
                   <b>{h.title}</b>
                   <p className="field-hint">
-                    {h.num_questions} câu · {h.attempts} lần làm
-                    {h.best_score != null ? ` · cao nhất ${h.best_score}%` : ""}
-                    {h.last_score != null ? ` · gần nhất ${h.last_score}%` : ""}
+                    {h.num_questions} questions · {h.attempts} attempts
+                    {h.best_score != null ? ` · best ${h.best_score}%` : ""}
+                    {h.last_score != null ? ` · latest ${h.last_score}%` : ""}
                   </p>
                 </div>
                 <div className="actions">
-                  <button type="button" className="btn" onClick={() => retake(h.id)}>Làm bài</button>
-                  <button type="button" className="btn" onClick={() => remove(h.id)}>Xoá</button>
+                  <button type="button" className="btn" onClick={() => retake(h.id)}>Take exam</button>
+                  <button type="button" className="btn" onClick={() => remove(h.id)}>Delete</button>
                 </div>
               </div>
             ))
@@ -335,21 +335,21 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
       {tab === "report" && (
         <section className="card card-pad" style={{ display: "grid", gap: 12 }}>
           {!report ? (
-            <p className="field-hint">Đang tải…</p>
+            <p className="field-hint">Loading…</p>
           ) : report.topics.length === 0 ? (
-            <p className="field-hint">Chưa có dữ liệu. Hãy làm ít nhất một đề thi.</p>
+            <p className="field-hint">No data yet. Complete at least one exam.</p>
           ) : (
             <>
               <p className="field-hint">
-                Dựa trên {report.attempts_considered} lần làm bài. Độ chính xác được làm mượt (Laplace) và hiển thị khoảng tin cậy Wilson;
-                chủ đề có dưới 3 câu chỉ là tham khảo.
+                Based on {report.attempts_considered} attempts. Accuracy is Laplace-smoothed and shown with Wilson confidence intervals;
+                topics with fewer than 3 questions are for reference only.
               </p>
               {report.topics.map((t) => (
                 <div key={t.topic} className="topic-row">
                   <span>{t.topic}</span>
                   <Bar value={t.smoothed_accuracy} low={t.wilson_low} high={t.wilson_high} weak={t.weak} />
                   <span className={`badge badge--${t.weak ? "err" : t.needs_more_data ? "warn" : "ok"}`}>
-                    {t.weak ? "Yếu" : t.needs_more_data ? "Cần thêm dữ liệu" : "Ổn"} · {t.correct}/{t.total}
+                    {t.weak ? "Weak" : t.needs_more_data ? "More data needed" : "Good"} · {t.correct}/{t.total}
                   </span>
                 </div>
               ))}
@@ -357,7 +357,7 @@ export default function ExamView({ documentId = null, scopeLabel = "Tất cả t
                 <div className="actions">
                   {report.recommendations.map((r) => (
                     <button key={r.topic} type="button" className="btn" onClick={() => onPracticeTopic?.(r.topic)}>
-                      Luyện quiz: {r.topic}
+                      Practice quiz: {r.topic}
                     </button>
                   ))}
                 </div>

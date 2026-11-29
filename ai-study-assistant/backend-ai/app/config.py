@@ -16,49 +16,15 @@ class Settings(BaseSettings):
 
     llm_backend: str = "vllm"
     llm_model_name: str = "change-me"
-    # llm_tensor_parallel_size: int = 4
-    # gpu_memory_utilization: float = 0.85
-    llm_quantization: str = "awq"              # "" (off) | awq | gptq | fp8 — passed to vllm.LLM only when set
-    llm_dtype: str = "auto"                 # passed to vllm.LLM only when not "auto" (vLLM's own default)
-    llm_max_model_len: int = 4096           # context window limit for RAG (was hardcoded)
-    # Speculative decoding (vLLM only; ignored on Ollama). Output distribution is unchanged.
-    llm_speculative_method: str = "none"    # none | ngram | draft
-    llm_speculative_tokens: int = 5
-    llm_speculative_ngram_max: int = 4      # ngram / prompt-lookup window
-    llm_speculative_draft_model: str = ""   # required for method="draft"
+    llm_tensor_parallel_size: int = 4
+    gpu_memory_utilization: float = 0.85
 
     ollama_base_url: str = "http://host.docker.internal:11434"
     ollama_model_name: str = "qwen2.5:7b"
     ollama_num_ctx: int = 8192
     ollama_timeout_s: float = 300.0
 
-    max_response_latency_ms: int = 800  # Kept for compatibility; total latency is only logged (info) now.
-    max_ttft_ms: int = 2000  # Time-to-first-token target on /query/stream; a warning is logged above it.
-
-    # --- Post-generation verification (groundedness check + confidence badge), see app/rag/verification.py ---
-    verification_enabled: bool = True
-    verification_use_embeddings: bool = True      # False -> lexical evidence only (fastest)
-    verification_threshold: float = 0.5           # tau when embeddings are used (0.5*cos + 0.5*lexical)
-    verification_lexical_threshold: float = 0.4   # tau in lexical-only mode
-    verification_max_claims: int = 20
-
-    # --- Exam-prep mode and lecturer mode ---
-    max_exams_per_user: int = 100
-    max_bank_items_per_user: int = 2000
-    exam_max_questions: int = 40
-    exam_max_topics: int = 12
-    exam_weak_threshold: float = 0.6        # smoothed topic accuracy below this => "weak"
-    exam_weak_min_questions: int = 3        # need at least this many answered questions before judging a topic
-
-    # --- Speaking practice (Whisper speech-to-text) ---
-    stt_enabled: bool = True
-    stt_backend: str = "faster-whisper"     # only faster-whisper (CTranslate2) is implemented
-    whisper_model: str = "small"            # tiny | base | small | medium | large-v3
-    whisper_device: str = "auto"            # auto | cpu | cuda
-    whisper_compute_type: str = "int8"
-    stt_max_audio_mb: int = 10
-    stt_max_audio_seconds: int = 120
-
+    max_response_latency_ms: int = 800
     jwt_secret: str = "change-me"
     app_env: str = "production"
     jwt_algorithm: str = "HS256"
@@ -124,7 +90,7 @@ class Settings(BaseSettings):
     # indefinitely, exhausting the thread pool (default 40) and blocking logins. 0 = unlimited.
     max_concurrent_generations: int = 4
     # Upload: concurrent MinIO writes, maximum wait time for a slot, and per-user limits.
-    max_concurrent_uploads: int = 4
+    max_concurrent_uploads: int = 3
     upload_slot_wait_s: float = 30.0
     max_documents_per_user: int = 1000
     max_storage_per_user_mb: int = 3 * 1024
@@ -140,59 +106,6 @@ class Settings(BaseSettings):
 
     allowed_origins: str = "http://localhost:5173"
 
-    # ===================== Multi-domain extensions (all optional) =====================
-    # --- STEM: formula-aware PDF extraction (Markdown + LaTeX) ---
-    # "none" (PyMuPDF text, current behaviour) | "marker" | "nougat" | "vlm".
-    stem_extraction_backend: str = "none"
-    # Pages whose math score is >= this threshold are sent to the extractor (0..1).
-    stem_math_score_threshold: float = 0.15
-    # Send EVERY page to the extractor (slow); otherwise only math-looking pages.
-    stem_extract_all_pages: bool = False
-    # Vision-language model used by the "vlm" backend.
-    vlm_provider: str = "ollama"            # "ollama" | "openai" (any OpenAI-compatible server, e.g. vLLM)
-    vlm_base_url: str = ""                  # empty -> OLLAMA_BASE_URL (ollama) / https://api.openai.com (openai)
-    vlm_model: str = "qwen2.5vl:7b"
-    vlm_api_key: str = "not-needed"
-    vlm_timeout_s: float = 180.0
-    vlm_max_pages: int = 60                 # cap per document (cost / latency guard)
-    vlm_dpi: int = 150
-    nougat_cmd: str = "nougat"
-    nougat_timeout_s: float = 900.0
-
-    # --- Law / administration: hierarchical chunking (Phần > Chương > Mục > Điều > Khoản) ---
-    legal_chunking_mode: str = "auto"       # "auto" (detect) | "on" | "off"
-    legal_min_articles: int = 3             # auto-detect: minimum number of "Điều N." headings
-    # At query time, pull sibling clauses of every retrieved article (keeps exceptions/conditions).
-    rag_legal_expand_article: bool = True
-    rag_legal_expand_max_chunks: int = 6    # extra chunks added per answer (token budget guard)
-
-    # --- Medicine / life sciences: entity linking & query expansion ---
-    query_expansion_enabled: bool = True
-    query_expansion_max_terms: int = 8
-    medical_lexicon_paths: str = ""         # comma-separated extra JSON/CSV lexicons (e.g. converted MeSH)
-    umls_api_key: str = ""                  # optional UMLS UTS key; empty = lexicon only
-    umls_timeout_s: float = 2.0
-
-    # --- GraphRAG (knowledge graph / mindmap) ---
-    kg_enabled: bool = False
-    kg_backend: str = "postgres"            # "postgres" | "neo4j" (requires the `neo4j` driver)
-    kg_use_llm: bool = True                 # False -> heuristic extraction only (no LLM call at ingestion)
-    kg_max_chunks_per_doc: int = 40
-    kg_batch_size: int = 4
-    kg_hops: int = 1
-    kg_max_facts: int = 12
-    neo4j_uri: str = ""
-    neo4j_user: str = "neo4j"
-    neo4j_password: str = ""
-
-    # --- Agentic router & tools ---
-    router_enabled: bool = True
-    router_llm_enabled: bool = False        # one extra structured-output LLM call for ambiguous questions
-    math_tool_enabled: bool = True
-    math_tool_timeout_s: float = 3.0
-    language_tool_enabled: bool = True
-    languagetool_url: str = ""              # e.g. http://languagetool:8010 ; empty -> LLM-based correction
-
     # RAGAS evaluation 
     # Judge LLM: "ollama" (default, reuses OLLAMA_BASE_URL) or "openai" (any
     # OpenAI-compatible server: vLLM, OpenAI, ...).  A judge stronger than the
@@ -204,6 +117,32 @@ class Settings(BaseSettings):
     ragas_max_workers: int = 2           # parallel judge calls; keep low for a local GPU
     ragas_timeout_s: float = 600.0       # per judge call
     ragas_output_dir: str = "eval_results"
+
+    # --- Practice room (code judge, hints, streak / coins) ---------------------------------------------------
+    # "http": call the isolated judge container (nsjail). "local": run code in-process with rlimits only —
+    # NOT isolated, refused when APP_ENV=production; meant for tests and quick local experiments.
+    judge_mode: str = "http"
+    judge_url: str = "http://judge:8080"
+    judge_token: str = ""
+    judge_timeout_s: float = 120.0
+    # Celery queue for judging / problem generation (served by the `practice-worker` service), separate from
+    # document ingestion so a long PDF never delays a verdict.
+    practice_queue: str = "practice"
+    # Calendar used for streaks and daily coin caps. Vietnam has no DST, so a fixed offset is exact.
+    practice_utc_offset_hours: int = 7
+    practice_max_pending_submissions: int = 2
+    practice_max_code_bytes: int = 64 * 1024
+    practice_daily_coin_cap: int = 100
+    # Differential testing against the reference solution to find the smallest failing input (hint level 3).
+    practice_counterexample_runs: int = 24
+    # Use the LLM to phrase hints. When false or when the LLM fails, deterministic templates are used.
+    practice_llm_hints: bool = True
+    practice_hint_max_tokens: int = 320
+    # Problem-authoring pipeline (multi-agent): max attempts at fixing a reference solution that disagrees.
+    authoring_max_repair_rounds: int = 2
+    authoring_max_jobs_per_request: int = 5
+    # Redis pub/sub channel prefix for live verdict events (WebSocket).
+    practice_events_prefix: str = "practice:user:"
 
     class Config:
         env_file = ".env"

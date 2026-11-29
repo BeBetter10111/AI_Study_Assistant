@@ -1,0 +1,543 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import Icon from "../../components/Icons";
+import Markdown from "../../components/Markdown";
+import { getErrorMessage } from "../../services/api";
+import {
+  coinsAfterHints,
+  getProblem,
+  getSubmission,
+  listMySubmissions,
+  onPracticeEvent,
+  requestHint,
+  submitCode,
+} from "../../services/practice";
+import CodeEditor from "./CodeEditor";
+import { celebrate } from "./celebrate";
+import { DifficultyBadge, VerdictBadge } from "./common";
+import { TAG_TEXT, verdictText, verdictTone } from "./labels";
+import "./practice.css";
+
+const TEMPLATE = `import sys
+
+
+def main():
+    data = sys.stdin.read().split()
+    # Viết lời giải của bạn ở đây
+
+
+main()
+`;
+const HINT_NAMES = { 1: "Hướng đi", 2: "Vị trí", 3: "Phản ví dụ" };
+const POLL_MS = 1200;
+const POLL_LIMIT_MS = 120000;
+
+const draftKey = (slug) => `practice-draft:${slug}`;
+const readDraft = (slug) => {
+  try {
+    return localStorage.getItem(draftKey(slug));
+  } catch {
+    return null;
+  }
+};
+const writeDraft = (slug, code) => {
+  try {
+    localStorage.setItem(draftKey(slug), code);
+  } catch {
+    /* storage unavailable: drafts just are not remembered */
+  }
+};
+
+function CopyButton({ text }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="icon-btn icon-btn--sm"
+      title="Sao chép"
+      aria-label="Sao chép"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setDone(true);
+          setTimeout(() => setDone(false), 1200);
+        } catch {
+          /* clipboard blocked */
+        }
+      }}
+    >
+      <Icon name={done ? "check" : "copy"} size={14} />
+    </button>
+  );
+}
+
+function IoBlock({ label, text }) {
+  return (
+    <div className="io">
+      <div className="io-head">
+        <span>{label}</span>
+        <CopyButton text={text} />
+      </div>
+      <pre className="io-body">{text || " "}</pre>
+    </div>
+  );
+}
+
+function Statement({ problem }) {
+  return (
+    <section className="pp-statement card">
+      <div className="card-pad">
+        <Markdown text={problem.statement_md} />
+        {problem.input_format && (
+          <>
+            <h3 className="pp-h">Đầu vào</h3>
+            <Markdown text={problem.input_format} />
+          </>
+        )}
+        {problem.output_format && (
+          <>
+            <h3 className="pp-h">Đầu ra</h3>
+            <Markdown text={problem.output_format} />
+          </>
+        )}
+        {problem.constraints_md && (
+          <>
+            <h3 className="pp-h">Giới hạn</h3>
+            <Markdown text={problem.constraints_md} />
+          </>
+        )}
+        {problem.samples.map((s, i) => (
+          <div key={i} className="sample">
+            <h3 className="pp-h">Ví dụ {problem.samples.length > 1 ? i + 1 : ""}</h3>
+            <div className="sample-grid">
+              <IoBlock label="Đầu vào" text={s.input} />
+              <IoBlock label="Đầu ra" text={s.output} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function TestStrip({ tests }) {
+  const [open, setOpen] = useState(null);
+  if (!tests?.length) return null;
+  const opened = tests.find((t) => t.idx === open);
+  return (
+    <div className="tests">
+      <div className="test-chips">
+        {tests.map((t) => (
+          <button
+            key={t.idx}
+            type="button"
+            className={`test-chip test-chip--${verdictTone(t.verdict) || "muted"}`}
+            title={`Test ${t.idx} · ${TAG_TEXT[t.tag] || t.tag} · ${verdictText(t.verdict)} · ${t.time_ms} ms`}
+            aria-pressed={open === t.idx}
+            onClick={() => setOpen(open === t.idx ? null : t.idx)}
+          >
+            {t.verdict === "AC" ? <Icon name="check" size={12} /> : t.verdict}
+            <span className="test-chip-idx">{t.idx}</span>
+          </button>
+        ))}
+      </div>
+      {opened && (
+        <div className="test-detail">
+          <div className="test-detail-head">
+            Test {opened.idx} · {TAG_TEXT[opened.tag] || opened.tag} · {verdictText(opened.verdict)} · {opened.time_ms} ms
+            {opened.memory_kb ? ` · ${(opened.memory_kb / 1024).toFixed(1)} MB` : ""}
+          </div>
+          {opened.is_sample ? (
+            <div className="sample-grid sample-grid--3">
+              <IoBlock label="Đầu vào" text={opened.input} />
+              <IoBlock label="Kết quả đúng" text={opened.expected} />
+              <IoBlock label="Code của bạn in" text={opened.output} />
+              {opened.stderr && <IoBlock label="Lỗi" text={opened.stderr} />}
+            </div>
+          ) : (
+            <p className="field-hint">Đây là test ẩn — dữ liệu không được hiển thị. Dùng gợi ý để biết thêm.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RewardCard({ reward }) {
+  if (!reward) return null;
+  if (!reward.first_solve) {
+    const reason = reward.blocked === "unpublished" ? "Đề nháp — không tính thưởng." : "Bạn đã giải bài này trước đó — không cộng thêm.";
+    return <div className="reward reward--muted">{reason}</div>;
+  }
+  return (
+    <div className="reward">
+      <div className="reward-main">
+        <span className="reward-coins"><Icon name="coin" size={20} /> +{reward.coins + (reward.bonus || 0)} xu</span>
+        {reward.streak && (
+          <span className="reward-streak"><Icon name="flame" size={20} /> Chuỗi {reward.streak.current} ngày</span>
+        )}
+      </div>
+      <div className="reward-notes">
+        {reward.hints_used > 0 && <span>Đã dùng {reward.hints_used} bậc gợi ý.</span>}
+        {reward.capped && <span>Đã chạm trần xu hôm nay.</span>}
+        {reward.bonus > 0 && <span>Thưởng mốc chuỗi +{reward.bonus} xu!</span>}
+      </div>
+      {reward.badges?.length > 0 && (
+        <div className="reward-badges">
+          {reward.badges.map((b) => (
+            <span key={b.code} className="badge-pill"><Icon name="trophy" size={14} /> {b.name}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HintPanel({ submission, problem, onUnlocked }) {
+  const [steps, setSteps] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const abortRef = useRef(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const level = submission.next_hint_level;
+  const open = async () => {
+    if (!level || busy) return;
+    setBusy(true);
+    setError(null);
+    setSteps([]);
+    abortRef.current = new AbortController();
+    try {
+      let gotResult = false;
+      await requestHint(
+        submission.id,
+        level,
+        (ev) => {
+          if (ev.type === "step") {
+            setSteps((prev) => {
+              const i = prev.findIndex((s) => s.id === ev.id);
+              return i === -1 ? [...prev, ev] : prev.map((s, j) => (j === i ? ev : s));
+            });
+          } else if (ev.type === "result") {
+            gotResult = true;
+          } else if (ev.type === "error") {
+            setError(ev.detail);
+          }
+        },
+        { signal: abortRef.current.signal }
+      );
+      if (gotResult) await onUnlocked();
+    } catch (err) {
+      if (err.name !== "AbortError") setError(err.message);
+    } finally {
+      setBusy(false);
+      setSteps([]);
+    }
+  };
+
+  const cost = problem.solved
+    ? "Bạn đã giải bài này nên gợi ý không ảnh hưởng xu."
+    : `Phần thưởng khi giải còn ${coinsAfterHints(problem.difficulty, Math.max(problem.hints_used, level || 0))} xu `
+      + `(hiện ${coinsAfterHints(problem.difficulty, problem.hints_used)} xu).`;
+
+  return (
+    <div className="hints">
+      {submission.diagnosis?.headline && (
+        <div className="diagnosis">
+          <Icon name="alert" size={16} />
+          <div>
+            <div className="diagnosis-head">{submission.diagnosis.headline}</div>
+            {Object.keys(submission.diagnosis.failed_tags || {}).length > 0 && (
+              <div className="diagnosis-tags">
+                Sai ở:{" "}
+                {Object.entries(submission.diagnosis.failed_tags).map(([tag, n]) => (
+                  <span key={tag} className="tag">{n} test {TAG_TEXT[tag] || tag}</span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {submission.hints.map((h) => (
+        <div key={h.level} className="hint">
+          <div className="hint-head">
+            <Icon name="bulb" size={16} /> Gợi ý bậc {h.level} · {h.name}
+            {h.source === "llm" && <span className="hint-src">AI diễn đạt</span>}
+          </div>
+          <Markdown text={h.content} className="hint-body" />
+        </div>
+      ))}
+
+      {busy && (
+        <ul className="steps">
+          {steps.map((s) => (
+            <li key={s.id} className="step">
+              {s.status === "done" ? <Icon name="check" size={14} /> : <span className="spinner" />}
+              <span>{s.label}{s.detail ? <span className="step-detail"> — {s.detail}</span> : null}</span>
+            </li>
+          ))}
+          {steps.length === 0 && <li className="step"><span className="spinner" /> Đang chuẩn bị gợi ý…</li>}
+        </ul>
+      )}
+      {error && <div className="note note--err">{error}</div>}
+
+      {level && !busy && (
+        <div className="hint-cta">
+          <button type="button" className="btn" onClick={open}>
+            <Icon name="bulb" size={16} /> Mở gợi ý bậc {level}: {HINT_NAMES[level]}
+          </button>
+          <span className="field-hint">{cost}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SubmissionPanel({ submission, problem, onUnlocked }) {
+  if (!submission) return null;
+  const pending = submission.status === "queued" || submission.status === "running";
+  return (
+    <div className="card card-pad result" aria-live="polite">
+      {pending ? (
+        <div className="result-pending">
+          <span className="spinner" /> {submission.status === "queued" ? "Đang chờ chấm…" : "Đang chạy test…"}
+        </div>
+      ) : (
+        <>
+          <div className={`result-head result-head--${verdictTone(submission.verdict)}`}>
+            <VerdictBadge verdict={submission.verdict} />
+            <span className="verdict-score">{submission.passed}/{submission.total} test</span>
+            {submission.time_ms != null && <span className="result-meta">{submission.time_ms} ms</span>}
+            {submission.memory_kb ? <span className="result-meta">{(submission.memory_kb / 1024).toFixed(1)} MB</span> : null}
+          </div>
+          {submission.verdict === "CE" && (
+            <pre className="io-body io-body--err">
+              {submission.compile_message}
+            </pre>
+          )}
+          <TestStrip tests={submission.tests} />
+          {submission.verdict === "AC" && <RewardCard reward={submission.reward} />}
+          {submission.verdict === "SE" && (
+            <div className="note">{submission.diagnosis?.headline || "Hệ thống chấm gặp sự cố, bài này không bị tính."}</div>
+          )}
+          {submission.verdict !== "AC" && submission.verdict !== "SE" && (
+            <HintPanel submission={submission} problem={problem} onUnlocked={onUnlocked} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function ProblemPage({ slug, onBack, onStatsChanged }) {
+  const [problem, setProblem] = useState(null);
+  const [error, setError] = useState(null);
+  const [code, setCode] = useState("");
+  const [submission, setSubmission] = useState(null);
+  const [submitError, setSubmitError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [history, setHistory] = useState([]);
+  const pollRef = useRef(null);
+  const watchingRef = useRef(null);
+
+  const loadProblem = useCallback(async () => {
+    const res = await getProblem(slug);
+    setProblem(res.data);
+    return res.data;
+  }, [slug]);
+
+  const loadHistory = useCallback(() => {
+    listMySubmissions(slug).then((res) => setHistory(res.data)).catch(() => {});
+  }, [slug]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setProblem(null);
+    setSubmission(null);
+    setError(null);
+    getProblem(slug)
+      .then((res) => {
+        if (cancelled) return;
+        setProblem(res.data);
+        setCode(readDraft(slug) ?? res.data.last_code ?? TEMPLATE);
+      })
+      .catch((err) => !cancelled && setError(getErrorMessage(err, "Không mở được bài này.")));
+    loadHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, [slug, loadHistory]);
+
+  const stopWatching = () => {
+    clearTimeout(pollRef.current);
+    watchingRef.current = null;
+  };
+  useEffect(() => stopWatching, []);
+
+  const finished = useCallback(
+    async (data) => {
+      loadHistory();
+      if (data.verdict === "AC" && data.reward?.first_solve) {
+        celebrate(Boolean(data.reward.bonus || data.reward.badges?.length));
+      }
+      if (data.verdict === "AC") {
+        await loadProblem().catch(() => {});
+        onStatsChanged?.();
+      }
+    },
+    [loadHistory, loadProblem, onStatsChanged]
+  );
+
+  const refresh = useCallback(
+    async (id) => {
+      const res = await getSubmission(id);
+      if (watchingRef.current !== id && submission?.id !== id) return res.data;
+      setSubmission(res.data);
+      if ((res.data.status === "done" || res.data.status === "error") && watchingRef.current === id) {
+        stopWatching(); // before awaiting: the socket and the poller may both see the verdict, celebrate once
+        await finished(res.data);
+      }
+      return res.data;
+    },
+    [finished, submission?.id]
+  );
+
+  // Live verdicts over WebSocket; polling below is the fallback when the socket is unavailable.
+  useEffect(
+    () =>
+      onPracticeEvent((ev) => {
+        if (ev.type === "submission" && ev.submission_id === watchingRef.current) refresh(ev.submission_id).catch(() => {});
+      }),
+    [refresh]
+  );
+
+  const watch = (id) => {
+    watchingRef.current = id;
+    const started = Date.now();
+    const tick = async () => {
+      if (watchingRef.current !== id) return;
+      try {
+        const data = await refresh(id);
+        if (data.status === "done" || data.status === "error") return;
+      } catch {
+        /* transient error: keep polling */
+      }
+      if (Date.now() - started < POLL_LIMIT_MS) pollRef.current = setTimeout(tick, POLL_MS);
+    };
+    pollRef.current = setTimeout(tick, 400);
+  };
+
+  const handleSubmit = async () => {
+    if (submitting || !code.trim()) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    stopWatching();
+    try {
+      const res = await submitCode(slug, code);
+      setSubmission({ id: res.data.submission_id, status: res.data.status, tests: [], hints: [] });
+      watch(res.data.submission_id);
+    } catch (err) {
+      setSubmitError(getErrorMessage(err, "Không nộp được bài."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openPast = async (id) => {
+    stopWatching();
+    try {
+      const res = await getSubmission(id);
+      setSubmission(res.data);
+    } catch (err) {
+      setSubmitError(getErrorMessage(err, "Không mở được bài nộp."));
+    }
+  };
+
+  const onCodeChange = (value) => {
+    setCode(value);
+    writeDraft(slug, value);
+  };
+
+  if (error) {
+    return (
+      <div className="page">
+        <button type="button" className="btn" onClick={onBack}><Icon name="back" size={16} /> Danh sách bài</button>
+        <div className="note note--err" style={{ marginTop: 16 }}>{error}</div>
+      </div>
+    );
+  }
+  if (!problem) return <div className="page"><p className="page-sub"><span className="spinner" /> Đang tải đề…</p></div>;
+
+  const pending = submission && (submission.status === "queued" || submission.status === "running");
+  return (
+    <div className="problem-page">
+      <div className="pp-head">
+        <button type="button" className="icon-btn" onClick={onBack} aria-label="Quay lại danh sách bài" title="Danh sách bài">
+          <Icon name="back" />
+        </button>
+        <div className="pp-title-wrap">
+          <h1 className="pp-title">{problem.title}</h1>
+          <div className="pp-meta">
+            <DifficultyBadge value={problem.difficulty} />
+            {problem.status !== "published" && <span className="badge">Nháp</span>}
+            {problem.solved && <span className="badge badge--ok"><Icon name="check" size={12} /> Đã giải</span>}
+            <span>{problem.time_limit_ms / 1000}s · {problem.memory_mb} MB</span>
+            {!problem.solved && <span><Icon name="coin" size={14} /> {problem.coins_if_solved} xu</span>}
+          </div>
+        </div>
+      </div>
+
+      <div className="pp-grid">
+        <Statement problem={problem} />
+        <section className="pp-work">
+          <div className="card editor-card">
+            <div className="editor-bar">
+              <span className="editor-lang"><Icon name="code" size={15} /> Python 3</span>
+              <div className="editor-actions">
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => onCodeChange(TEMPLATE)}
+                  title="Xoá code và bắt đầu lại từ mẫu"
+                >
+                  <Icon name="refresh" size={14} /> Mẫu
+                </button>
+                <button type="button" className="btn btn--primary btn--sm" onClick={handleSubmit} disabled={submitting || pending}>
+                  {submitting || pending ? <span className="spinner" /> : <Icon name="play" size={14} />} Nộp bài
+                </button>
+              </div>
+            </div>
+            <CodeEditor value={code} onChange={onCodeChange} onSubmit={handleSubmit} />
+            <div className="editor-foot">Ctrl/⌘ + Enter để nộp · Đọc từ stdin, in ra stdout · Chỉ dùng thư viện chuẩn</div>
+          </div>
+          {submitError && <div className="note note--err">{submitError}</div>}
+          <SubmissionPanel
+            submission={submission}
+            problem={problem}
+            onUnlocked={async () => {
+              await refresh(submission.id);
+              await loadProblem().catch(() => {});
+            }}
+          />
+          {history.length > 0 && (
+            <details className="history">
+              <summary>Lịch sử nộp bài ({history.length})</summary>
+              <ul>
+                {history.map((h) => (
+                  <li key={h.id}>
+                    <button type="button" className="history-row" onClick={() => openPast(h.id)} aria-pressed={submission?.id === h.id}>
+                      <VerdictBadge verdict={h.verdict || (h.status === "error" ? "SE" : null)} />
+                      {!h.verdict && h.status !== "error" && <span className="badge">Đang chấm</span>}
+                      <span>{h.passed}/{h.total}</span>
+                      <span className="history-time">{h.created_at ? new Date(h.created_at).toLocaleString("vi-VN") : ""}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
