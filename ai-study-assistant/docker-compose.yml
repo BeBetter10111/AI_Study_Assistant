@@ -15,7 +15,7 @@ services:
       - pg_data:/var/lib/postgresql/data
       - ./backend-ai/scripts/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asa}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asa} -d ${POSTGRES_DB:-asa_db}"]
       interval: 5s
       timeout: 5s
       retries: 10

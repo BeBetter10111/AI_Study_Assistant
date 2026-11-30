@@ -27,4 +27,8 @@ EXPOSE 8080
 FROM deps AS dev
 COPY . .
 EXPOSE 5173
-CMD ["npm", "run", "dev", "--", "--host"]
+# docker-compose.yml mounts a NAMED volume on /app/node_modules. Docker fills it from the image only the first time
+# (while it is empty), so packages added to package.json later never reach it and Vite fails with
+# 'Failed to resolve import "<package>"'. On every start: if package-lock.json changed since the last install
+# into this volume, run `npm install` (not `npm ci`: it cannot delete a mount point) before starting Vite.
+CMD ["sh", "-c", "h=$(sha256sum package-lock.json | cut -d' ' -f1); if [ \"$(cat node_modules/.lock-hash 2>/dev/null)\" != \"$h\" ]; then echo 'package-lock.json changed: installing dependencies...'; npm install --no-audit --no-fund && echo \"$h\" > node_modules/.lock-hash; fi; exec npm run dev -- --host"]

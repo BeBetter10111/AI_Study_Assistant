@@ -1,7 +1,16 @@
 import axios from "axios";
 
+// Where the backend lives. VITE_API_BASE_URL is baked in at build time; when it is missing (e.g. a production
+// build without frontend/.env.local), default to the page's host on port 8000 — the backend port published by
+// docker-compose. Without this default every request went to the frontend server itself, nginx answered with
+// index.html (HTTP 200), that HTML string reached React state and the app crashed into a blank page.
+const defaultApiBase = () =>
+  typeof window === "undefined" ? "/api" : `${window.location.protocol}//${window.location.hostname}:8000/api`;
+
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").trim() || defaultApiBase();
+
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL,
+  baseURL: API_BASE_URL,
 });
 
 export const setAuthToken = (token) => {
@@ -21,8 +30,25 @@ export const notifyUnauthorized = () => {
   if (api.defaults.headers.common.Authorization && unauthorizedHandler) unauthorizedHandler();
 };
 
+// An API answers JSON. A web page instead means the request never reached the backend (wrong API URL, or an SPA
+// fallback / proxy page). Turn it into a normal error with a clear message instead of handing HTML to the UI.
+const htmlInsteadOfJson = (response) => {
+  const type = String(response?.headers?.["content-type"] || "");
+  return typeof response?.data === "string" && type.includes("text/html");
+};
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (!htmlInsteadOfJson(response)) return response;
+    const detail =
+      `The API at ${response.config?.baseURL || "(not set)"} returned a web page instead of JSON. ` +
+      "Check VITE_API_BASE_URL and that the backend is running.";
+    console.error(detail, response.config?.url);
+    const error = new Error(detail);
+    error.config = response.config;
+    error.response = { status: 502, data: { detail }, headers: response.headers, config: response.config };
+    return Promise.reject(error);
+  },
   (error) => {
     const url = error?.config?.url || "";
     if (error?.response?.status === 401 && !url.startsWith("/auth/")) notifyUnauthorized();
