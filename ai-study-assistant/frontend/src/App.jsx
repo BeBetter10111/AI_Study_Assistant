@@ -278,7 +278,7 @@ export default function App() {
     };
   }, [userEmail, refreshConversations]);
 
-  // Practice room: live verdict socket for the whole session + streak/coin stats for the header and sidebar.
+  // Practice room: live verdict socket for the whole session + streak/level stats for the header and sidebar.
   const refreshStats = useCallback(() => {
     getStats()
       .then((res) => setPracticeStats(res.data))
@@ -541,7 +541,7 @@ export default function App() {
               <ProblemAdminPage onTryProblem={openProblem} />
             ) : (
               <div className="page">
-                <p className="page-sub">{profile ? "Trang này chỉ dành cho Ban CLB." : "Đang tải…"}</p>
+                <p className="page-sub">{profile ? "Trang này chỉ dành cho quản trị viên." : "Đang tải…"}</p>
               </div>
             )}
           </main>

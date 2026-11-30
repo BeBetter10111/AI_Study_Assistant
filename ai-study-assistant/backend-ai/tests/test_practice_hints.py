@@ -95,3 +95,32 @@ def test_level3_appends_counterexample_and_prompt_has_evidence():
     assert "phan_vi_du" in seen["prompt"]
     assert REFERENCE not in seen["prompt"]  # the LLM never sees the reference solution
     assert result.content.endswith("```") and "Phản ví dụ nhỏ nhất" in result.content
+
+
+MATERIAL = [{"document_id": "d", "filename": "giao-trinh.pdf", "page_number": 7, "slide_number": None,
+             "section_title": "Quy hoạch động", "snippet": "Đoạn con phải khác rỗng...", "similarity": 0.7}]
+
+
+def test_course_material_goes_into_prompt_and_is_cited_for_levels_1_2():
+    seen = {}
+
+    def capture(prompt, system):
+        seen["prompt"] = prompt
+        return "Xem lại phần quy hoạch động trong giáo trình: đoạn con có được rỗng không?"
+
+    result = produce_hint(problem_title="Đoạn con", statement="...", reference_solution=REFERENCE, code=STUDENT,
+                          diagnosis=DIAG, level=1, previous_hints=[], llm=capture, materials=MATERIAL)
+    assert "TÀI LIỆU HỌC CỦA CHÍNH HỌC VIÊN" in seen["prompt"] and "giao-trinh.pdf, trang 7" in seen["prompt"]
+    assert result.content.endswith("Đoạn con phải khác rỗng...")
+    assert "*giao-trinh.pdf, trang 7, “Quy hoạch động”*" in result.content
+
+    level3 = produce_hint(problem_title="Đoạn con", statement="...", reference_solution=REFERENCE, code=STUDENT,
+                          diagnosis=DIAG, level=3, previous_hints=[], llm=None, materials=MATERIAL)
+    assert "giao-trinh.pdf" not in level3.content and "Phản ví dụ nhỏ nhất" in level3.content
+
+
+def test_material_query_combines_topics_and_mistake_concept():
+    from app.practice.materials import build_query
+
+    q = build_query("Chuỗi ngày lãi nhất", "mang,quy-hoach-dong", {"category": "complexity"})
+    assert "quy hoach dong" in q and "độ phức tạp" in q and "Chuỗi ngày lãi nhất" in q

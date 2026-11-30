@@ -1,4 +1,4 @@
-"""Phòng luyện code — API cho Ban CLB (role Admin).
+"""Phòng luyện code — API cho quản trị viên (role Admin).
 
     GET   /problems?status=draft          danh sách đề (mọi trạng thái)
     GET   /problems/{id}                  toàn bộ đề: lời giải mẫu, generator, test, nhận xét của pipeline

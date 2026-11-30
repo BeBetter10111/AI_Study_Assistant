@@ -3,7 +3,6 @@ import Icon from "../../components/Icons";
 import Markdown from "../../components/Markdown";
 import { getErrorMessage } from "../../services/api";
 import {
-  coinsAfterHints,
   getProblem,
   getSubmission,
   listMySubmissions,
@@ -14,7 +13,7 @@ import {
 import CodeEditor from "./CodeEditor";
 import { celebrate } from "./celebrate";
 import { DifficultyBadge, VerdictBadge } from "./common";
-import { TAG_TEXT, verdictText, verdictTone } from "./labels";
+import { LEVEL_TEXT, TAG_TEXT, verdictText, verdictTone } from "./labels";
 import "./practice.css";
 
 const TEMPLATE = `import sys
@@ -162,24 +161,35 @@ function TestStrip({ tests }) {
   );
 }
 
+// What the RL agent concluded from this submission (level up / down / unchanged).
+function LevelNote({ change }) {
+  if (!change) return null;
+  if (!change.changed) {
+    return change.signal === "solved" ? <span>Trình độ giữ ở mức {LEVEL_TEXT[change.after]}.</span> : null;
+  }
+  return change.signal === "solved" ? (
+    <span className="level-up"><Icon name="sparkle" size={14} /> Lên trình độ {LEVEL_TEXT[change.after]}: bài gợi ý tiếp theo sẽ khó hơn.</span>
+  ) : (
+    <span>Hệ thống sẽ gợi ý bài vừa sức hơn ({LEVEL_TEXT[change.before]} → {LEVEL_TEXT[change.after]}) để bạn củng cố.</span>
+  );
+}
+
 function RewardCard({ reward }) {
   if (!reward) return null;
   if (!reward.first_solve) {
-    const reason = reward.blocked === "unpublished" ? "Đề nháp — không tính thưởng." : "Bạn đã giải bài này trước đó — không cộng thêm.";
+    const reason = reward.blocked === "unpublished" ? "Đề nháp — không tính vào streak và trình độ." : "Bạn đã giải bài này trước đó.";
     return <div className="reward reward--muted">{reason}</div>;
   }
   return (
     <div className="reward">
       <div className="reward-main">
-        <span className="reward-coins"><Icon name="coin" size={20} /> +{reward.coins + (reward.bonus || 0)} xu</span>
         {reward.streak && (
           <span className="reward-streak"><Icon name="flame" size={20} /> Chuỗi {reward.streak.current} ngày</span>
         )}
       </div>
       <div className="reward-notes">
         {reward.hints_used > 0 && <span>Đã dùng {reward.hints_used} bậc gợi ý.</span>}
-        {reward.capped && <span>Đã chạm trần xu hôm nay.</span>}
-        {reward.bonus > 0 && <span>Thưởng mốc chuỗi +{reward.bonus} xu!</span>}
+        <LevelNote change={reward.level} />
       </div>
       {reward.badges?.length > 0 && (
         <div className="reward-badges">
@@ -235,9 +245,10 @@ function HintPanel({ submission, problem, onUnlocked }) {
   };
 
   const cost = problem.solved
-    ? "Bạn đã giải bài này nên gợi ý không ảnh hưởng xu."
-    : `Phần thưởng khi giải còn ${coinsAfterHints(problem.difficulty, Math.max(problem.hints_used, level || 0))} xu `
-      + `(hiện ${coinsAfterHints(problem.difficulty, problem.hints_used)} xu).`;
+    ? "Bạn đã giải bài này, gợi ý không ảnh hưởng tới đánh giá trình độ."
+    : level === 3
+      ? "Bậc 3 cho bạn một input làm code sai — hãy tự chạy tay trên đó."
+      : "Bậc 1–2 trích cả tài liệu bạn đã upload nếu có phần liên quan. Số gợi ý đã dùng được tính khi AI đánh giá trình độ.";
 
   return (
     <div className="hints">
@@ -317,6 +328,9 @@ function SubmissionPanel({ submission, problem, onUnlocked }) {
           )}
           <TestStrip tests={submission.tests} />
           {submission.verdict === "AC" && <RewardCard reward={submission.reward} />}
+          {submission.verdict !== "AC" && submission.reward?.level?.changed && (
+            <div className="reward reward--muted"><LevelNote change={submission.reward.level} /></div>
+          )}
           {submission.verdict === "SE" && (
             <div className="note">{submission.diagnosis?.headline || "Hệ thống chấm gặp sự cố, bài này không bị tính."}</div>
           )}
@@ -482,7 +496,11 @@ export default function ProblemPage({ slug, onBack, onStatsChanged }) {
             {problem.status !== "published" && <span className="badge">Nháp</span>}
             {problem.solved && <span className="badge badge--ok"><Icon name="check" size={12} /> Đã giải</span>}
             <span>{problem.time_limit_ms / 1000}s · {problem.memory_mb} MB</span>
-            {!problem.solved && <span><Icon name="coin" size={14} /> {problem.coins_if_solved} xu</span>}
+            {problem.level && problem.difficulty !== problem.level && (
+              <span title="Trình độ hiện tại của bạn do trợ lý AI đánh giá">
+                Trình độ của bạn: {LEVEL_TEXT[problem.level]}
+              </span>
+            )}
           </div>
         </div>
       </div>

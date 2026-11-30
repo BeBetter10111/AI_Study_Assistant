@@ -1,4 +1,3 @@
-"""Dependency Injection: DB session, Current User."""
 import uuid
 from datetime import timezone
 
@@ -89,7 +88,7 @@ def is_admin(user: User) -> bool:
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Chỉ Ban CLB (role Admin). Không có endpoint công khai nào tự nâng quyền: dùng scripts/set_role.py."""
+    """Chỉ quản trị viên (role Admin). Không có endpoint công khai nào tự nâng quyền: dùng scripts/set_role.py."""
     if not is_admin(current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
     return current_user

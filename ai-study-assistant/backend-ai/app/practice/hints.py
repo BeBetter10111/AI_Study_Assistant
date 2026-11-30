@@ -3,9 +3,10 @@
 Bậc 1 "Hướng đi"   — loại vấn đề + khái niệm cần xem lại; không số dòng, không input cụ thể.
 Bậc 2 "Vị trí"      — đoạn code đáng nghi + loại test sai + vì sao.
 Bậc 3 "Phản ví dụ"  — input nhỏ nhất làm bài sai (tìm bằng cách so với lời giải mẫu) để tự chạy tay.
+Bậc 1–2 còn trích dẫn tài liệu người học đã upload nếu có đoạn liên quan (``app.practice.materials``, RAG).
 
 LLM KHÔNG được xem lời giải mẫu (giảm rủi ro lộ). Guard vẫn so gợi ý với lời giải mẫu phòng trường hợp LLM tự
-viết ra đúng lời giải. Mỗi bậc đã mở làm giảm số xu nhận được khi AC (``gamification.hint_multiplier``).
+viết ra đúng lời giải. Số bậc đã mở được tính vào reward RL khi đánh giá trình độ (``app.practice.level``).
 """
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ import re
 import tokenize
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Set, Tuple
+
+from app.practice.materials import citation_block, prompt_block
 
 logger = logging.getLogger(__name__)
 
@@ -211,13 +214,18 @@ def numbered(code: str, max_lines: int = 120) -> str:
 
 
 def build_prompt(problem_title: str, statement: str, code: str, diagnosis: Dict, level: int,
-                 previous_hints: List[str]) -> str:
+                 previous_hints: List[str], material: str = "") -> str:
     previous = "\n".join(f"- {h[:300]}" for h in previous_hints) or "(chưa có)"
+    material_part = (
+        "TÀI LIỆU HỌC CỦA CHÍNH HỌC VIÊN (chỉ dùng nếu thật sự liên quan; khi dùng, gợi ý họ xem lại đoạn [số] "
+        f"tương ứng, KHÔNG chép nguyên văn):\n{material}\n\n" if material else ""
+    )
     return (
         f"{LEVEL_INSTRUCTIONS[level]}\n\n"
         f"ĐỀ BÀI: {problem_title}\n{statement[:1500]}\n\n"
         f"CODE CỦA HỌC VIÊN (có số dòng):\n{numbered(code)}\n\n"
         f"BẰNG CHỨNG TỪ HỆ THỐNG CHẤM:\n{json.dumps(evidence_for_level(diagnosis, level), ensure_ascii=False)}\n\n"
+        f"{material_part}"
         f"CÁC GỢI Ý ĐÃ ĐƯA TRƯỚC ĐÓ (đừng lặp lại):\n{previous}\n\n"
         "Viết gợi ý:"
     )
@@ -243,13 +251,19 @@ def produce_hint(
     level: int,
     previous_hints: List[str],
     llm: Optional[LLMCall],
+    materials: Optional[List[Dict]] = None,
 ) -> HintResult:
-    """LLM viết -> guard; bị từ chối thì thử lại MỘT lần với lý do, rồi rơi về template."""
+    """LLM viết -> guard; bị từ chối thì thử lại MỘT lần với lý do, rồi rơi về template.
+
+    ``materials``: đoạn tài liệu của chính người học (đã lọc độ liên quan) — đưa vào prompt và trích dẫn ở cuối.
+    """
     level = max(1, min(MAX_LEVEL, level))
-    tail = counterexample_block(diagnosis) if level == 3 else ""
+    materials = materials if level <= 2 else []
+    tail = counterexample_block(diagnosis) if level == 3 else citation_block(materials or [])
     reason = ""
     if llm is not None:
-        prompt = build_prompt(problem_title, statement, code, diagnosis, level, previous_hints)
+        prompt = build_prompt(problem_title, statement, code, diagnosis, level, previous_hints,
+                              prompt_block(materials) if materials else "")
         for attempt in range(2):
             try:
                 text = (llm(prompt, SYSTEM_PROMPT) or "").strip()

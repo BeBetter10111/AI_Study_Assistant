@@ -8,7 +8,8 @@ export const submitCode = (slug, code) =>
 export const listMySubmissions = (slug) => api.get(`/practice/problems/${encodeURIComponent(slug)}/submissions`);
 export const getSubmission = (id) => api.get(`/practice/submissions/${id}`);
 export const getStats = () => api.get("/practice/me/stats");
-export const getCoinHistory = () => api.get("/practice/me/coins");
+// Practice level adapted by the RL agent + the problem it recommends next.
+export const getLevel = () => api.get("/practice/me/level");
 export const getBadges = () => api.get("/practice/badges");
 
 // ---- Board (admin) API -------------------------------------------------------------------------------------------
@@ -19,11 +20,6 @@ export const adminGenerate = (topic, difficulty, count) =>
   api.post("/practice/admin/generate", { topic, difficulty, count });
 export const adminJobs = () => api.get("/practice/admin/jobs");
 
-// Rewards shown before solving (mirrors backend/app/practice/gamification.py).
-export const BASE_COINS = { easy: 10, medium: 20, hard: 40 };
-const HINT_MULTIPLIER = [1, 0.75, 0.5, 0.25];
-export const coinsAfterHints = (difficulty, hintsUsed) =>
-  Math.round((BASE_COINS[difficulty] || 10) * HINT_MULTIPLIER[Math.min(3, Math.max(0, hintsUsed))]);
 
 // Opening a hint streams the real steps (read verdict -> write -> check) as Server-Sent Events.
 export const requestHint = async (submissionId, level, onEvent, { signal } = {}) => {
@@ -84,19 +80,27 @@ const socketUrl = () => {
 const connect = () => {
   const auth = api.defaults.headers.common.Authorization;
   if (!running || !auth) return;
+  let ws;
   try {
-    socket = new WebSocket(socketUrl());
+    ws = new WebSocket(socketUrl());
   } catch {
     scheduleRetry();
     return;
   }
-  socket.onopen = () => {
-    socket.send(JSON.stringify({ token: auth.replace(/^Bearer\s+/i, "") }));
+  socket = ws;
+  // Always talk to THIS socket: a reconnect or stop (e.g. React StrictMode mount/unmount) may already have
+  // replaced the module-level one by the time it opens.
+  ws.onopen = () => {
+    if (socket !== ws) {
+      ws.close(1000);
+      return;
+    }
+    ws.send(JSON.stringify({ token: auth.replace(/^Bearer\s+/i, "") }));
     retryDelay = 1000;
     clearInterval(pingTimer);
-    pingTimer = setInterval(() => socket?.readyState === WebSocket.OPEN && socket.send("ping"), 25000);
+    pingTimer = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send("ping"), 25000);
   };
-  socket.onmessage = (msg) => {
+  ws.onmessage = (msg) => {
     try {
       const event = JSON.parse(msg.data);
       listeners.forEach((fn) => fn(event));
@@ -104,7 +108,8 @@ const connect = () => {
       /* ignore malformed frames */
     }
   };
-  socket.onclose = (ev) => {
+  ws.onclose = (ev) => {
+    if (socket !== ws) return; // an old socket closing must not schedule a second connection
     clearInterval(pingTimer);
     socket = null;
     if (ev.code !== 4401) scheduleRetry(); // 4401 = token rejected: do not hammer the server

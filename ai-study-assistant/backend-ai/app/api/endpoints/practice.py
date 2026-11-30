@@ -6,7 +6,7 @@
     GET  /problems/{slug}/submissions      lịch sử nộp bài này
     GET  /submissions/{id}                 kết quả, chẩn đoán miễn phí, gợi ý đã mở, thưởng
     POST /submissions/{id}/hints           mở gợi ý bậc N (SSE: các bước -> kết quả)
-    GET  /me/stats · /me/coins · /badges   streak, xu, huy hiệu
+    GET  /me/stats · /me/level · /badges   streak, trình độ (RL) + bài nên làm tiếp, huy hiệu
     WS   /ws                               sự kiện realtime (gửi {"token": ...} làm message đầu tiên)
 """
 
@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -40,7 +41,8 @@ from app.models.models import (
     UserBadge,
     UserProblemSolve,
 )
-from app.practice import events, gamification, hints
+from app.practice import events, gamification, hints, materials
+from app.practice import level as practice_level
 from app.practice.checker import VERDICT_LABELS
 
 logger = logging.getLogger(__name__)
@@ -165,7 +167,7 @@ class ProblemDetail(BaseModel):
     solved: bool
     hints_used: int
     last_code: Optional[str] = None
-    coins_if_solved: int
+    level: str             # the learner's current practice level (RL), to compare with this problem
 
 
 @router.get("/problems/{slug}", response_model=ProblemDetail)
@@ -185,7 +187,7 @@ async def get_problem(slug: str, db: AsyncSession = Depends(get_db), current_use
         constraints_md=problem.constraints_md, time_limit_ms=problem.time_limit_ms, memory_mb=problem.memory_mb,
         status=problem.status, samples=[Sample(input=s.input, output=s.expected_output) for s in samples],
         solved=solved, hints_used=hints_used, last_code=last_code,
-        coins_if_solved=0 if solved else gamification.solve_coins(problem.difficulty, hints_used),
+        level=(await practice_level.current_level(db, current_user.id))["level"],
     )
 
 
@@ -362,6 +364,23 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
             return
         yield step("diagnose", "Đọc kết quả chấm", "done", diagnosis.get("headline"), 0)
 
+        # RAG: passages of the learner's own course documents about the concept behind the mistake (levels 1-2).
+        found: List[Dict] = []
+        if level <= 2 and settings.practice_material_hints:
+            started_m = time.perf_counter()
+            yield step("material", "Tìm trong tài liệu của bạn", "running")
+            try:
+                query = materials.build_query(problem.title, problem.topics, diagnosis)
+                raw = await run_in_threadpool(materials.find_materials, str(user_id), query)
+                if raw:
+                    async with coredb.async_session() as session:
+                        found = await materials.attach_filenames(session, user_id, raw)
+            except Exception:  # noqa: BLE001 - a hint never fails because of the material search
+                logger.warning("Material lookup failed", exc_info=True)
+            yield step("material", "Tìm trong tài liệu của bạn", "done",
+                       f"{len(found)} đoạn liên quan" if found else "Không có đoạn đủ liên quan",
+                       round((time.perf_counter() - started_m) * 1000))
+
         lease = gate.try_acquire_llm() if settings.practice_llm_hints else None
         started = time.perf_counter()
         yield step("write", "Viết gợi ý", "running")
@@ -371,7 +390,8 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
                 hints.produce_hint,
                 problem_title=problem.title, statement=problem.statement_md,
                 reference_solution=problem.reference_solution, code=sub.code, diagnosis=diagnosis, level=level,
-                previous_hints=previous, llm=_llm_call if lease is not None else None, interval=heartbeat_s,
+                previous_hints=previous, llm=_llm_call if lease is not None else None, materials=found,
+                interval=heartbeat_s,
             ):
                 if item is HEARTBEAT:
                     yield SSE_KEEPALIVE
@@ -409,18 +429,20 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
 
 
 # ------------------------------------------------------------------------------------------------------------
-# Stats, coins, badges
+# Stats, RL level, badges
 # ------------------------------------------------------------------------------------------------------------
 
 @router.get("/me/stats")
 async def my_stats(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return await gamification.get_stats(db, current_user.id)
+    stats = await gamification.get_stats(db, current_user.id)
+    return {**stats, "level": await practice_level.current_level(db, current_user.id)}
 
 
-@router.get("/me/coins")
-async def my_coins(limit: int = Query(default=50, ge=1, le=200), db: AsyncSession = Depends(get_db),
-                   current_user: User = Depends(get_current_user)):
-    return await gamification.coin_history(db, current_user.id, limit)
+@router.get("/me/level")
+async def my_level(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Trình độ luyện code do RL điều chỉnh + bài nên làm tiếp theo cho trình độ đó."""
+    info = await practice_level.current_level(db, current_user.id)
+    return {**info, "recommended": await practice_level.recommend(db, current_user.id, info["level"])}
 
 
 @router.get("/badges")

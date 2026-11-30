@@ -102,11 +102,12 @@ NSJAIL = os.getenv("JUDGE_TEST_NSJAIL")
     ("import socket\ns = socket.socket()\ns.settimeout(2)\ns.connect(('1.1.1.1', 80))\nprint('CONNECTED')", RE,
      "CONNECTED"),
     ("open('/sandbox/x', 'w').write('hi')\nprint('WROTE')", RE, "WROTE"),
-    ("import os\nfor _ in range(300):\n    os.fork()", RE, None),
+    # A fork bomb is stopped either by the process limit (RE) or, on a loaded machine, by the CPU limit (TLE).
+    ("import os\nfor _ in range(300):\n    os.fork()", (RE, TLE), None),
 ])
 def test_nsjail_blocks_escape_attempts(source, expect_status, forbidden):
     res = status(source, runner=NsjailRunner(nsjail_path=NSJAIL))
-    assert res["status"] == expect_status
+    assert res["status"] in (expect_status if isinstance(expect_status, tuple) else (expect_status,))
     if forbidden:
         assert forbidden not in res["stdout"]
 

@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, created_at);
 
--- Practice room: problem bank, submissions, hints, streak / coins / badges, AI problem-generation jobs.
+-- Practice room: problem bank, submissions, hints, streak / badges, AI problem-generation jobs.
 -- Idempotent: safe to run on an existing database (the backend also applies it at start-up via app/core/schema.py).
 
 CREATE TABLE IF NOT EXISTS problems (
@@ -153,7 +153,6 @@ CREATE TABLE IF NOT EXISTS user_problem_solves (
     solved_at TIMESTAMPTZ DEFAULT now(),
     local_date DATE NOT NULL,
     hints_used INT NOT NULL DEFAULT 0,
-    coins INT NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, problem_id)
 );
 
@@ -163,18 +162,6 @@ CREATE TABLE IF NOT EXISTS user_streaks (
     longest INT NOT NULL DEFAULT 0,
     last_active_date DATE,
     updated_at TIMESTAMPTZ DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS coin_transactions (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    amount INT NOT NULL,
-    reason VARCHAR(32) NOT NULL,
-    ref VARCHAR(128) NOT NULL,
-    note VARCHAR(255) NOT NULL DEFAULT '',
-    local_date DATE NOT NULL,
-    created_at TIMESTAMPTZ DEFAULT now(),
-    CONSTRAINT uq_coin_tx_ref UNIQUE (user_id, reason, ref)
 );
 
 CREATE TABLE IF NOT EXISTS user_badges (
@@ -201,5 +188,17 @@ CREATE INDEX IF NOT EXISTS idx_problems_status ON problems(status);
 CREATE INDEX IF NOT EXISTS idx_problem_tests_problem ON problem_tests(problem_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_user_problem ON submissions(user_id, problem_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);
-CREATE INDEX IF NOT EXISTS idx_coin_tx_user_date ON coin_transactions(user_id, local_date);
 CREATE INDEX IF NOT EXISTS idx_hint_requests_user_problem ON hint_requests(user_id, problem_id);
+
+-- Practice room x AI core: the RL agent (app/rl) also adapts the code-practice level.
+-- Idempotent: safe on an existing database (also applied at start-up by app/core/schema.py).
+-- Note: databases created with an earlier 004 may still contain an unused `coin_transactions` table and a
+-- `user_problem_solves.coins` column (the coin economy was removed). They are harmless; drop them manually if wanted.
+
+CREATE TABLE IF NOT EXISTS user_practice_levels (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    difficulty_index INT NOT NULL DEFAULT 0,
+    reward_history_json TEXT NOT NULL DEFAULT '[]',
+    stuck_problems_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TIMESTAMPTZ DEFAULT now()
+);

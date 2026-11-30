@@ -21,6 +21,8 @@ env:
   REGISTRY: ghcr.io
   IMAGE_BACKEND: ${{ github.repository }}/backend
   IMAGE_FRONTEND: ${{ github.repository }}/frontend
+  # Practice-room code judge (nsjail sandbox), built from backend-ai/Dockerfile.judge.
+  IMAGE_JUDGE: ${{ github.repository }}/judge
 
 jobs:
   # Rerun CI as a gate — do not build/push the image if tests fail.
@@ -93,6 +95,28 @@ jobs:
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 
+      - name: Extract tags/labels — judge
+        id: meta_judge
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_JUDGE }}
+          tags: |
+            type=sha,prefix=
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build & push judge image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend-ai
+          file: ./backend-ai/Dockerfile.judge
+          push: true
+          tags: ${{ steps.meta_judge.outputs.tags }}
+          labels: ${{ steps.meta_judge.outputs.labels }}
+          cache-from: type=gha,scope=judge
+          cache-to: type=gha,mode=max,scope=judge
+
   deploy-staging:
     needs: build-and-push
     runs-on: ubuntu-latest
@@ -136,6 +160,19 @@ jobs:
               sleep 5
             done
             echo "TIMEOUT: backend không healthy sau 2 phút"; exit 1
+
+      - name: Sandbox self-test (judge) staging
+        # The judge runs untrusted code: refuse a release whose sandbox does not isolate (no file system,
+        # network, fork bomb, runaway CPU/memory/output). Failing here triggers the rollback below.
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.STAGING_HOST }}
+          username: ${{ secrets.STAGING_USER }}
+          key: ${{ secrets.STAGING_SSH_KEY }}
+          script: |
+            set -e
+            cd /opt/myapp
+            docker compose exec -T judge python -m judge.selftest
 
       - name: Smoke test staging
         env:
@@ -183,6 +220,7 @@ jobs:
             cd /opt/myapp
             docker tag ghcr.io/${{ env.IMAGE_BACKEND }}:latest ghcr.io/${{ env.IMAGE_BACKEND }}:previous || true
             docker tag ghcr.io/${{ env.IMAGE_FRONTEND }}:latest ghcr.io/${{ env.IMAGE_FRONTEND }}:previous || true
+            docker tag ghcr.io/${{ env.IMAGE_JUDGE }}:latest ghcr.io/${{ env.IMAGE_JUDGE }}:previous || true
 
       - name: SSH deploy to production
         uses: appleboy/ssh-action@v1
@@ -217,6 +255,17 @@ jobs:
               sleep 5
             done
             echo "TIMEOUT: backend không healthy sau 2 phút"; exit 1
+
+      - name: Sandbox self-test (judge) production
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USER }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          script: |
+            set -e
+            cd /opt/myapp
+            docker compose exec -T judge python -m judge.selftest
 
       - name: Smoke test production
         env:

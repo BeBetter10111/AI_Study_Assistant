@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Icon from "../../components/Icons";
 import { getErrorMessage } from "../../services/api";
-import { listProblems } from "../../services/practice";
+import { getLevel, listProblems } from "../../services/practice";
 import { DifficultyBadge, StatsBar } from "./common";
 import "./practice.css";
 
@@ -25,15 +25,21 @@ export default function PracticePage({ stats, onOpenProblem }) {
   const [topic, setTopic] = useState("");
   const [hideSolved, setHideSolved] = useState(false);
 
+  const [recommended, setRecommended] = useState(null);
+
   useEffect(() => {
     let cancelled = false;
     listProblems()
       .then((res) => !cancelled && setProblems(res.data))
       .catch((err) => !cancelled && setError(getErrorMessage(err, "Không tải được danh sách bài.")));
+    // The RL agent picks the next problem for the learner's current level.
+    getLevel()
+      .then((res) => !cancelled && setRecommended(res.data.recommended))
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [stats?.level?.level]);
 
   const topics = useMemo(
     () => [...new Set((problems || []).flatMap((p) => p.topics))].sort(),
@@ -47,14 +53,13 @@ export default function PracticePage({ stats, onOpenProblem }) {
       (!hideSolved || p.my_status !== "solved")
   );
   const solvedCount = (problems || []).filter((p) => p.my_status === "solved").length;
-  // Suggest the first unsolved problem, easiest first, so "what do I do tonight?" has a one-click answer.
-  const next = (problems || []).find((p) => p.my_status !== "solved");
+  const next = recommended;
 
   return (
     <div className="page page--wide">
       <header className="page-head">
         <h1 className="page-title">Phòng luyện code</h1>
-        <p className="page-sub">Mỗi ngày một bài để giữ chuỗi. Nộp sai không sao — hệ thống chỉ ra chỗ sai và gợi ý từng bước.</p>
+        <p className="page-sub">Nộp sai không sao: trợ lý chỉ ra chỗ sai, gợi ý từng bước (kèm tài liệu của bạn) và chọn bài tiếp theo vừa với trình độ.</p>
       </header>
 
       <StatsBar stats={stats} />
@@ -63,7 +68,10 @@ export default function PracticePage({ stats, onOpenProblem }) {
         <button type="button" className="next-up" onClick={() => onOpenProblem(next.slug)}>
           <Icon name="play" size={18} />
           <span className="next-up-text">
-            <span className="next-up-label">{stats?.streak?.today_done ? "Làm thêm một bài" : "Bài cho hôm nay"}</span>
+            <span className="next-up-label">
+              {next.reason === "in_progress" ? "Làm tiếp bài đang dở" : "Trợ lý gợi ý cho trình độ của bạn"}
+              {stats?.streak && !stats.streak.today_done ? " · giữ chuỗi hôm nay" : ""}
+            </span>
             <span className="next-up-title">{next.title}</span>
           </span>
           <DifficultyBadge value={next.difficulty} />
@@ -96,7 +104,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
       {error && <div className="note note--err">{error}</div>}
       {!problems && !error && <p className="page-sub"><span className="spinner" /> Đang tải…</p>}
       {problems && problems.length === 0 && (
-        <div className="card card-pad"><p className="page-sub">Ban CLB chưa xuất bản bài nào. Quay lại sau nhé!</p></div>
+        <div className="card card-pad"><p className="page-sub">Chưa có bài nào được xuất bản. Quay lại sau nhé!</p></div>
       )}
 
       {visible.length > 0 && (

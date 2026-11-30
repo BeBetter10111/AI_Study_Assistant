@@ -154,7 +154,7 @@ class ChatMessage(Base):
 
 
 # =================================================================================================================
-# Practice room: problem bank, submissions, hints, streak / coins / badges, AI problem-generation jobs.
+# Practice room: problem bank, submissions, hints, streak / badges, RL level, AI problem-generation jobs.
 # JSON payloads are stored as TEXT (same convention as UserRLState.reward_history_json) so the schema stays
 # portable between Postgres and the SQLite database used by the test suite.
 # =================================================================================================================
@@ -223,7 +223,7 @@ class Submission(Base):
     results_json = Column(Text, nullable=True)
     diagnosis_json = Column(Text, nullable=True)
     reward_json = Column(Text, nullable=True)
-    # Suspected cheating: never earns coins / streak (set by the anti-plagiarism check).
+    # Marked by an admin as not the user's own work: never counts for streak, badges or the RL level.
     flagged = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
     finished_at = Column(DateTime(timezone=True), nullable=True)
@@ -254,7 +254,6 @@ class UserProblemSolve(Base):
     solved_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
     local_date = Column(Date, nullable=False)
     hints_used = Column(Integer, nullable=False, default=0)
-    coins = Column(Integer, nullable=False, default=0)
 
 
 class UserStreak(Base):
@@ -267,23 +266,18 @@ class UserStreak(Base):
     updated_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now(), onupdate=_utcnow)
 
 
-class CoinTransaction(Base):
-    """Sổ cái xu (chỉ thêm). Số dư = tổng ``amount``. (reason, ref) duy nhất => cộng thưởng idempotent."""
+class UserPracticeLevel(Base):
+    """Trình độ luyện code do RL điều chỉnh (tách khỏi ``UserRLState`` của quiz: hai kỹ năng khác nhau,
+    cùng một chính sách ``app.rl.agent.next_index``)."""
 
-    __tablename__ = "coin_transactions"
-    __table_args__ = (
-        UniqueConstraint("user_id", "reason", "ref", name="uq_coin_tx_ref"),
-        Index("idx_coin_tx_user_date", "user_id", "local_date"),
-    )
+    __tablename__ = "user_practice_levels"
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    amount = Column(Integer, nullable=False)
-    reason = Column(String(32), nullable=False)   # solve | streak_bonus | badge | shop (phase 2) | adjust
-    ref = Column(String(128), nullable=False)
-    note = Column(String(255), nullable=False, default="")
-    local_date = Column(Date, nullable=False)
-    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    difficulty_index = Column(Integer, nullable=False, default=0)
+    reward_history_json = Column(Text, nullable=False, default="[]")
+    # Problems already counted as a failure signal (3 wrong attempts without AC) — counted once per problem.
+    stuck_problems_json = Column(Text, nullable=False, default="[]")
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now(), onupdate=_utcnow)
 
 
 class UserBadge(Base):
@@ -307,3 +301,37 @@ class ProblemGenerationJob(Base):
     error = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
     finished_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class KGNode(Base):
+    __tablename__ = "kg_nodes"
+    __table_args__ = (
+        Index("idx_kg_nodes_owner_doc", "owner_id", "document_id"),
+        Index("idx_kg_nodes_norm", "owner_id", "norm_name"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(255), nullable=False)
+    norm_name = Column(String(255), nullable=False)
+    type = Column(String(64))
+    chunk_indices = Column(Text, nullable=False, default="[]")
+
+
+class KGEdge(Base):
+    __tablename__ = "kg_edges"
+    __table_args__ = (
+        Index("idx_kg_edges_owner_doc", "owner_id", "document_id"),
+        Index("idx_kg_edges_source", "source_id"),
+        Index("idx_kg_edges_target", "target_id"),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False)
+    source_id = Column(UUID(as_uuid=True), ForeignKey("kg_nodes.id", ondelete="CASCADE"), nullable=False)
+    target_id = Column(UUID(as_uuid=True), ForeignKey("kg_nodes.id", ondelete="CASCADE"), nullable=False)
+    relation = Column(String(128), nullable=False, default="related_to")
+    weight = Column(Float, nullable=False, default=1.0)
+    chunk_index = Column(Integer)

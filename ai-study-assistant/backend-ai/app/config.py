@@ -18,6 +18,25 @@ class Settings(BaseSettings):
     llm_model_name: str = "change-me"
     llm_tensor_parallel_size: int = 4
     gpu_memory_utilization: float = 0.85
+    llm_max_model_len: int = 8192
+    llm_quantization: str = ""
+    llm_dtype: str = "auto"
+    llm_speculative_method: str = "none"
+    llm_speculative_tokens: int = 5
+    llm_speculative_ngram_max: int = 16
+    llm_speculative_draft_model: str = ""
+
+    # Knowledge graph / GraphRAG
+    kg_enabled: bool = True
+    kg_use_llm: bool = False
+    kg_backend: str = "postgres"
+    kg_hops: int = 1
+    kg_max_facts: int = 12
+    kg_max_chunks_per_doc: int = 20
+    kg_batch_size: int = 4
+    neo4j_uri: str = ""
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = ""
 
     ollama_base_url: str = "http://host.docker.internal:11434"
     ollama_model_name: str = "qwen2.5:7b"
@@ -118,7 +137,7 @@ class Settings(BaseSettings):
     ragas_timeout_s: float = 600.0       # per judge call
     ragas_output_dir: str = "eval_results"
 
-    # --- Practice room (code judge, hints, streak / coins) ---------------------------------------------------
+    # --- Practice room (code judge, hints, streak, RL level) -------------------------------------------------
     # "http": call the isolated judge container (nsjail). "local": run code in-process with rlimits only —
     # NOT isolated, refused when APP_ENV=production; meant for tests and quick local experiments.
     judge_mode: str = "http"
@@ -128,16 +147,19 @@ class Settings(BaseSettings):
     # Celery queue for judging / problem generation (served by the `practice-worker` service), separate from
     # document ingestion so a long PDF never delays a verdict.
     practice_queue: str = "practice"
-    # Calendar used for streaks and daily coin caps. Vietnam has no DST, so a fixed offset is exact.
+    # Calendar used for streaks. Vietnam has no DST, so a fixed offset is exact.
     practice_utc_offset_hours: int = 7
     practice_max_pending_submissions: int = 2
     practice_max_code_bytes: int = 64 * 1024
-    practice_daily_coin_cap: int = 100
     # Differential testing against the reference solution to find the smallest failing input (hint level 3).
-    practice_counterexample_runs: int = 24
+    practice_counterexample_runs: int = 40
     # Use the LLM to phrase hints. When false or when the LLM fails, deterministic templates are used.
     practice_llm_hints: bool = True
     practice_hint_max_tokens: int = 320
+    # Ground hints (levels 1-2) in the learner's own uploaded course material (RAG over their documents).
+    practice_material_hints: bool = True
+    # Minimum dense cosine similarity for a passage to be cited (the fused hybrid score is per-query normalised).
+    practice_material_min_similarity: float = 0.45
     # Problem-authoring pipeline (multi-agent): max attempts at fixing a reference solution that disagrees.
     authoring_max_repair_rounds: int = 2
     authoring_max_jobs_per_request: int = 5

@@ -156,5 +156,25 @@ async def app_client():
     await test_engine.dispose()
 
 
+@pytest.fixture
+def no_rate_limit(monkeypatch):
+    """The slowapi counter is process-wide (in memory when Redis is absent): without this, unrelated tests that
+    call the same endpoint add up and start getting 429."""
+    from app.api.security.rate_limiter import limiter
+
+    monkeypatch.setattr(limiter, "enabled", False)
+
+
+@pytest.fixture
+async def auth_headers(app_client, no_rate_limit):
+    """Bearer header of a freshly registered user (most endpoints require login)."""
+    res = await app_client.post(
+        "/api/auth/register",
+        json={"username": "testuser", "email": "testuser@example.com", "password": "hunter22"},
+    )
+    assert res.status_code == 201, res.text
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
 # Practice-room integration fixture (shared SQLite file between the async API and the sync worker).
 from tests.practice_fixtures import practice  # noqa: E402,F401

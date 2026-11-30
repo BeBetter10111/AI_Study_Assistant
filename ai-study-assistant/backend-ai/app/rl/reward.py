@@ -41,3 +41,23 @@ def compute_reward(is_correct: bool, response_time_s: float, hints_used: int) ->
     # Clamp the result to [0, 1] so floating-point errors do not push it
     # out of range if the weights are tuned later.
     return max(0.0, min(1.0, reward))
+
+
+# --- Code practice --------------------------------------------------------------------------------------------
+# A programming problem takes minutes, not seconds, so speed is not a fair signal there. What says "this level is
+# right for me" is solving it without many wrong submissions and without leaning on hints.
+PRACTICE_WRONG_PENALTY = 0.12
+PRACTICE_HINT_PENALTY = 0.2
+PRACTICE_MAX_WRONG_CONSIDERED = 4
+
+
+def compute_practice_reward(solved: bool, wrong_attempts: int, hints_used: int) -> float:
+    """Reward ∈ [0, 1] cho một bài luyện code: giải được, ít lần sai, ít gợi ý => cao; bỏ cuộc/bế tắc => 0."""
+    if wrong_attempts < 0 or hints_used < 0:
+        raise ValueError("wrong_attempts and hints_used can not be negative.")
+    if not solved:
+        return 0.0
+    reward = (1.0
+              - PRACTICE_WRONG_PENALTY * min(wrong_attempts, PRACTICE_MAX_WRONG_CONSIDERED)
+              - PRACTICE_HINT_PENALTY * min(hints_used, 3))
+    return max(0.0, min(1.0, reward))

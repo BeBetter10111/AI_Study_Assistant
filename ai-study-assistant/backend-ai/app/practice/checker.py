@@ -146,7 +146,9 @@ def grade(tests: List[JudgeCase], judge_response: Dict, checker: str = "tokens")
         ))
 
     passed = sum(1 for o in outcomes if o.verdict == AC)
-    if any(o.verdict == SE for o in outcomes):
+    skipped = any((by_id.get(str(t.idx)) or {}).get("status") == "SKIPPED" for t in tests)
+    missing = len(outcomes) < len(tests) and not skipped
+    if missing or any(o.verdict == SE for o in outcomes):
         verdict = SE  # never blame the student for an infrastructure failure
     else:
         failing = next((o for o in outcomes if o.verdict != AC), None)

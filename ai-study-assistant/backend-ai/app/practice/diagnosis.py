@@ -324,19 +324,40 @@ _sys.stdout.write(_data if _data.endswith("\\n") else _data + "\\n")
 
 
 def size_schedule(runs: int) -> List[int]:
-    """1,1,2,2,3,3,... rồi tăng dần — ưu tiên input nhỏ để phản ví dụ dễ đọc."""
-    sizes: List[int] = []
-    size = 1
+    """Kích thước input cho differential testing, tăng dần.
+
+    Hai phần ba ngân sách dành cho input RẤT nhỏ (1..6) lặp lại với seed khác nhau: lỗi biên thường chỉ lộ ở vài
+    phần tử, và phản ví dụ nhỏ mới dễ chạy tay. Phần còn lại tăng nhanh để bắt lỗi chỉ xuất hiện khi lớn hơn.
+    (Mô phỏng với bài "đoạn con tổng lớn nhất" + lỗi quên trường hợp toàn số âm: lịch cũ 1,1,2,2,... bỏ sót 11%
+    với 24 lần chạy; lịch này bỏ sót ~0.5% với 40 lần.)
+    """
+    tiny = max(1, (runs * 2) // 3)
+    sizes = [1 + (i % 6) for i in range(tiny)]
+    size = 7
     while len(sizes) < runs:
-        sizes += [size, size]
-        size = size + 1 if size < 6 else int(size * 1.4) + 1
-    return sizes[:runs]
+        sizes.append(size)
+        size = int(size * 1.5) + 1
+    return sorted(sizes[:runs])
+
+
+JUDGE_BATCH = 50  # the judge accepts at most 60 tests per request
+
+
+def execute_batched(judge, *, source: str, tests: List[Dict[str, str]], **kwargs) -> Dict:
+    """``judge.execute`` cho số test bất kỳ: chia lô và ghép kết quả (dừng ở lô đầu nếu lỗi biên dịch)."""
+    merged: Dict = {"compile": {"ok": True, "message": "", "line": None}, "results": []}
+    for start in range(0, len(tests), JUDGE_BATCH):
+        part = judge.execute(source=source, tests=tests[start:start + JUDGE_BATCH], **kwargs)
+        if not part.get("compile", {}).get("ok", False):
+            return part
+        merged["results"] += part.get("results", [])
+    return merged
 
 
 def generate_inputs(judge, generator_code: str, runs: int, seed_text: str, memory_mb: int = 256) -> List[str]:
     base = int(hashlib.sha256(seed_text.encode()).hexdigest()[:8], 16)
     tests = [{"id": str(i), "input": f"{base + i} {size}\n"} for i, size in enumerate(size_schedule(runs))]
-    response = judge.execute(source=GENERATOR_WRAPPER.format(generator=generator_code), tests=tests,
+    response = execute_batched(judge, source=GENERATOR_WRAPPER.format(generator=generator_code), tests=tests,
                              time_limit_ms=2000, memory_mb=memory_mb, output_limit_kb=256)
     if not response.get("compile", {}).get("ok", False):
         return []
@@ -359,8 +380,9 @@ def find_counterexample(judge, *, source: str, reference: str, generator_code: s
         if not inputs:
             return None
         tests = [{"id": str(i), "input": text} for i, text in enumerate(inputs)]
-        ref = judge.execute(source=reference, tests=tests, time_limit_ms=time_limit_ms * 2, memory_mb=memory_mb)
-        mine = judge.execute(source=source, tests=tests, time_limit_ms=time_limit_ms, memory_mb=memory_mb)
+        ref = execute_batched(judge, source=reference, tests=tests, time_limit_ms=time_limit_ms * 2,
+                              memory_mb=memory_mb)
+        mine = execute_batched(judge, source=source, tests=tests, time_limit_ms=time_limit_ms, memory_mb=memory_mb)
     except Exception:  # noqa: BLE001 - a hint helper must never fail the verdict
         logger.warning("Counterexample search failed", exc_info=True)
         return None

@@ -1,0 +1,129 @@
+"""Gợi ý bám vào TÀI LIỆU CỦA CHÍNH NGƯỜI HỌC (RAG) — nối phòng luyện code với lõi hỏi đáp tài liệu.
+
+Khi người học mở gợi ý bậc 1–2, hệ thống tìm trong các tài liệu họ đã upload (giáo trình, slide) đoạn nói về khái
+niệm liên quan tới lỗi (đệ quy, độ phức tạp, đọc dữ liệu...), đưa vào prompt cho LLM và trích dẫn ngay dưới gợi ý:
+"xem lại slide 12 của bài giảng". Tuân thủ nguyên tắc grounded của dự án: không tìm web, chỉ tài liệu của người học.
+
+Chỉ giữ đoạn có độ tương đồng cosine (nhánh dense) >= ``PRACTICE_MATERIAL_MIN_SIMILARITY``: điểm ``score`` của
+hybrid search đã được chuẩn hoá theo từng truy vấn (đoạn đầu luôn ~1.0) nên không dùng làm ngưỡng tuyệt đối được.
+Không có tài liệu / không đủ liên quan => gợi ý vẫn chạy bình thường, chỉ không có trích dẫn.
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Dict, List, Optional
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.models.models import Document
+
+logger = logging.getLogger(__name__)
+
+SNIPPET_CHARS = 280
+
+# Diagnosis category -> the concept a course document would explain (Vietnamese + common English terms,
+# because course material mixes both).
+CONCEPTS = {
+    "syntax": "cú pháp Python thụt lề syntax",
+    "index_out_of_range": "chỉ số danh sách mảng index list",
+    "division_by_zero": "phép chia cho 0 điều kiện",
+    "recursion_depth": "đệ quy recursion điều kiện dừng",
+    "input_parsing": "đọc dữ liệu đầu vào input split",
+    "reads_too_much_input": "đọc dữ liệu đầu vào input",
+    "missing_key": "dictionary từ điển khoá key",
+    "type_or_name": "kiểu dữ liệu biến type",
+    "complexity": "độ phức tạp thuật toán Big-O complexity",
+    "slow_io": "đọc dữ liệu nhanh sys.stdin input",
+    "infinite_loop": "vòng lặp điều kiện dừng loop",
+    "memory": "bộ nhớ cấu trúc dữ liệu memory",
+    "output_flood": "vòng lặp in kết quả print",
+    "output_format": "định dạng đầu ra in kết quả format",
+    "edge_case": "trường hợp biên edge case",
+    "large_input_logic": "số lớn tràn số giới hạn",
+    "logic_basic": "",
+    "logic_hidden": "trường hợp đặc biệt kiểm thử",
+}
+
+
+def build_query(problem_title: str, topics: str, diagnosis: Dict) -> str:
+    topic_words = " ".join(t.replace("-", " ") for t in (topics or "").split(",") if t)
+    concept = CONCEPTS.get(diagnosis.get("category", ""), "")
+    return " ".join(x for x in (topic_words, concept, problem_title) if x).strip()
+
+
+def find_materials(owner_id: str, query: str, limit: int = 2) -> List[Dict]:
+    """Đoạn tài liệu liên quan của chính người học (đồng bộ — gọi trong threadpool)."""
+    if not settings.practice_material_hints or not query:
+        return []
+    try:
+        from app.rag.vector_store import vector_store
+
+        hits = vector_store.search_similar_chunks(query=query, limit=limit + 2, owner_id=str(owner_id))
+    except Exception:  # noqa: BLE001 - material is a bonus, never a reason to fail a hint
+        logger.warning("Course-material search failed", exc_info=True)
+        return []
+    out = []
+    for hit in hits:
+        similarity = hit.get("vector_score")
+        if similarity is None or similarity < settings.practice_material_min_similarity:
+            continue
+        text = " ".join((hit.get("content") or "").split())
+        if not text:
+            continue
+        out.append({
+            "document_id": str(hit.get("document_id") or ""),
+            "snippet": text[:SNIPPET_CHARS] + ("…" if len(text) > SNIPPET_CHARS else ""),
+            "page_number": hit.get("page_number"),
+            "slide_number": hit.get("slide_number"),
+            "section_title": hit.get("section_title") or hit.get("slide_title"),
+            "similarity": round(float(similarity), 3),
+        })
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def attach_filenames(db: AsyncSession, owner_id, materials: List[Dict]) -> List[Dict]:
+    ids = []
+    for m in materials:
+        try:
+            ids.append(uuid.UUID(m["document_id"]))
+        except ValueError:
+            continue
+    names = dict((await db.execute(
+        select(Document.id, Document.filename).where(Document.id.in_(ids), Document.owner_id == owner_id)
+    )).all()) if ids else {}
+    for m in materials:
+        try:
+            m["filename"] = names.get(uuid.UUID(m["document_id"]))
+        except ValueError:
+            m["filename"] = None
+    return [m for m in materials if m.get("filename")]  # only the learner's own, still-existing documents
+
+
+def _where(m: Dict) -> str:
+    parts = [m["filename"]]
+    if m.get("slide_number"):
+        parts.append(f"slide {m['slide_number']}")
+    elif m.get("page_number"):
+        parts.append(f"trang {m['page_number']}")
+    if m.get("section_title"):
+        parts.append(f"“{m['section_title']}”")
+    return ", ".join(parts)
+
+
+def prompt_block(materials: List[Dict]) -> str:
+    return "\n".join(f"[{i + 1}] ({_where(m)}) {m['snippet']}" for i, m in enumerate(materials))
+
+
+def citation_block(materials: List[Optional[Dict]]) -> str:
+    materials = [m for m in materials if m]
+    if not materials:
+        return ""
+    lines = ["", "", "**Xem lại trong tài liệu của bạn**", ""]
+    for m in materials:
+        lines.append(f"- *{_where(m)}*: {m['snippet']}")
+    return "\n".join(lines)

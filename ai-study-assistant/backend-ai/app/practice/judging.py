@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.models import Problem, Submission
 from app.practice import gamification
+from app.practice import level as practice_level
 from app.practice.checker import AC, RE, SE, VERDICT_LABELS, WA, Grading, JudgeCase, grade
 from app.practice.diagnosis import diagnose, find_counterexample
 from app.practice.judge_client import JudgeClient, JudgeUnavailable
@@ -117,9 +118,12 @@ def judge_submission(session: Session, submission_id, judge: JudgeClient, publis
     sub.status = "done"
     sub.finished_at = datetime.now(timezone.utc)
 
-    if grading.verdict == AC:
-        reward = gamification.award_for_accepted(session, sub, problem)
-        sub.reward_json = json.dumps(reward, ensure_ascii=False)
+    reward = gamification.award_for_accepted(session, sub, problem) if grading.verdict == AC else None
+    # RL: a first solve or being stuck on a problem adjusts the learner's practice level (app.practice.level).
+    level_change = practice_level.update_after_verdict(
+        session, sub, problem, first_solve=bool(reward and reward.get("first_solve")))
+    if reward is not None or level_change is not None:
+        sub.reward_json = json.dumps({**(reward or {}), "level": level_change}, ensure_ascii=False)
     session.commit()
     event = summary_event(sub)
     publish(sub.user_id, event)

@@ -45,6 +45,8 @@ def test_grade_verdicts():
     g = grade(TESTS, _resp(("OK", "1", ""), ("OK", "9", ""), ("TLE", "", "")))
     assert (g.verdict, g.passed) == (WA, 1)
     assert grade(TESTS, _resp(("OK", "1", ""), ("SE", "", ""), ("OK", "3", ""))).verdict == SE
+    # Results missing for some tests (judge hiccup) are a system error, never a wrong answer.
+    assert grade(TESTS, _resp(("OK", "1", ""))).verdict == SE
     ce = grade(TESTS, {"compile": {"ok": False, "message": "SyntaxError", "line": 3}, "results": []})
     assert (ce.verdict, ce.compile_line) == (CE, 3)
 
@@ -115,8 +117,9 @@ def test_diagnose_slow_io_and_tle_verdict():
 
 
 def test_size_schedule_prefers_small_inputs():
-    sizes = size_schedule(10)
-    assert sizes[:4] == [1, 1, 2, 2] and len(sizes) == 10 and sizes == sorted(sizes)
+    sizes = size_schedule(12)
+    assert len(sizes) == 12 and sizes == sorted(sizes)
+    assert sum(1 for s in sizes if s <= 6) == 8 and sizes[0] == 1 and sizes.count(1) >= 2
 
 
 def test_find_counterexample_returns_smallest_failing_input():
@@ -139,3 +142,14 @@ def test_find_counterexample_none_when_correct_or_no_generator():
                                time_limit_ms=1000, memory_mb=128, runs=6, seed_text="x") is None
     assert find_counterexample(LocalJudgeClient(), source=ref, reference=ref, generator_code="", checker="tokens",
                                time_limit_ms=1000, memory_mb=128, runs=6, seed_text="x") is None
+
+
+def test_counterexample_search_handles_more_runs_than_one_judge_request():
+    """The judge accepts at most 60 tests per request: larger budgets must be split, not silently fail."""
+    reference = "import sys\nd = sys.stdin.read().split()\nprint(max(int(x) for x in d[1:]))\n"
+    buggy = "import sys\nd = sys.stdin.read().split()\nprint(max([0] + [int(x) for x in d[1:]]))\n"
+    generator = ("def generate(rng, size):\n    return f\"{size}\\n{' '.join(str(rng.randint(-5, 1)) "
+                 "for _ in range(size))}\\n\"\n")
+    ce = find_counterexample(LocalJudgeClient(), source=buggy, reference=reference, generator_code=generator,
+                             checker="tokens", time_limit_ms=1000, memory_mb=128, runs=75, seed_text="big")
+    assert ce is not None and ce["input"].split()[0] == "1"

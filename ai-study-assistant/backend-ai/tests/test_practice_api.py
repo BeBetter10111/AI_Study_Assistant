@@ -44,12 +44,15 @@ async def test_problem_list_and_detail_hide_hidden_tests_and_drafts(practice):
     detail = (await practice.client.get("/api/practice/problems/doan-con-tong-lon-nhat", headers=headers)).json()
     assert len(detail["samples"]) == 1 and detail["samples"][0]["output"].strip() == "6"
     assert "reference_solution" not in detail
-    assert detail["coins_if_solved"] == 20
+    assert detail["level"] == "easy"  # every learner starts at the first RL level
     assert (await practice.client.get("/api/practice/problems/tong-hai-so", headers=headers)).status_code == 404
 
 
-async def test_wrong_answer_then_hints_then_accepted_with_reduced_coins(practice, monkeypatch):
+async def test_wrong_answer_then_hints_then_accepted(practice, monkeypatch):
     monkeypatch.setattr(settings, "practice_llm_hints", False)  # deterministic template hints
+    # The counterexample search is randomised (seeded by the submission id); a large budget makes missing the
+    # all-negative counterexample practically impossible (~1e-5) so this test is not flaky.
+    monkeypatch.setattr(settings, "practice_counterexample_runs", 80)
     practice.seed("doan-con-tong-lon-nhat")
     headers = await practice.register("binh")
 
@@ -86,28 +89,36 @@ async def test_wrong_answer_then_hints_then_accepted_with_reduced_coins(practice
     ok = await _submit(practice, headers, CORRECT)
     assert ok["verdict"] == "AC" and ok["passed"] == ok["total"]
     assert ok["reward"]["first_solve"] is True
-    assert ok["reward"]["coins"] == 5  # medium 20 coins x 25% after 3 hint levels
+    assert ok["reward"]["hints_used"] == 3
+    # RL: solved a medium problem (above the starting level) but with 1 wrong try + all 3 hints -> no promotion.
+    assert ok["reward"]["level"]["signal"] == "solved" and ok["reward"]["level"]["changed"] is False
     assert ok["next_hint_level"] is None
 
     stats = (await practice.client.get("/api/practice/me/stats", headers=headers)).json()
-    assert stats["coins"] == 5 and stats["solved"]["medium"] == 1
+    assert "coins" not in stats and stats["solved"]["medium"] == 1 and stats["level"]["level"] == "easy"
     assert stats["streak"]["current"] == 1 and stats["streak"]["today_done"] is True
     assert {b["code"] for b in stats["badges"]} >= {"first_solve"}
 
     # Re-solving earns nothing.
     again_ok = await _submit(practice, headers, CORRECT)
-    assert again_ok["reward"]["first_solve"] is False and again_ok["reward"]["coins"] == 0
-    coins = (await practice.client.get("/api/practice/me/coins", headers=headers)).json()
-    assert [c["amount"] for c in coins] == [5]
+    assert again_ok["reward"]["first_solve"] is False and again_ok["reward"]["level"] is None
+    assert (await practice.client.get("/api/practice/me/coins", headers=headers)).status_code == 404
     assert practice.published[-1]["verdict"] == "AC"
 
 
-async def test_first_try_accepted_earns_full_coins(practice):
+async def test_clean_first_try_promotes_level_and_recommends_next(practice):
     practice.seed("tong-hai-so")
+    practice.seed("doan-con-tong-lon-nhat")
     headers = await practice.register("chiara")
     code = load_spec("tong-hai-so")["reference_solution"]
     res = await _submit(practice, headers, code, slug="tong-hai-so")
-    assert res["verdict"] == "AC" and res["reward"]["coins"] == 10
+    assert res["verdict"] == "AC"
+    assert res["reward"]["level"] == {"signal": "solved", "reward": 1.0, "before": "easy", "after": "medium",
+                                      "changed": True}
+    level = (await practice.client.get("/api/practice/me/level", headers=headers)).json()
+    assert level["level"] == "medium" and level["label"] == "Trung bình"
+    assert level["recommended"]["slug"] == "doan-con-tong-lon-nhat"  # the only unsolved one, at the new level
+    assert level["recommended"]["reason"] == "at_level"
 
 
 async def test_tle_and_compile_error_and_runtime_error(practice):
@@ -179,7 +190,8 @@ async def test_admin_endpoints_require_admin_and_draft_flow(practice):
 
     # Admin can test a draft, but it never earns rewards.
     draft_try = await _submit(practice, admin, spec["reference_solution"], slug="chuoi-doi-xung")
-    assert draft_try["verdict"] == "AC" and draft_try["reward"]["coins"] == 0
+    assert draft_try["verdict"] == "AC" and draft_try["reward"]["blocked"] == "unpublished"
+    assert draft_try["reward"]["level"] is None  # testing a draft never moves the admin's own level
 
     res = await practice.client.patch(f"/api/practice/admin/problems/{problem_id}", headers=admin,
                                       json={"status": "published", "difficulty": "medium", "title": "Đối xứng"})
@@ -203,3 +215,50 @@ async def test_websocket_rejects_missing_token(practice):
         except WebSocketDisconnect as exc:
             closed = exc.code == 4401
     assert closed
+
+
+async def test_hint_cites_the_learners_own_course_material(practice, monkeypatch):
+    """RAG x practice: a level-1 hint quotes the learner's uploaded document when it is relevant enough."""
+    from sqlalchemy.orm import Session
+
+    from app.models.models import Document, User
+    from app.rag.vector_store import vector_store
+
+    monkeypatch.setattr(settings, "practice_llm_hints", False)
+    practice.seed("doan-con-tong-lon-nhat")
+    headers = await practice.register("hana")
+    with Session(practice.sync_engine) as session:
+        user = session.query(User).filter_by(username="hana").one()
+        doc = Document(owner_id=user.id, filename="CTDL-bai-giang-3.pdf", status="embedded")
+        session.add(doc)
+        session.commit()
+        doc_id, owner_id = str(doc.id), str(user.id)
+
+    seen = {}
+
+    def fake_search(query, limit, owner_id=None, **kw):
+        seen.update(query=query, owner_id=owner_id)
+        return [
+            {"content": "Bài toán đoạn con có tổng lớn nhất: khởi tạo bằng phần tử đầu tiên, không phải 0, "
+                        "vì đoạn con phải khác rỗng.", "document_id": doc_id, "page_number": 12,
+             "vector_score": 0.71},
+            {"content": "Lịch sử môn học", "document_id": doc_id, "page_number": 1, "vector_score": 0.20},
+        ]
+
+    monkeypatch.setattr(vector_store, "search_similar_chunks", fake_search)
+    wrong = await _submit(practice, headers, WRONG_ALL_NEGATIVE)
+    events = _sse_events((await practice.client.post(f"/api/practice/submissions/{wrong['id']}/hints",
+                                                     headers=headers, json={"level": 1})).text)
+    steps = {e["id"]: e for e in events if e["type"] == "step" and e["status"] == "done"}
+    assert steps["material"]["detail"] == "1 đoạn liên quan"
+    content = events[-1]["data"]["content"]
+    assert "Xem lại trong tài liệu của bạn" in content and "CTDL-bai-giang-3.pdf, trang 12" in content
+    assert "Lịch sử môn học" not in content  # below the similarity threshold
+    assert seen["owner_id"] == owner_id    # only the learner's own documents are searched
+    assert "mang" in seen["query"]         # topics of the problem are part of the query
+
+    # Level 3 is the counterexample: no material search there.
+    for lvl in (2, 3):
+        events = _sse_events((await practice.client.post(f"/api/practice/submissions/{wrong['id']}/hints",
+                                                         headers=headers, json={"level": lvl})).text)
+    assert not any(e.get("id") == "material" for e in events)

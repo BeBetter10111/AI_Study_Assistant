@@ -127,19 +127,24 @@ _INDEXES = [
 ]
 
 
-# Practice room tables (scripts/migrations/004_practice.sql is the same DDL for manual migration).
-_PRACTICE_SQL_FILE = Path(__file__).resolve().parents[2] / "scripts" / "migrations" / "004_practice.sql"
+# Practice room tables: the migration files are the single source of DDL (init_db.sql / manual migration /
+# auto-migrate). Listed in order; every statement is idempotent.
+_MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "scripts" / "migrations"
+_PRACTICE_SQL_FILES = ("004_knowledge_graph.sql", "004_practice.sql", "005_practice_ai.sql")
 
 
 def _practice_statements() -> list[str]:
-    """Đọc DDL phòng luyện code từ file migration (một nguồn duy nhất cho init_db.sql / migration / auto-migrate)."""
-    try:
-        raw = _PRACTICE_SQL_FILE.read_text(encoding="utf-8")
-    except OSError:
-        logger.warning("Practice migration file not found at %s", _PRACTICE_SQL_FILE)
-        return []
-    lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
-    return [stmt.strip() for stmt in "\n".join(lines).split(";") if stmt.strip()]
+    """Đọc DDL phòng luyện code từ các file migration."""
+    statements: list[str] = []
+    for name in _PRACTICE_SQL_FILES:
+        try:
+            raw = (_MIGRATIONS_DIR / name).read_text(encoding="utf-8")
+        except OSError:
+            logger.warning("Practice migration file not found: %s", _MIGRATIONS_DIR / name)
+            continue
+        lines = [line for line in raw.splitlines() if not line.strip().startswith("--")]
+        statements += [stmt.strip() for stmt in "\n".join(lines).split(";") if stmt.strip()]
+    return statements
 
 
 async def _snapshot(conn) -> dict[str, set[str]]:

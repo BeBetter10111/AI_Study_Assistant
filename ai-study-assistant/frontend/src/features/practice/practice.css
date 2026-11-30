@@ -114,8 +114,15 @@
   color: var(--flame);
 }
 
-.stat--coins > svg {
-  color: var(--coin);
+.stat--level > svg {
+  color: var(--accent);
+}
+
+.level-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
 }
 
 /* ---- Problem list ------------------------------------------------------------------------------------------- */
@@ -549,10 +556,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.reward-coins {
-  color: var(--coin);
 }
 
 .reward-streak {

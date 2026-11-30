@@ -23,6 +23,16 @@ PROMOTE_THRESHOLD = 0.7
 DEMOTE_THRESHOLD = 0.35
 
 
+def next_index(idx: int, reward: float) -> int:
+    """Chính sách chung (quiz và luyện code): reward cao => lên một bậc, thấp => xuống một bậc, còn lại giữ nguyên."""
+    idx = max(0, min(int(idx), len(DIFFICULTY_LEVELS) - 1))
+    if reward >= PROMOTE_THRESHOLD:
+        return min(idx + 1, len(DIFFICULTY_LEVELS) - 1)
+    if reward <= DEMOTE_THRESHOLD:
+        return max(idx - 1, 0)
+    return idx
+
+
 async def get_current_difficulty(user_id: str, db: AsyncSession) -> str:
     """Trả về nhãn độ khó hiện tại của user mà không thay đổi state.
 
@@ -57,11 +67,7 @@ async def update_state(user_id: str, quiz_result: dict[str, Any], db: AsyncSessi
     history.append(reward)
 
     # Update difficulty_index based on the thresholds
-    idx: int = state.get("difficulty_index", 0)
-    if reward >= PROMOTE_THRESHOLD:
-        idx = min(idx + 1, len(DIFFICULTY_LEVELS) - 1)
-    elif reward <= DEMOTE_THRESHOLD:
-        idx = max(idx - 1, 0)
+    idx = next_index(state.get("difficulty_index", 0), reward)
 
     new_state = {"difficulty_index": idx, "reward_history": history}
 

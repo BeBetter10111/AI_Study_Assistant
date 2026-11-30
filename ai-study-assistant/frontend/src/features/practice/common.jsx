@@ -24,7 +24,7 @@ const hoursLeft = (seconds) => {
 
 export function StatsBar({ stats, compact = false }) {
   if (!stats) return <div className="stats-bar stats-bar--loading" aria-hidden="true" />;
-  const { streak, coins, solved } = stats;
+  const { streak, level, solved } = stats;
   const atRisk = streak.current > 0 && !streak.today_done;
   return (
     <div className={`stats-bar${compact ? " stats-bar--compact" : ""}`}>
@@ -41,15 +41,15 @@ export function StatsBar({ stats, compact = false }) {
           </div>
         </div>
       </div>
-      <div className="stat stat--coins">
-        <Icon name="coin" size={22} />
-        <div>
-          <div className="stat-value">{coins.toLocaleString("vi-VN")} xu</div>
-          <div className="stat-label">
-            Hôm nay {stats.coins_today}/{stats.daily_cap}
+      {level && (
+        <div className="stat stat--level" title="Trợ lý AI điều chỉnh trình độ theo kết quả: giải gọn bài đúng sức thì lên, bế tắc thì xuống">
+          <Icon name="sparkle" size={22} />
+          <div>
+            <div className="stat-value">{level.label}</div>
+            <div className="stat-label">Trình độ do AI đánh giá</div>
           </div>
         </div>
-      </div>
+      )}
       {!compact && (
         <div className="stat">
           <Icon name="check" size={22} />

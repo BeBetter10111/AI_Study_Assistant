@@ -18,3 +18,6 @@ export const TAG_TEXT = {
 
 export const verdictText = (v) => VERDICT_TEXT[v] || v;
 export const verdictTone = (v) => VERDICT_TONE[v] ?? "";
+
+// Practice level adapted by the RL agent (backend app/practice/level.py).
+export const LEVEL_TEXT = { easy: "Cơ bản", medium: "Trung bình", hard: "Nâng cao" };

@@ -1,17 +1,16 @@
-"""Streak, xu, huy hiệu — luật tất định, idempotent.
+"""Động lực học tập: streak + huy hiệu — luật tất định, idempotent.
 
-Luật (đã thống nhất):
-* Chỉ lần AC ĐẦU TIÊN của một bài mới được thưởng; nộp lại bài đã giải không cộng gì.
-* Bài bị đánh dấu nghi gian lận (``Submission.flagged``) không được thưởng.
-* Xu theo độ khó (easy 10 / medium 20 / hard 40), giảm theo số bậc gợi ý đã mở cho bài đó
-  (0 bậc 100% · 1 bậc 75% · 2 bậc 50% · 3 bậc 25%), trần ``PRACTICE_DAILY_COIN_CAP`` xu giải bài mỗi ngày.
+Luật:
+* Chỉ lần AC ĐẦU TIÊN của một bài mới được ghi nhận (``user_problem_solves``, khoá chính kép => không trùng
+  khi Celery chạy lại task); nộp lại bài đã giải không tính thêm.
+* Bài bị đánh dấu không phải tự làm (``Submission.flagged``) và đề nháp không được tính.
 * Streak tính theo ngày giờ Việt Nam: ngày nào có ít nhất một bài giải MỚI thì ngày đó được tính.
   Bỏ một ngày => streak về 1 ở lần giải kế tiếp. Không cần cron chốt ngày: streak "hiện tại" được suy ra
   lúc đọc (ngày hoạt động cuối < hôm qua => streak đã đứt).
-* Mốc streak (3, 7, 14, 30, 60, 100 ngày) thưởng thêm xu (ngoài trần ngày) + huy hiệu.
+* Huy hiệu cho các mốc (bài đầu tiên, 10/25/50 bài, bài khó, tự lực không gợi ý, chuỗi 3/7/14/30 ngày...).
 
-Mọi khoản xu là một dòng trong sổ cái ``coin_transactions`` với khoá duy nhất (user, reason, ref) => worker chạy
-lại một task (Celery retry) cũng không cộng trùng.
+Việc dùng gợi ý không bị "phạt điểm" ở đây: nó được tính vào reward của RL (``app.practice.level``), tức là
+ảnh hưởng tới việc hệ thống tăng độ khó cho bạn — đúng ý nghĩa sư phạm hơn một con số xu.
 """
 from __future__ import annotations
 
@@ -24,9 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.models.models import (
-    CoinTransaction,
     HintRequest,
     Problem,
     Submission,
@@ -38,9 +35,7 @@ from app.practice import clock
 
 logger = logging.getLogger(__name__)
 
-BASE_COINS = {"easy": 10, "medium": 20, "hard": 40}
-HINT_MULTIPLIER = {0: 1.0, 1: 0.75, 2: 0.5, 3: 0.25}
-STREAK_BONUS = {3: 15, 7: 40, 14: 80, 30: 200, 60: 400, 100: 700}
+STREAK_MILESTONES = (3, 7, 14, 30)
 
 BADGES: Dict[str, Dict[str, str]] = {
     "first_solve": {"name": "Bài đầu tiên", "description": "Giải đúng bài đầu tiên.", "icon": "spark"},
@@ -61,14 +56,6 @@ BADGES: Dict[str, Dict[str, str]] = {
 # ------------------------------------------------------------------------------------------------------------
 # Pure rules
 # ------------------------------------------------------------------------------------------------------------
-
-def hint_multiplier(hints_used: int) -> float:
-    return HINT_MULTIPLIER.get(max(0, min(3, hints_used)), 0.25)
-
-
-def solve_coins(difficulty: str, hints_used: int) -> int:
-    return int(round(BASE_COINS.get(difficulty, BASE_COINS["easy"]) * hint_multiplier(hints_used)))
-
 
 def next_streak(current: int, longest: int, last: Optional[date], today: date) -> Tuple[int, int, bool]:
     """(current mới, longest mới, có tăng/khởi động lại streak hôm nay không)."""
@@ -103,7 +90,7 @@ def earned_badges(*, solved: int, hard_solved: int, no_hint_solved: int, first_t
         codes.append("first_try_5")
     if failed_attempts_before >= 5:
         codes.append("persistent")
-    for n in (3, 7, 14, 30):
+    for n in STREAK_MILESTONES:
         if streak >= n:
             codes.append(f"streak_{n}")
     return codes
@@ -120,22 +107,10 @@ def _hints_used(session: Session, user_id, problem_id) -> int:
     return int(value or 0)
 
 
-def _add_coins(session: Session, user_id, amount: int, reason: str, ref: str, note: str, today: date) -> bool:
-    if amount <= 0:
-        return False
-    try:
-        with session.begin_nested():
-            session.add(CoinTransaction(user_id=user_id, amount=amount, reason=reason, ref=ref, note=note,
-                                        local_date=today))
-        return True
-    except IntegrityError:
-        return False  # already credited (task retried)
-
-
 def award_for_accepted(session: Session, submission: Submission, problem: Problem) -> Dict:
     """Gọi trong transaction của worker SAU KHI verdict là AC. Caller commit."""
     user_id = submission.user_id
-    reward: Dict = {"first_solve": False, "coins": 0, "capped": False, "streak": None, "bonus": 0, "badges": []}
+    reward: Dict = {"first_solve": False, "streak": None, "badges": []}
     if submission.flagged:
         reward["blocked"] = "flagged"
         return reward
@@ -149,25 +124,14 @@ def award_for_accepted(session: Session, submission: Submission, problem: Proble
 
     today = clock.local_date(submission.created_at)
     hints = _hints_used(session, user_id, problem.id)
-    coins = solve_coins(problem.difficulty, hints)
-    earned_today = session.execute(
-        select(func.coalesce(func.sum(CoinTransaction.amount), 0)).where(
-            CoinTransaction.user_id == user_id, CoinTransaction.reason == "solve",
-            CoinTransaction.local_date == today)
-    ).scalar() or 0
-    room = max(0, settings.practice_daily_coin_cap - int(earned_today))
-    granted = min(coins, room)
-
     try:
         with session.begin_nested():
             session.add(UserProblemSolve(user_id=user_id, problem_id=problem.id, submission_id=submission.id,
-                                         solved_at=submission.created_at, local_date=today, hints_used=hints,
-                                         coins=granted))
+                                         solved_at=submission.created_at, local_date=today, hints_used=hints))
     except IntegrityError:
         return reward  # a concurrent submission of the same user already won the race
 
-    reward.update(first_solve=True, coins=granted, capped=granted < coins, hints_used=hints)
-    _add_coins(session, user_id, granted, "solve", str(problem.id), f"Giải bài {problem.title}", today)
+    reward.update(first_solve=True, hints_used=hints)
 
     streak = session.execute(
         select(UserStreak).where(UserStreak.user_id == user_id).with_for_update()
@@ -178,11 +142,6 @@ def award_for_accepted(session: Session, submission: Submission, problem: Proble
     current, longest, extended = next_streak(streak.current or 0, streak.longest or 0, streak.last_active_date, today)
     streak.current, streak.longest, streak.last_active_date = current, longest, today
     reward["streak"] = {"current": current, "longest": longest, "extended": extended}
-    if extended and current in STREAK_BONUS:
-        bonus = STREAK_BONUS[current]
-        if _add_coins(session, user_id, bonus, "streak_bonus", f"{current}:{today.isoformat()}",
-                      f"Chuỗi {current} ngày", today):
-            reward["bonus"] = bonus
 
     session.flush()
     stats = session.execute(
@@ -245,14 +204,6 @@ def _first_try_solves(session: Session, user_id) -> int:
 
 async def get_stats(db: AsyncSession, user_id) -> Dict:
     today = clock.local_date()
-    balance = (await db.execute(
-        select(func.coalesce(func.sum(CoinTransaction.amount), 0)).where(CoinTransaction.user_id == user_id)
-    )).scalar() or 0
-    earned_today = (await db.execute(
-        select(func.coalesce(func.sum(CoinTransaction.amount), 0)).where(
-            CoinTransaction.user_id == user_id, CoinTransaction.reason == "solve",
-            CoinTransaction.local_date == today)
-    )).scalar() or 0
     streak = (await db.execute(select(UserStreak).where(UserStreak.user_id == user_id))).scalar_one_or_none()
     current = displayed_streak(streak.current, streak.last_active_date, today) if streak else 0
     solved_rows = (await db.execute(
@@ -265,17 +216,13 @@ async def get_stats(db: AsyncSession, user_id) -> Dict:
         select(UserBadge.code, UserBadge.awarded_at).where(UserBadge.user_id == user_id)
         .order_by(UserBadge.awarded_at)
     )).all()
-    next_milestone = next((m for m in sorted(STREAK_BONUS) if m > current), None)
+    next_milestone = next((m for m in STREAK_MILESTONES if m > current), None)
     return {
-        "coins": int(balance),
-        "coins_today": int(earned_today),
-        "daily_cap": settings.practice_daily_coin_cap,
         "streak": {
             "current": current,
             "longest": streak.longest if streak else 0,
             "today_done": bool(streak and streak.last_active_date == today),
             "next_milestone": next_milestone,
-            "next_bonus": STREAK_BONUS.get(next_milestone) if next_milestone else None,
             "seconds_left_today": clock.seconds_until_local_midnight(),
         },
         "solved": {"total": sum(solved.values()), "easy": solved.get("easy", 0),
@@ -283,12 +230,3 @@ async def get_stats(db: AsyncSession, user_id) -> Dict:
         "badges": [{"code": code, "awarded_at": at.isoformat() if at else None, **BADGES.get(code, {})}
                    for code, at in badges],
     }
-
-
-async def coin_history(db: AsyncSession, user_id, limit: int = 50) -> List[Dict]:
-    rows = (await db.execute(
-        select(CoinTransaction).where(CoinTransaction.user_id == user_id)
-        .order_by(CoinTransaction.created_at.desc()).limit(limit)
-    )).scalars().all()
-    return [{"amount": r.amount, "reason": r.reason, "note": r.note, "date": r.local_date.isoformat(),
-             "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]
