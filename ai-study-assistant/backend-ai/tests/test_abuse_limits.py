@@ -1,5 +1,5 @@
-"""Giới hạn chống lạm dụng: số yêu cầu nặng đồng thời, upload (hạn mức + đồng thời + kích thước), khóa mềm đăng nhập,
-dọn/giới hạn hội thoại."""
+"""Abuse limits: concurrent heavy requests, uploads (quota + concurrency + size), login soft-lock,
+conversation cleanup/limits."""
 import asyncio
 import json
 import threading
@@ -179,7 +179,7 @@ async def test_cached_answers_are_served_even_when_llm_slots_are_full(app_client
 
 @pytest.mark.parametrize("how", ["finish", "llm_error", "client_disconnect", "search_error"])
 async def test_leases_are_always_returned(monkeypatch, how):
-    """Chỗ giữ cho user + LLM phải được trả lại ở MỌI kết cục, kể cả khi client ngắt giữa chừng."""
+    """The user + LLM slots must be returned in EVERY outcome, even when the client disconnects midway."""
     monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks",
                         (lambda **k: (_ for _ in ()).throw(RuntimeError("qdrant down"))) if how == "search_error"
                         else (lambda **k: [HIT]))
@@ -218,7 +218,7 @@ async def test_leases_are_always_returned(monkeypatch, how):
 
 
 async def test_unstarted_response_leaks_nothing(monkeypatch):
-    """Client ngắt trước khi stream bắt đầu: events() không bao giờ chạy => chưa giữ chỗ nào."""
+    """The client disconnects before the stream starts: events() never runs => no slot is held yet."""
     monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
     uid = str(uuid.uuid4())
     request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b"",

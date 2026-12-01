@@ -1,4 +1,4 @@
-"""/api/chat/query/stream — bước xử lý, token streaming, semantic cache, lỗi, hủy khi client ngắt."""
+"""/api/chat/query/stream — processing steps, token streaming, semantic cache, errors, cancellation when the client disconnects."""
 import json
 import threading
 import types

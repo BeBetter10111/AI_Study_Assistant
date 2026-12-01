@@ -14,17 +14,17 @@ import { TAG_TEXT } from "../practice/labels";
 import "../practice/practice.css";
 
 const TABS = [
-  { key: "draft", label: "Nháp chờ duyệt" },
-  { key: "published", label: "Đã xuất bản" },
-  { key: "rejected", label: "Đã loại" },
-  { key: "generate", label: "Soạn đề bằng AI" },
+  { key: "draft", label: "Drafts pending review" },
+  { key: "published", label: "Published" },
+  { key: "rejected", label: "Rejected" },
+  { key: "generate", label: "Generate with AI" },
 ];
 const AGENT_LABEL = {
-  author: "Tác giả", reference: "Lời giải mẫu", test_designer: "Thiết kế test", sandbox: "Sandbox",
-  independent_solver: "Giải độc lập", cross_check: "Đối chứng", arbiter: "Trọng tài", reviewer: "Phản biện",
-  validator: "Kiểm tra cuối",
+  author: "Author", reference: "Reference solution", test_designer: "Test design", sandbox: "Sandbox",
+  independent_solver: "Independent solver", cross_check: "Cross-check", arbiter: "Arbiter", reviewer: "Reviewer",
+  validator: "Final validation",
 };
-const JOB_STATUS = { queued: "Đang chờ", running: "Đang chạy", succeeded: "Xong", failed: "Thất bại" };
+const JOB_STATUS = { queued: "Queued", running: "Running", succeeded: "Done", failed: "Failed" };
 
 function PipelineLog({ entries }) {
   if (!entries?.length) return null;
@@ -63,13 +63,13 @@ function ProblemEditor({ id, onChanged, onTry }) {
           constraints_md: res.data.constraints_md,
         });
       })
-      .catch((err) => !cancelled && setMessage({ tone: "err", text: getErrorMessage(err, "Không tải được đề.") }));
+      .catch((err) => !cancelled && setMessage({ tone: "err", text: getErrorMessage(err, "Couldn't load the problem.") }));
     return () => {
       cancelled = true;
     };
   }, [id]);
 
-  if (!problem || !form) return message ? <div className={`note note--${message.tone}`}>{message.text}</div> : <p className="page-sub"><span className="spinner" /> Đang tải…</p>;
+  if (!problem || !form) return message ? <div className={`note note--${message.tone}`}>{message.text}</div> : <p className="page-sub"><span className="spinner" /> Loading…</p>;
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const save = async (status) => {
@@ -84,10 +84,10 @@ function ProblemEditor({ id, onChanged, onTry }) {
         ...(status ? { status } : {}),
       });
       setProblem((p) => ({ ...p, ...(status ? { status } : {}) }));
-      setMessage({ tone: "ok", text: status === "published" ? "Đã xuất bản." : status === "rejected" ? "Đã loại đề." : "Đã lưu." });
+      setMessage({ tone: "ok", text: status === "published" ? "Published." : status === "rejected" ? "Problem rejected." : "Saved." });
       onChanged();
     } catch (err) {
-      setMessage({ tone: "err", text: getErrorMessage(err, "Không lưu được.") });
+      setMessage({ tone: "err", text: getErrorMessage(err, "Couldn't save.") });
     } finally {
       setBusy(false);
     }
@@ -100,17 +100,17 @@ function ProblemEditor({ id, onChanged, onTry }) {
       <div className="admin-detail-head">
         <div>
           <div className="card-title">{problem.title}</div>
-          <div className="card-sub">{problem.slug} · {problem.source === "ai" ? "AI soạn" : "Viết tay"} · {problem.tests.length} test</div>
+          <div className="card-sub">{problem.slug} · {problem.source === "ai" ? "AI-authored" : "Handwritten"} · {problem.tests.length} test</div>
         </div>
-        <button type="button" className="btn btn--sm" onClick={() => onTry(problem.slug)}><Icon name="play" size={14} /> Thử giải</button>
+        <button type="button" className="btn btn--sm" onClick={() => onTry(problem.slug)}><Icon name="play" size={14} /> Try it</button>
       </div>
 
       {problem.source === "ai" && (reviewer || review.agreement) && (
         <div className={`note ${reviewer?.approve ? "note--ok" : ""}`}>
-          <strong>Phản biện AI:</strong> {reviewer?.approve ? "đề nghị duyệt" : "cần xem lại"} · rõ ràng {reviewer?.clarity}/5
-          {reviewer && !reviewer.difficulty_ok && ` · độ khó nên là "${reviewer.suggested_difficulty}"`}
-          {review.agreement && ` · lời giải độc lập khớp ${review.agreement.agree}/${review.agreement.total} test`}
-          {review.agreement?.ambiguous && " · ⚠ đề có thể mơ hồ"}
+          <strong>AI review:</strong> {reviewer?.approve ? "recommend approval" : "needs another look"} · clarity {reviewer?.clarity}/5
+          {reviewer && !reviewer.difficulty_ok && ` · difficulty should be "${reviewer.suggested_difficulty}"`}
+          {review.agreement && ` · independent solution matches ${review.agreement.agree}/${review.agreement.total} test`}
+          {review.agreement?.ambiguous && " · ⚠ problem may be ambiguous"}
           {reviewer?.issues?.length > 0 && (
             <ul className="issue-list">{reviewer.issues.map((it, i) => <li key={i}>{it}</li>)}</ul>
           )}
@@ -119,40 +119,40 @@ function ProblemEditor({ id, onChanged, onTry }) {
       )}
 
       <div className="form-grid admin-form">
-        <label className="field"><span className="label">Tiêu đề</span><input className="input" value={form.title} onChange={set("title")} /></label>
-        <label className="field"><span className="label">Độ khó</span>
+        <label className="field"><span className="label">Title</span><input className="input" value={form.title} onChange={set("title")} /></label>
+        <label className="field"><span className="label">Difficulty</span>
           <select className="input" value={form.difficulty} onChange={set("difficulty")}>
-            <option value="easy">Dễ</option><option value="medium">Trung bình</option><option value="hard">Khó</option>
+            <option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option>
           </select>
         </label>
-        <label className="field"><span className="label">Thời gian (ms)</span><input className="input" type="number" min="100" max="10000" value={form.time_limit_ms} onChange={set("time_limit_ms")} /></label>
-        <label className="field"><span className="label">Bộ nhớ (MB)</span><input className="input" type="number" min="32" max="1024" value={form.memory_mb} onChange={set("memory_mb")} /></label>
-        <label className="field field--wide"><span className="label">Chủ đề (phân cách bởi dấu phẩy)</span><input className="input" value={form.topics} onChange={set("topics")} /></label>
+        <label className="field"><span className="label">Time limit (ms)</span><input className="input" type="number" min="100" max="10000" value={form.time_limit_ms} onChange={set("time_limit_ms")} /></label>
+        <label className="field"><span className="label">Memory (MB)</span><input className="input" type="number" min="32" max="1024" value={form.memory_mb} onChange={set("memory_mb")} /></label>
+        <label className="field field--wide"><span className="label">Topics (comma-separated)</span><input className="input" value={form.topics} onChange={set("topics")} /></label>
       </div>
 
       <div className="field">
         <span className="label">
-          Đề bài <button type="button" className="sb-link" onClick={() => setPreview((v) => !v)}>{preview ? "Sửa" : "Xem trước"}</button>
+          Problem statement <button type="button" className="sb-link" onClick={() => setPreview((v) => !v)}>{preview ? "Edit" : "Preview"}</button>
         </span>
         {preview ? <div className="card card-pad"><Markdown text={form.statement_md} /></div>
           : <textarea className="input admin-textarea" rows={8} value={form.statement_md} onChange={set("statement_md")} />}
       </div>
       <div className="form-grid admin-form">
-        <label className="field"><span className="label">Đầu vào</span><textarea className="input" rows={3} value={form.input_format} onChange={set("input_format")} /></label>
-        <label className="field"><span className="label">Đầu ra</span><textarea className="input" rows={3} value={form.output_format} onChange={set("output_format")} /></label>
-        <label className="field field--wide"><span className="label">Giới hạn</span><textarea className="input" rows={2} value={form.constraints_md} onChange={set("constraints_md")} /></label>
+        <label className="field"><span className="label">Input</span><textarea className="input" rows={3} value={form.input_format} onChange={set("input_format")} /></label>
+        <label className="field"><span className="label">Output</span><textarea className="input" rows={3} value={form.output_format} onChange={set("output_format")} /></label>
+        <label className="field field--wide"><span className="label">Constraints</span><textarea className="input" rows={2} value={form.constraints_md} onChange={set("constraints_md")} /></label>
       </div>
 
       <details className="admin-block" open>
-        <summary>Test ({problem.tests.length}) — đáp án được sinh bằng cách chạy lời giải mẫu trong sandbox</summary>
+        <summary>Test ({problem.tests.length}) — answers are generated by running the reference solution in the sandbox</summary>
         <table className="coin-table test-table">
-          <thead><tr><th>#</th><th>Loại</th><th>Đầu vào</th><th>Đáp án</th></tr></thead>
+          <thead><tr><th>#</th><th>Type</th><th>Input</th><th>Answer</th></tr></thead>
           <tbody>
             {problem.tests.map((t) => (
               <tr key={t.idx}>
                 <td>{t.idx}</td>
-                <td>{t.is_sample ? <span className="badge badge--ok">mẫu</span> : TAG_TEXT[t.tag] || t.tag}</td>
-                <td><pre className="cell-pre">{t.input.length > 160 ? `${t.input.slice(0, 160)}… (${t.input_chars} ký tự)` : t.input}</pre></td>
+                <td>{t.is_sample ? <span className="badge badge--ok">sample</span> : TAG_TEXT[t.tag] || t.tag}</td>
+                <td><pre className="cell-pre">{t.input.length > 160 ? `${t.input.slice(0, 160)}… (${t.input_chars} chars)` : t.input}</pre></td>
                 <td><pre className="cell-pre">{t.expected.length > 80 ? `${t.expected.slice(0, 80)}…` : t.expected}</pre></td>
               </tr>
             ))}
@@ -160,35 +160,35 @@ function ProblemEditor({ id, onChanged, onTry }) {
         </table>
       </details>
       <details className="admin-block">
-        <summary>Lời giải mẫu{review.approach ? ` — ${review.approach}` : ""}</summary>
+        <summary>Reference solution{review.approach ? ` — ${review.approach}` : ""}</summary>
         <pre className="md-pre">{problem.reference_solution}</pre>
       </details>
       {problem.generator_code && (
         <details className="admin-block">
-          <summary>Generator (sinh test ngẫu nhiên, tìm phản ví dụ)</summary>
+          <summary>Generator (random test generation, counterexample search)</summary>
           <pre className="md-pre">{problem.generator_code}</pre>
         </details>
       )}
       {review.pipeline && (
         <details className="admin-block">
-          <summary>Nhật ký pipeline multi-agent</summary>
+          <summary>Multi-agent pipeline log</summary>
           <PipelineLog entries={review.pipeline} />
         </details>
       )}
 
       {message && <div className={`note note--${message.tone}`}>{message.text}</div>}
       <div className="actions">
-        <button type="button" className="btn" disabled={busy} onClick={() => save()}>Lưu thay đổi</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => save()}>Save changes</button>
         {problem.status !== "published" && (
           <button type="button" className="btn btn--primary" disabled={busy} onClick={() => save("published")}>
-            <Icon name="check" size={16} /> Xuất bản
+            <Icon name="check" size={16} /> Publish
           </button>
         )}
         {problem.status !== "rejected" && (
-          <button type="button" className="btn btn--danger" disabled={busy} onClick={() => save("rejected")}>Loại đề</button>
+          <button type="button" className="btn btn--danger" disabled={busy} onClick={() => save("rejected")}>Reject problem</button>
         )}
         {problem.status !== "draft" && (
-          <button type="button" className="btn" disabled={busy} onClick={() => save("draft")}>Chuyển về nháp</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => save("draft")}>Move back to draft</button>
         )}
       </div>
     </div>
@@ -223,7 +223,7 @@ function GeneratePanel({ onOpen }) {
       await adminGenerate(topic.trim(), difficulty, Number(count));
       await load();
     } catch (err) {
-      setError(getErrorMessage(err, "Không tạo được job."));
+      setError(getErrorMessage(err, "Couldn't create the job."));
     } finally {
       setSending(false);
     }
@@ -233,33 +233,33 @@ function GeneratePanel({ onOpen }) {
     <div>
       <div className="card card-pad">
         <p className="card-sub" style={{ marginBottom: 14 }}>
-          Pipeline: Tác giả → Lời giải mẫu → Thiết kế test → <strong>sandbox chạy thật</strong> → Giải độc lập →
-          <strong> đối chứng trong sandbox</strong> (lệch thì Trọng tài phân xử) → Phản biện. Đề sinh ra luôn ở trạng thái
-          nháp. Mỗi đề mất vài phút với model cục bộ.
+          Pipeline: Author → Reference solution → Test design → <strong>real sandbox run</strong> → Independent solver →
+          <strong> cross-check in the sandbox</strong> (on a mismatch the Arbiter decides) → Reviewer. Generated problems are always in
+          draft status. Each problem takes a few minutes with a local model.
         </p>
         <form className="form-grid admin-form" onSubmit={submit}>
-          <label className="field field--wide"><span className="label">Chủ đề</span>
-            <input className="input" placeholder="ví dụ: mảng cộng dồn, xâu đối xứng, BFS trên lưới" value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={200} />
+          <label className="field field--wide"><span className="label">Topic</span>
+            <input className="input" placeholder="e.g. prefix sums, palindromic strings, BFS on a grid" value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={200} />
           </label>
-          <label className="field"><span className="label">Độ khó</span>
+          <label className="field"><span className="label">Difficulty</span>
             <select className="input" value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
-              <option value="easy">Dễ</option><option value="medium">Trung bình</option><option value="hard">Khó</option>
+              <option value="easy">Easy</option><option value="medium">Medium</option><option value="hard">Hard</option>
             </select>
           </label>
-          <label className="field"><span className="label">Số đề</span>
+          <label className="field"><span className="label">Number of problems</span>
             <input className="input" type="number" min="1" max="5" value={count} onChange={(e) => setCount(e.target.value)} />
           </label>
           <div className="actions field--wide">
             <button type="submit" className="btn btn--primary" disabled={sending || !topic.trim()}>
-              <Icon name="sparkle" size={16} /> Soạn đề
+              <Icon name="sparkle" size={16} /> Generate
             </button>
           </div>
         </form>
         {error && <div className="note note--err">{error}</div>}
       </div>
 
-      <h2 className="section-title">Các job gần đây</h2>
-      {jobs.length === 0 && <p className="page-sub">Chưa có job nào.</p>}
+      <h2 className="section-title">Recent jobs</h2>
+      {jobs.length === 0 && <p className="page-sub">No jobs yet.</p>}
       <ul className="job-list">
         {jobs.map((j) => (
           <li key={j.id} className="card card-pad job">
@@ -270,13 +270,13 @@ function GeneratePanel({ onOpen }) {
               <span className="job-topic">{j.topic}</span>
               <DifficultyBadge value={j.difficulty} />
               {j.problem_id && (
-                <button type="button" className="btn btn--sm" onClick={() => onOpen(j.problem_id)}>Xem nháp</button>
+                <button type="button" className="btn btn--sm" onClick={() => onOpen(j.problem_id)}>View draft</button>
               )}
             </div>
             {j.error && <div className="field-hint job-error">{j.error}</div>}
             {j.log.length > 0 && (
               <details>
-                <summary className="field-hint">Nhật ký ({j.log.length} bước)</summary>
+                <summary className="field-hint">Log ({j.log.length} steps)</summary>
                 <PipelineLog entries={j.log} />
               </details>
             )}
@@ -297,7 +297,7 @@ export default function ProblemAdminPage({ onTryProblem }) {
     if (tab === "generate") return;
     adminListProblems(tab)
       .then((res) => setProblems(res.data))
-      .catch((err) => setError(getErrorMessage(err, "Không tải được danh sách đề.")));
+      .catch((err) => setError(getErrorMessage(err, "Couldn't load the problem list.")));
   }, [tab]);
   useEffect(() => {
     setProblems(null);
@@ -308,8 +308,8 @@ export default function ProblemAdminPage({ onTryProblem }) {
   return (
     <div className="page page--wide">
       <header className="page-head">
-        <h1 className="page-title">Quản trị đề</h1>
-        <p className="page-sub">Duyệt đề trước khi thành viên thấy. Đề do AI soạn đã được kiểm chứng bằng sandbox nhưng vẫn cần người đọc lại.</p>
+        <h1 className="page-title">Problem admin</h1>
+        <p className="page-sub">Review problems before members see them. AI-authored problems have been verified in the sandbox but still need a human read-through.</p>
       </header>
       <div className="segmented admin-tabs" role="tablist">
         {TABS.map((t) => (
@@ -325,8 +325,8 @@ export default function ProblemAdminPage({ onTryProblem }) {
       ) : (
         <div className="admin-grid">
           <ul className="admin-list">
-            {!problems && !error && <li className="page-sub"><span className="spinner" /> Đang tải…</li>}
-            {problems?.length === 0 && <li className="page-sub">Không có đề nào.</li>}
+            {!problems && !error && <li className="page-sub"><span className="spinner" /> Loading…</li>}
+            {problems?.length === 0 && <li className="page-sub">No problems.</li>}
             {problems?.map((p) => (
               <li key={p.id}>
                 <button type="button" className="admin-item" aria-pressed={selected === p.id} onClick={() => setSelected(p.id)}>
@@ -334,8 +334,8 @@ export default function ProblemAdminPage({ onTryProblem }) {
                   <span className="admin-item-meta">
                     <DifficultyBadge value={p.difficulty} />
                     {p.source === "ai" && <span className="tag">AI</span>}
-                    {p.review?.approve === false && <span className="tag tag--warn">cần xem</span>}
-                    <span>{p.tests} test · {p.solvers} giải</span>
+                    {p.review?.approve === false && <span className="tag tag--warn">needs review</span>}
+                    <span>{p.tests} test · {p.solvers} solved</span>
                   </span>
                 </button>
               </li>
@@ -345,7 +345,7 @@ export default function ProblemAdminPage({ onTryProblem }) {
             {selected ? (
               <ProblemEditor key={selected} id={selected} onChanged={load} onTry={onTryProblem} />
             ) : (
-              <div className="card card-pad page-sub">Chọn một đề ở danh sách bên trái.</div>
+              <div className="card card-pad page-sub">Select a problem from the list on the left.</div>
             )}
           </div>
         </div>

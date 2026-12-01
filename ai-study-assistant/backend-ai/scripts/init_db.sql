@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS users (
     hashed_password VARCHAR(255) NOT NULL,
     role          VARCHAR(50)  NOT NULL DEFAULT 'Staff',
     created_at    TIMESTAMPTZ  DEFAULT now(),
-    password_changed_at TIMESTAMPTZ
+    password_changed_at TIMESTAMPTZ,
+    grade_level   SMALLINT     CHECK (grade_level BETWEEN 1 AND 12),  -- NULL = adult; set = child mode
+    textbook_series VARCHAR(32)                                       -- bộ sách; NULL = any series
 );
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -32,8 +34,14 @@ CREATE TABLE IF NOT EXISTS documents (
     status VARCHAR(32) DEFAULT 'pending',
     storage_path VARCHAR(512),            
     size_bytes BIGINT,
-    created_at TIMESTAMPTZ DEFAULT now()
+    created_at TIMESTAMPTZ DEFAULT now(),
+    -- Shared textbook library (app/kids/library.py)
+    is_library BOOLEAN NOT NULL DEFAULT false,
+    grade_level SMALLINT,
+    subject VARCHAR(32),
+    textbook_series VARCHAR(32)
 );
+CREATE INDEX IF NOT EXISTS idx_documents_library ON documents(grade_level, textbook_series) WHERE is_library;
 
 CREATE TABLE IF NOT EXISTS quiz_attempts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -50,6 +58,7 @@ CREATE TABLE IF NOT EXISTS user_rl_states (
     user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     difficulty_index INT NOT NULL DEFAULT 0,
     reward_history_json TEXT NOT NULL DEFAULT '[]',
+    answers_at_level INT NOT NULL DEFAULT 0,   -- school learners: answers since the level last changed
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 

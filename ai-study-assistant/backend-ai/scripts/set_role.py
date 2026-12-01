@@ -1,4 +1,4 @@
-"""Đổi vai trò một tài khoản (ví dụ cấp quyền Ban CLB). Không có endpoint công khai nào làm việc này.
+"""Change an account's role (e.g. grant club-committee permissions). No public endpoint does this.
 
     docker compose exec backend-ai python -m scripts.set_role ban.ky.thuat@example.com Admin
     docker compose exec backend-ai python -m scripts.set_role ban.ky.thuat@example.com Student

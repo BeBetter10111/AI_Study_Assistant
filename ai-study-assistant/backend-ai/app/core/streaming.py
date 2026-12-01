@@ -1,14 +1,14 @@
-"""Tiện ích cho SSE streaming.
+"""Utilities for SSE streaming.
 
-Hai vấn đề của cách làm cũ (``iterate_in_threadpool`` + ``run_in_threadpool`` trần):
+Two problems with the old approach (``iterate_in_threadpool`` + bare ``run_in_threadpool``):
 
-1. **Ngắt kết nối không dừng được LLM.** Khi người dùng đóng tab / bấm "Dừng", Starlette hủy generator
-   của response, nhưng generator ĐỒNG BỘ sinh token (đang giữ kết nối HTTP tới Ollama) không ai đóng =>
-   Ollama cứ tiếp tục sinh hết câu trả lời, tốn GPU/CPU cho một câu không ai đọc.
-   ``aiter_blocking`` đóng generator ngay khi vòng lặp bị hủy (sau khi lần ``next()`` đang chạy kết thúc).
+1. **Disconnecting does not stop the LLM.** When the user closes the tab / clicks "Stop", Starlette cancels the generator
+   of the response, but the SYNCHRONOUS token generator (holding the HTTP connection to Ollama) is never closed =>
+   Ollama keeps generating the whole answer, wasting GPU/CPU on an answer nobody reads.
+   ``aiter_blocking`` closes the generator as soon as the loop is cancelled (after the currently running ``next()`` finishes).
 
-2. **Im lặng quá lâu.** Lần đầu nạp model hoặc prompt dài có thể mất > 60 giây trước token đầu tiên;
-   nginx / proxy / trình duyệt hay cắt kết nối rảnh. ``HEARTBEAT`` cho phép gửi comment SSE định kỳ.
+2. **Silence for too long.** The first model load or a long prompt can take > 60 seconds before the first token;
+   nginx / proxies / browsers often cut idle connections. ``HEARTBEAT`` lets us send periodic SSE comments.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ HEARTBEAT = _Heartbeat()
 
 @dataclass
 class Done:
-    """Kết quả cuối của ``run_with_heartbeat``."""
+    """Final result of ``run_with_heartbeat``."""
 
     value: Any
 
@@ -49,11 +49,11 @@ def _close_quietly(gen: Iterator) -> None:
 
 
 async def aiter_blocking(gen: Iterator, heartbeat_s: Optional[float] = None) -> AsyncIterator[Any]:
-    """Duyệt một generator ĐỒNG BỘ (có thể chặn lâu) từ code async.
+    """Iterate a SYNCHRONOUS generator (which may block for a long time) from async code.
 
     * Each ``next()`` runs in a thread pool so it does not block the event loop.
     * If the loop is cancelled, stopped early, or errors, the generator is ``close()``d => ``with httpx.stream(...)``
-      bên trong nó thoát và kết nối tới Ollama bị đóng.
+      inside it exits and the connection to Ollama is closed.
     * If ``heartbeat_s`` is set, yield ``HEARTBEAT`` every ``heartbeat_s`` seconds while waiting for the next item.
     """
     end = object()
@@ -83,8 +83,8 @@ async def aiter_blocking(gen: Iterator, heartbeat_s: Optional[float] = None) -> 
 async def run_with_heartbeat(
     func: Callable[..., Any], *args: Any, interval: Optional[float] = None, **kwargs: Any
 ) -> AsyncIterator[Any]:
-    """Chạy ``func`` (đồng bộ, nặng) trong thread pool; trong lúc chờ yield ``HEARTBEAT`` định kỳ,
-    cuối cùng yield ``Done(value)`` (hoặc ném lại exception của ``func``)."""
+    """Run ``func`` (synchronous, heavy) in the thread pool; while waiting, periodically yield ``HEARTBEAT``,
+    and finally yield ``Done(value)`` (or re-raise ``func``'s exception)."""
     task = asyncio.ensure_future(run_in_threadpool(func, *args, **kwargs))
     try:
         while True:

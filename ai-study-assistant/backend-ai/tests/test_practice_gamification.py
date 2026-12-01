@@ -1,4 +1,4 @@
-"""Streak / huy hiệu (giờ Việt Nam, idempotent) và trình độ luyện code do RL điều chỉnh."""
+"""Streak / badges (Vietnam time, idempotent) and the RL-adjusted coding level."""
 import json
 import uuid
 from datetime import date, datetime, timedelta, timezone

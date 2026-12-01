@@ -1,4 +1,4 @@
-"""Luồng end-to-end qua HTTP: xem đề -> nộp -> worker chấm (code chạy thật) -> kết quả, gợi ý, thưởng, quản trị."""
+"""End-to-end flow over HTTP: view problem -> submit -> worker judges (real code execution) -> result, hints, rewards, admin."""
 import json
 
 from app.config import settings
@@ -76,9 +76,9 @@ async def test_wrong_answer_then_hints_then_accepted(practice, monkeypatch):
 
     events = _sse_events((await practice.client.post(url, headers=headers, json={"level": 2})).text)
     level3 = _sse_events((await practice.client.post(url, headers=headers, json={"level": 3})).text)[-1]["data"]
-    assert "Phản ví dụ nhỏ nhất" in level3["content"]
+    assert "Smallest counterexample" in level3["content"]
     # The counterexample is the smallest generated input where the bug shows: all values negative.
-    block = level3["content"].split("Đầu vào:\n```\n")[1].split("```")[0]
+    block = level3["content"].split("Input:\n```\n")[1].split("```")[0]
     values = [int(x) for x in block.split()[1:]]
     assert values and all(v < 0 for v in values)
 
@@ -116,7 +116,7 @@ async def test_clean_first_try_promotes_level_and_recommends_next(practice):
     assert res["reward"]["level"] == {"signal": "solved", "reward": 1.0, "before": "easy", "after": "medium",
                                       "changed": True}
     level = (await practice.client.get("/api/practice/me/level", headers=headers)).json()
-    assert level["level"] == "medium" and level["label"] == "Trung bình"
+    assert level["level"] == "medium" and level["label"] == "Intermediate"
     assert level["recommended"]["slug"] == "doan-con-tong-lon-nhat"  # the only unsolved one, at the new level
     assert level["recommended"]["reason"] == "at_level"
 
@@ -250,12 +250,12 @@ async def test_hint_cites_the_learners_own_course_material(practice, monkeypatch
     events = _sse_events((await practice.client.post(f"/api/practice/submissions/{wrong['id']}/hints",
                                                      headers=headers, json={"level": 1})).text)
     steps = {e["id"]: e for e in events if e["type"] == "step" and e["status"] == "done"}
-    assert steps["material"]["detail"] == "1 đoạn liên quan"
+    assert steps["material"]["detail"] == "1 relevant passages"
     content = events[-1]["data"]["content"]
-    assert "Xem lại trong tài liệu của bạn" in content and "CTDL-bai-giang-3.pdf, trang 12" in content
+    assert "Review in your documents" in content and "CTDL-bai-giang-3.pdf, page 12" in content
     assert "Lịch sử môn học" not in content  # below the similarity threshold
     assert seen["owner_id"] == owner_id    # only the learner's own documents are searched
-    assert "mang" in seen["query"]         # topics of the problem are part of the query
+    assert "arrays" in seen["query"]         # topics of the problem are part of the query
 
     # Level 3 is the counterexample: no material search there.
     for lvl in (2, 3):

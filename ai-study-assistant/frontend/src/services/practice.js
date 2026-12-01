@@ -36,7 +36,7 @@ export const requestHint = async (submissionId, level, onEvent, { signal } = {})
   });
   if (response.status === 401) notifyUnauthorized();
   if (!response.ok || !response.body) {
-    let detail = "Không mở được gợi ý.";
+    let detail = "Couldn't open the hint.";
     try {
       detail = formatDetail((await response.json()).detail) || detail;
     } catch {

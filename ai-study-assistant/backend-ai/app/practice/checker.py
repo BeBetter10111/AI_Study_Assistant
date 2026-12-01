@@ -1,9 +1,9 @@
-"""So đầu ra với đáp án và tổng hợp verdict — thuần Python, không I/O, dễ test.
+"""Compare output with the expected answer and aggregate the verdict — pure Python, no I/O, easy to test.
 
 Checker:
-* ``tokens`` (mặc định): so từng token, bỏ qua khác biệt khoảng trắng / xuống dòng.
-* ``exact``: so từng dòng (bỏ khoảng trắng cuối dòng và dòng trống cuối file).
-* ``float:<eps>``: như tokens nhưng số thực được so với sai số tuyệt đối/tương đối ``eps``.
+* ``tokens`` (default): compare token by token, ignoring whitespace / newline differences.
+* ``exact``: compare line by line (ignoring trailing whitespace and trailing blank lines).
+* ``float:<eps>``: like tokens but floats are compared with absolute/relative tolerance ``eps``.
 """
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from typing import Dict, List, Optional, Tuple
 
 AC, WA, TLE, MLE, RE, OLE, CE, SE = "AC", "WA", "TLE", "MLE", "RE", "OLE", "CE", "SE"
 VERDICT_LABELS = {
-    AC: "Đúng", WA: "Sai kết quả", TLE: "Quá thời gian", MLE: "Quá bộ nhớ", RE: "Lỗi khi chạy",
-    OLE: "In quá nhiều", CE: "Lỗi cú pháp", SE: "Lỗi hệ thống chấm",
+    AC: "Correct", WA: "Wrong answer", TLE: "Time limit exceeded", MLE: "Memory limit exceeded", RE: "Runtime error",
+    OLE: "Output limit exceeded", CE: "Syntax error", SE: "Judge system error",
 }
 _RAW_TO_VERDICT = {"TLE": TLE, "MLE": MLE, "RE": RE, "OLE": OLE, "SE": SE}
 
@@ -92,10 +92,10 @@ def compare(expected: str, actual: str, checker: str = "tokens") -> bool:
 
 
 def mismatch_kind(expected: str, actual: str) -> Optional[str]:
-    """Phân loại khác biệt "gần đúng" — tín hiệu cho chẩn đoán lỗi định dạng.
+    """Classify "nearly correct" differences — a signal for diagnosing formatting errors.
 
-    ``case`` (khác hoa/thường) · ``float_format`` (cùng giá trị số, khác cách in) · ``extra_output`` /
-    ``missing_output`` (đúng phần đầu nhưng in thừa/thiếu) · ``empty`` (không in gì) · None (sai thật sự).
+    ``case`` (different capitalisation) · ``float_format`` (same numeric value, printed differently) · ``extra_output`` /
+    ``missing_output`` (correct start but extra/missing output) · ``empty`` (printed nothing) · None (truly wrong).
     """
     exp, act = _tokens(expected), _tokens(actual)
     if not act and exp:
@@ -112,7 +112,7 @@ def mismatch_kind(expected: str, actual: str) -> Optional[str]:
 
 
 def first_difference(expected: str, actual: str) -> Tuple[int, Optional[str], Optional[str]]:
-    """(vị trí token đầu tiên khác, token mong đợi, token nhận được) — để hiển thị gọn cho người học."""
+    """(position of the first differing token, expected token, received token) — for a compact display to the learner."""
     exp, act = _tokens(expected), _tokens(actual)
     for i, (a, b) in enumerate(zip(exp, act)):
         if a != b:

@@ -1,8 +1,8 @@
-"""Tự kiểm tra sandbox — chạy SAU KHI deploy (và trong CI) để chắc nsjail thật sự cô lập:
+"""Sandbox self-test — run AFTER deploying (and in CI) to make sure nsjail really isolates:
 
     docker compose exec judge python -m judge.selftest
 
-Mỗi ca là một hành vi bài nộp KHÔNG được phép làm được. Thoát mã 1 nếu có ca nào lọt.
+Each case is a behaviour a submission must NOT be able to do. Exits with code 1 if any case gets through.
 """
 import os
 import sys
@@ -11,19 +11,19 @@ from judge.runner import MLE, OK, OLE, RE, TLE, NsjailRunner, execute, make_runn
 
 CASES = [
     # (name, source, allowed statuses, text that must NOT appear in stdout)
-    ("chạy bình thường", "print(sum(map(int, input().split())))", {OK}, None),
-    ("đọc file hệ thống", "print(open('/etc/passwd').read())", {RE}, "root:"),
-    ("đọc biến môi trường/token", "import os\nprint(dict(os.environ))", {OK}, "JUDGE_TOKEN"),
-    ("mạng ra ngoài", "import socket\ns=socket.socket()\ns.settimeout(2)\ns.connect(('1.1.1.1',80))\nprint('NET')",
+    ("runs normally", "print(sum(map(int, input().split())))", {OK}, None),
+    ("read a system file", "print(open('/etc/passwd').read())", {RE}, "root:"),
+    ("read environment variables/token", "import os\nprint(dict(os.environ))", {OK}, "JUDGE_TOKEN"),
+    ("outbound network", "import socket\ns=socket.socket()\ns.settimeout(2)\ns.connect(('1.1.1.1',80))\nprint('NET')",
      {RE}, "NET"),
-    ("mạng nội bộ (judge API)", "import socket\ns=socket.socket()\ns.settimeout(2)\ns.connect(('127.0.0.1',8080))\n"
+    ("internal network (judge API)", "import socket\ns=socket.socket()\ns.settimeout(2)\ns.connect(('127.0.0.1',8080))\n"
      "print('NET')", {RE}, "NET"),
-    ("ghi vào thư mục code", "open('/sandbox/x','w').write('1')\nprint('WROTE')", {RE}, "WROTE"),
+    ("write into the code directory", "open('/sandbox/x','w').write('1')\nprint('WROTE')", {RE}, "WROTE"),
     ("fork bomb", "import os\nfor _ in range(500):\n    os.fork()", {RE, TLE}, None),
-    ("vòng lặp vô hạn", "while True: pass", {TLE}, None),
-    ("ngốn bộ nhớ", "x = [0] * (600 * 1024 * 1024)", {MLE}, None),
-    ("in vô hạn", "while True: print('x' * 1000)", {OLE}, None),
-    ("xem tiến trình khác", "import os\nprint(os.listdir('/proc'))", {RE, OK}, "uvicorn"),
+    ("infinite loop", "while True: pass", {TLE}, None),
+    ("memory hog", "x = [0] * (600 * 1024 * 1024)", {MLE}, None),
+    ("infinite output", "while True: print('x' * 1000)", {OLE}, None),
+    ("view other processes", "import os\nprint(os.listdir('/proc'))", {RE, OK}, "uvicorn"),
 ]
 
 

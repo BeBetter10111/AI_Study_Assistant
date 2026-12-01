@@ -1,4 +1,4 @@
-"""Gợi ý bậc thang: guard chặn lộ lời giải, LLM lỗi/bị chặn thì rơi về template."""
+"""Laddered hints: the guard blocks solution leaks; if the LLM fails or is blocked we fall back to the template."""
 from app.practice.hints import counterexample_block, guard_hint, produce_hint, template_hint
 
 REFERENCE = (
@@ -45,12 +45,12 @@ def test_guard_rejects_mentions_and_length():
 
 
 def test_templates_by_level():
-    assert "biên" in template_hint(DIAG, 1)
+    assert "edge cases" in template_hint(DIAG, 1)
     l2 = template_hint(DIAG, 2)
-    assert "dòng 3" in l2 and "test có số âm" in l2
-    assert "phản ví dụ" in template_hint(DIAG, 3)
+    assert "line(s) 3" in l2 and "test with negatives" in l2
+    assert "counterexample" in template_hint(DIAG, 3)
     block = counterexample_block(DIAG)
-    assert "-5" in block and "Code của bạn in" in block
+    assert "-5" in block and "Your code printed" in block
 
 
 def _common(llm, level=1):
@@ -72,7 +72,7 @@ def test_produce_hint_retries_then_falls_back_to_template():
         return "```\nbest = cur = a[0]\nfor x in a[1:]:\n    cur = max(x, cur + x)\n```"
 
     result = _common(leaky)
-    assert len(calls) == 2 and "bị từ chối" in calls[1]
+    assert len(calls) == 2 and "rejected" in calls[1]
     assert result.source == "template" and result.guard_reason == "code_block"
 
 
@@ -94,7 +94,7 @@ def test_level3_appends_counterexample_and_prompt_has_evidence():
     result = _common(capture, level=3)
     assert "phan_vi_du" in seen["prompt"]
     assert REFERENCE not in seen["prompt"]  # the LLM never sees the reference solution
-    assert result.content.endswith("```") and "Phản ví dụ nhỏ nhất" in result.content
+    assert result.content.endswith("```") and "Smallest counterexample" in result.content
 
 
 MATERIAL = [{"document_id": "d", "filename": "giao-trinh.pdf", "page_number": 7, "slide_number": None,
@@ -110,13 +110,13 @@ def test_course_material_goes_into_prompt_and_is_cited_for_levels_1_2():
 
     result = produce_hint(problem_title="Đoạn con", statement="...", reference_solution=REFERENCE, code=STUDENT,
                           diagnosis=DIAG, level=1, previous_hints=[], llm=capture, materials=MATERIAL)
-    assert "TÀI LIỆU HỌC CỦA CHÍNH HỌC VIÊN" in seen["prompt"] and "giao-trinh.pdf, trang 7" in seen["prompt"]
+    assert "THE LEARNER'S OWN STUDY MATERIAL" in seen["prompt"] and "giao-trinh.pdf, page 7" in seen["prompt"]
     assert result.content.endswith("Đoạn con phải khác rỗng...")
-    assert "*giao-trinh.pdf, trang 7, “Quy hoạch động”*" in result.content
+    assert "*giao-trinh.pdf, page 7, “Quy hoạch động”*" in result.content
 
     level3 = produce_hint(problem_title="Đoạn con", statement="...", reference_solution=REFERENCE, code=STUDENT,
                           diagnosis=DIAG, level=3, previous_hints=[], llm=None, materials=MATERIAL)
-    assert "giao-trinh.pdf" not in level3.content and "Phản ví dụ nhỏ nhất" in level3.content
+    assert "giao-trinh.pdf" not in level3.content and "Smallest counterexample" in level3.content
 
 
 def test_material_query_combines_topics_and_mistake_concept():

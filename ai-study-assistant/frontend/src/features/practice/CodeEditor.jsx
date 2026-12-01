@@ -25,7 +25,7 @@ function PlainEditor({ value, onChange, onSubmit, readOnly, height }) {
       readOnly={readOnly}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={onKeyDown}
-      aria-label="Trình soạn code Python"
+      aria-label="Python code editor"
     />
   );
 }

@@ -1,11 +1,11 @@
-"""Chẩn đoán lỗi TẤT ĐỊNH (không dùng LLM): đọc kết quả test + traceback + AST của bài nộp để nhận ra mẫu lỗi.
+"""DETERMINISTIC error diagnosis (no LLM): read the test results + traceback + AST of the submission to recognise the error pattern.
 
-Đầu ra là dữ liệu có cấu trúc; LLM (``app.practice.hints``) chỉ DIỄN ĐẠT lại thành gợi ý. Nhờ vậy gợi ý luôn
-bám vào bằng chứng thật (test nào sai, dòng nào lỗi, phản ví dụ nào), và vẫn có gợi ý khi LLM không chạy được.
+The output is structured data; the LLM (``app.practice.hints``) only PHRASES it as a hint. This way hints always
+stay grounded in real evidence (which test failed, which line errored, which counterexample), and a hint is still available when the LLM cannot run.
 
-Phản ví dụ nhỏ nhất (``find_counterexample``): nếu bài có ``generator_code``, sinh nhiều input NGẪU NHIÊN NHỎ,
-chạy cả bài nộp lẫn lời giải mẫu trong sandbox, lấy input ngắn nhất cho kết quả khác nhau. Đây là cách
-"rút gọn đầu vào gây sai bằng cách so với lời giải mẫu" mà không lộ test ẩn.
+Smallest counterexample (``find_counterexample``): if the problem has ``generator_code``, generate many SMALL RANDOM inputs,
+run both the submission and the reference solution in the sandbox, and take the shortest input that gives different results. This is how to
+"shrink the failing input by comparing against the reference solution" without leaking hidden tests.
 """
 from __future__ import annotations
 
@@ -25,27 +25,27 @@ LARGE_TAGS = {"large", "max", "stress"}
 
 # Friendly headline per category (shown for free, without spending a hint).
 HEADLINES = {
-    "syntax": "Code chưa chạy được vì lỗi cú pháp.",
-    "index_out_of_range": "Chương trình truy cập chỉ số nằm ngoài danh sách/chuỗi.",
-    "division_by_zero": "Chương trình chia cho 0 ở một số trường hợp.",
-    "recursion_depth": "Đệ quy quá sâu.",
-    "input_parsing": "Cách đọc đầu vào chưa khớp định dạng đề bài.",
-    "reads_too_much_input": "Chương trình đọc nhiều dòng hơn đầu vào thực có.",
-    "missing_key": "Truy cập khoá không tồn tại trong dict.",
-    "type_or_name": "Dùng sai kiểu dữ liệu hoặc tên biến/hàm chưa định nghĩa.",
-    "runtime_other": "Chương trình gặp lỗi khi chạy.",
-    "complexity": "Thuật toán đúng hướng nhưng quá chậm với đầu vào lớn.",
-    "slow_io": "Đọc/ghi dữ liệu chậm với đầu vào lớn.",
-    "infinite_loop": "Có vẻ chương trình bị lặp vô hạn hoặc chờ đầu vào không tồn tại.",
-    "memory": "Chương trình dùng quá nhiều bộ nhớ.",
-    "output_flood": "Chương trình in ra quá nhiều dữ liệu (có thể lặp in vô hạn).",
-    "output_format": "Kết quả gần đúng nhưng định dạng in ra chưa khớp yêu cầu.",
-    "logic_basic": "Kết quả sai ngay ở ví dụ mẫu — hãy kiểm tra lại ý tưởng chính.",
-    "edge_case": "Đúng với trường hợp thường nhưng sai ở các trường hợp biên.",
-    "large_input_logic": "Sai khi giá trị/kích thước đầu vào lớn.",
-    "logic_hidden": "Đúng ví dụ mẫu nhưng sai ở một số test ẩn.",
-    "system": "Hệ thống chấm gặp sự cố — bài nộp này không bị tính.",
-    "accepted": "Chính xác!",
+    "syntax": "The code can't run because of a syntax error.",
+    "index_out_of_range": "The program accesses an index outside the list/string.",
+    "division_by_zero": "The program divides by zero in some cases.",
+    "recursion_depth": "Recursion is too deep.",
+    "input_parsing": "The way the input is read doesn't match the problem's format.",
+    "reads_too_much_input": "The program reads more lines than the input actually has.",
+    "missing_key": "Accesses a key that doesn't exist in the dict.",
+    "type_or_name": "Wrong data type used, or a variable/function name that isn't defined.",
+    "runtime_other": "The program hit an error while running.",
+    "complexity": "The algorithm is on the right track but too slow for large inputs.",
+    "slow_io": "Reading/writing data is slow for large inputs.",
+    "infinite_loop": "The program seems to loop forever or wait for input that doesn't exist.",
+    "memory": "The program uses too much memory.",
+    "output_flood": "The program prints too much data (possibly looping forever).",
+    "output_format": "The result is almost right but the printed format doesn't match the requirement.",
+    "logic_basic": "The result is wrong even on the sample — re-check the main idea.",
+    "edge_case": "Correct for ordinary cases but wrong on edge cases.",
+    "large_input_logic": "Wrong when the input values/size are large.",
+    "logic_hidden": "Correct on the sample but wrong on some hidden tests.",
+    "system": "The judge hit a problem — this submission doesn't count.",
+    "accepted": "Correct!",
 }
 
 _RUNTIME_MAP = {
@@ -324,12 +324,12 @@ _sys.stdout.write(_data if _data.endswith("\\n") else _data + "\\n")
 
 
 def size_schedule(runs: int) -> List[int]:
-    """Kích thước input cho differential testing, tăng dần.
+    """Input sizes for differential testing, increasing.
 
-    Hai phần ba ngân sách dành cho input RẤT nhỏ (1..6) lặp lại với seed khác nhau: lỗi biên thường chỉ lộ ở vài
-    phần tử, và phản ví dụ nhỏ mới dễ chạy tay. Phần còn lại tăng nhanh để bắt lỗi chỉ xuất hiện khi lớn hơn.
-    (Mô phỏng với bài "đoạn con tổng lớn nhất" + lỗi quên trường hợp toàn số âm: lịch cũ 1,1,2,2,... bỏ sót 11%
-    với 24 lần chạy; lịch này bỏ sót ~0.5% với 40 lần.)
+    Two thirds of the budget go to VERY small inputs (1..6) repeated with different seeds: edge-case bugs usually show up with only a few
+    elements, and a small counterexample is easy to trace by hand. The rest grows quickly to catch bugs that only appear at larger sizes.
+    (Simulated with the "maximum subarray sum" problem + the bug of forgetting the all-negative case: the old schedule 1,1,2,2,... missed 11%
+    with 24 runs; this schedule misses ~0.5% with 40 runs.)
     """
     tiny = max(1, (runs * 2) // 3)
     sizes = [1 + (i % 6) for i in range(tiny)]
@@ -344,7 +344,7 @@ JUDGE_BATCH = 50  # the judge accepts at most 60 tests per request
 
 
 def execute_batched(judge, *, source: str, tests: List[Dict[str, str]], **kwargs) -> Dict:
-    """``judge.execute`` cho số test bất kỳ: chia lô và ghép kết quả (dừng ở lô đầu nếu lỗi biên dịch)."""
+    """``judge.execute`` for any number of tests: split into batches and merge the results (stop at the first batch on a compile error)."""
     merged: Dict = {"compile": {"ok": True, "message": "", "line": None}, "results": []}
     for start in range(0, len(tests), JUDGE_BATCH):
         part = judge.execute(source=source, tests=tests[start:start + JUDGE_BATCH], **kwargs)
@@ -372,7 +372,7 @@ def generate_inputs(judge, generator_code: str, runs: int, seed_text: str, memor
 
 def find_counterexample(judge, *, source: str, reference: str, generator_code: str, checker: str,
                         time_limit_ms: int, memory_mb: int, runs: int, seed_text: str) -> Optional[Dict[str, str]]:
-    """Trả về ``{"input", "expected", "actual", "verdict"}`` với input NGẮN NHẤT mà hai chương trình khác nhau."""
+    """Return ``{"input", "expected", "actual", "verdict"}`` for the SHORTEST input on which the two programs differ."""
     if not generator_code or runs <= 0:
         return None
     try:

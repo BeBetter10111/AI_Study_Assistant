@@ -1,4 +1,4 @@
-"""Checker (so đáp án, verdict) và chẩn đoán lỗi tất định, kể cả tìm phản ví dụ bằng differential testing."""
+"""Checker (answer comparison, verdict) and deterministic error diagnosis, including finding counterexamples via differential testing."""
 import pytest
 
 from app.practice.checker import AC, CE, RE, SE, TLE, WA, JudgeCase, compare, grade, mismatch_kind

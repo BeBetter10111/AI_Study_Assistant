@@ -23,7 +23,7 @@ def _key(identifier: str) -> str:
 
 
 class _Memory:
-    """Bản đồng bộ trong tiến trình, cùng ngữ nghĩa với phần Redis."""
+    """In-process synchronous version, with the same semantics as the Redis part."""
 
     def __init__(self) -> None:
         self._fails: Dict[str, Tuple[int, float]] = {}   # key -> (failed-attempt count, expiration time)
@@ -94,7 +94,7 @@ class LoginThrottle:
         return settings.login_fail_threshold > 0
 
     async def check(self, identifier: str) -> int:
-        """0 = được thử; >0 = số giây phải chờ (tài khoản đang bị khóa mềm)."""
+        """0 = may try; >0 = seconds to wait (the account is soft-locked)."""
         if not self.enabled:
             return 0
         key = _key(identifier)
@@ -134,7 +134,7 @@ class LoginThrottle:
         self._memory.add_failure(key, window)
 
     async def reset(self, identifier: str) -> None:
-        """Đăng nhập đúng: xóa bộ đếm và chỗ chờ."""
+        """Successful login: clear the counter and the wait."""
         if not self.enabled:
             return
         key = _key(identifier)

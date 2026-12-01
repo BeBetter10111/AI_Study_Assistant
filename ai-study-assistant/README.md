@@ -1,29 +1,29 @@
 # AI Study Assistant
 
-Trợ lý học tập thông minh — RAG-based Q&A, tự động tạo quiz/flashcard, luyện code có AI chẩn đoán lỗi, và
-cá nhân hóa lộ trình học bằng Reinforcement Learning.
+An intelligent study assistant — RAG-based Q&A, automatic quiz generation, code practice with AI error diagnosis, and
+a study path personalised with Reinforcement Learning.
 
-Một lõi AI dùng chung cho mọi chế độ học:
+One AI core shared by every study mode:
 
-| Lõi | Hỏi đáp / Quiz / Flashcard | Luyện code |
+| Core | Q&A / Quiz | Code practice |
 |---|---|---|
-| **RAG** trên tài liệu của người học | trả lời, sinh câu hỏi có trích dẫn | gợi ý bậc 1–2 trích đúng đoạn giáo trình liên quan tới lỗi |
-| **LLM** cục bộ (Qwen, vLLM/Ollama) | trả lời, sinh quiz (structured output) | diễn đạt gợi ý; pipeline multi-agent soạn đề |
-| **RL** điều chỉnh độ khó | độ khó quiz | trình độ luyện code + chọn bài tiếp theo |
-| **Grounded** (không web search) | chỉ dựa trên tài liệu | chỉ dựa trên kết quả chấm thật + tài liệu |
+| **RAG** over the learner's documents | answers, generates questions with citations | level 1–2 hints cite the textbook passage related to the error |
+| **Local LLM** (Qwen, vLLM/Ollama) | answers, generates quizzes (structured output) | phrases hints; multi-agent problem-authoring pipeline |
+| **RL** adjusts difficulty | quiz difficulty | coding level + choosing the next problem |
+| **Grounded** (no web search) | relies only on the documents | relies only on real judging results + documents |
 
-## Kiến trúc
+## Architecture
 
 - **frontend/** — ReactJS (Tailwind CSS)
 - **backend-ai/** — FastAPI + AI Engine (RAG, RL) + Celery worker
-- **postgres** — dữ liệu quan hệ (users, quiz, lịch sử làm bài)
-- **qdrant** — vector store cho RAG
-- **minio** — lưu trữ file tài liệu gốc
-- **redis + celery** — xử lý bất đồng bộ (ingest tài liệu, chấm điểm nền)
-- **judge** — sandbox nsjail chạy code bài nộp (mạng nội bộ `judge_net`, không ra Internet)
-- **practice-worker** — Celery queue `practice`: chấm bài, chẩn đoán lỗi, cập nhật streak + trình độ (RL)
+- **postgres** — relational data (users, quizzes, attempt history)
+- **qdrant** — vector store for RAG
+- **minio** — storage for the original document files
+- **redis + celery** — asynchronous processing (document ingestion, background judging)
+- **judge** — nsjail sandbox that runs submitted code (internal network `judge_net`, no Internet access)
+- **practice-worker** — Celery queue `practice`: judges submissions, diagnoses errors, updates streak + level (RL)
 
-## Chạy dự án
+## Running the project
 
 ```bash
 cp .env .env.local   # Edit with your actual values.
@@ -35,17 +35,17 @@ docker compose up --build
 - Qdrant dashboard: http://localhost:6333/dashboard
 - MinIO console: http://localhost:9001
 
-## Ràng buộc chính
+## Key constraints
 
-- Thời gian phản hồi mỗi truy vấn ≤ 800ms
-- Không dùng web search tự do (chống hallucination — Grounded RAG only)
-- Suy luận LLM phân tán trên 4 lõi GPU NVIDIA A16 độc lập, không tràn VRAM
-- Toàn bộ kiến trúc đóng gói bằng Docker
+- Response time per query ≤ 800ms
+- No free-form web search (anti-hallucination — Grounded RAG only)
+- LLM inference distributed across 4 independent NVIDIA A16 GPU cores, without overflowing VRAM
+- The whole architecture is packaged with Docker
 
-## Đánh giá RAG bằng RAGAS
+## Evaluating RAG with RAGAS
 
-Tự động chấm faithfulness, answer_relevancy, context_precision, context_recall
-(+ factual_correctness) và đo latency retrieval/generation trên bộ câu hỏi riêng.
+Automatically scores faithfulness, answer_relevancy, context_precision, context_recall
+(+ factual_correctness) and measures retrieval/generation latency on a dedicated question set.
 
 ```bash
 # 1. Create backend-ai/eval/eval_set.jsonl from eval_set.example.jsonl
@@ -56,72 +56,104 @@ docker compose exec backend-ai python -m app.rag.evaluation eval/eval_set.jsonl 
 docker compose exec backend-ai python -m app.rag.evaluation eval/eval_set.jsonl --no-rerank --tag no-rerank
 ```
 
-Báo cáo JSON + CSV nằm ở `backend-ai/eval_results/`. Judge mặc định là model Ollama
-đang dùng; nên dùng model mạnh hơn bằng `RAGAS_JUDGE_MODEL` (hoặc
-`RAGAS_JUDGE_PROVIDER=openai` + `RAGAS_JUDGE_BASE_URL` cho server tương thích OpenAI).
-Model 3B làm judge thường cho nhiều dòng `failed` và điểm kém tin cậy.
+JSON + CSV reports are written to `backend-ai/eval_results/`. By default the judge is the Ollama model
+in use; prefer a stronger model via `RAGAS_JUDGE_MODEL` (or
+`RAGAS_JUDGE_PROVIDER=openai` + `RAGAS_JUDGE_BASE_URL` for an OpenAI-compatible server).
+A 3B model used as the judge often yields many `failed` rows and unreliable scores.
 
-## Luyện code
+## Child mode (school learners, cấp 1)
 
-Chấm bài Python trong sandbox, chẩn đoán lỗi tất định + gợi ý 3 bậc, trình độ do RL điều chỉnh, streak/huy hiệu,
-và pipeline multi-agent soạn đề. Mọi kết luận đúng/sai là code tất định chạy trong sandbox; LLM chỉ diễn đạt gợi ý
-và soạn nháp đề.
+Setting a **school grade** (1–12) in the profile turns on child mode for that account. Adults (no grade) are not
+affected. Code: `backend-ai/app/kids/`.
+
+| Part | What it does |
+|---|---|
+| Grade-aware answers (`prompts.py`) | Sentence/length limits per grade band, warm tone, ends with a question for primary grades; Vietnamese fixed replies |
+| Safety (`moderation.py`) | Questions about self-harm / abuse get a caring reply with the **111** child-protection hotline; adult or dangerous content is redirected; phone numbers / e-mail / addresses are not processed. Flagged turns are not stored. Answers are checked for unsafe content and stray CJK characters (regenerated once, then stripped). Tokens are not streamed before the check |
+| Textbook library (`library.py`) | Admins add textbooks (**Textbook library** page) with grade, subject and series (bộ sách). Learners search their own documents **plus** the books of their grade and series. Lessons ("Bài 12. ...") are detected for citations |
+| Homework coach (`homework.py`) | Exercises get graded hints (`💡 Gợi ý 1/3` → `2/3` → `3/3` → `✅ Lời giải`) instead of the answer. Arithmetic answers are checked with the SymPy calculator; hints that would reveal the result are replaced. Writing tasks get ideas and an outline, never a full essay. `KID_HOMEWORK_ENABLED`, `KID_HOMEWORK_HINTS` |
+| Quiz RL (`app/rl`) | No speed term for learners; the level moves on the mean of the last 3 answers, after 3 answers at a level |
+
+The keyword safety layer only catches obvious cases; add a learned classifier before real children use the app.
+
+### Evaluating child mode
+
+```bash
+# Deterministic checks only (fast, no judge model)
+docker compose exec backend-ai python -m app.kids.evaluation eval/eval_set_cap1.example.jsonl --series ket_noi --no-ragas
+# + RAGAS on answer rows + an "age-appropriate" judge
+docker compose exec backend-ai python -m app.kids.evaluation eval/eval_set_cap1.jsonl --age-judge --tag v2
+```
+
+Each row says what should happen (`expect`: `answer` | `hint` | `abstain` | `safety:<category>`) for a given
+`grade`; see the docstring of `app/kids/evaluation.py` and `eval/eval_set_cap1.example.jsonl`. The report gives
+pass rates for: expected behaviour (per expectation), no answer leak in hints, Vietnamese only, sentence length
+within the grade's limit, engagement question, citations — plus RAGAS scores and `age_appropriate` when judged.
+By default only the textbook library is searched (`--owner-id` adds a user's own documents). The example set
+assumes grade 1–5 textbooks are loaded; write your own questions from the books you loaded for real numbers.
+
+## Code practice
+
+Python submissions are judged in a sandbox, with deterministic error diagnosis + 3-level hints, an RL-adjusted level, streak/badges,
+and a multi-agent problem-authoring pipeline. Every right/wrong conclusion is deterministic code run in the sandbox; the LLM only phrases hints
+and drafts problems.
 
 ```
-Trình duyệt ──POST /api/practice/problems/{slug}/submissions──► backend-ai ──Celery (queue practice)──► practice-worker
+Browser ──POST /api/practice/problems/{slug}/submissions──► backend-ai ──Celery (queue practice)──► practice-worker
      ▲                                                                                          │ HTTP + token
-     └──── WebSocket /api/practice/ws ◄── Redis pub/sub ◄── verdict, streak, trình độ ◄──────────┤
+     └──── WebSocket /api/practice/ws ◄── Redis pub/sub ◄── verdict, streak, level ◄───────────┤
                                                                                      judge (nsjail, judge_net)
 ```
 
-- **Gợi ý bậc 1–2** tìm trong tài liệu người học đã upload (hybrid search, chỉ tài liệu của chính họ) đoạn nói về
-  khái niệm đứng sau lỗi (đệ quy, độ phức tạp, đọc dữ liệu...) và trích dẫn ngay dưới gợi ý. Chỉ trích đoạn có độ
-  tương đồng cosine >= `PRACTICE_MATERIAL_MIN_SIMILARITY` (mặc định 0.45). **Bậc 3** là phản ví dụ nhỏ nhất, tìm
-  bằng cách chạy song song với lời giải mẫu.
-- **Trình độ (RL)**: cùng chính sách với quiz (`app/rl/agent.next_index`), tín hiệu riêng cho code
-  (`app/rl/reward.compute_practice_reward`): giải được với ít lần sai và ít gợi ý => lên bậc; sai 3 lần chưa giải
-  => xuống bậc. Chỉ đổi bậc khi bằng chứng đúng chiều (giải bài dễ hơn không lên, kẹt bài khó hơn không xuống).
-  `GET /api/practice/me/level` trả trình độ và bài nên làm tiếp theo.
-- **Streak + huy hiệu** tính theo giờ Việt Nam, chỉ lần AC đầu tiên của mỗi bài; đề nháp không tính.
+- **Level 1–2 hints** search the learner's uploaded documents (hybrid search, only their own documents) for the passage about
+  the concept behind the error (recursion, complexity, reading data...) and cite it right under the hint. Only passages with
+  cosine similarity >= `PRACTICE_MATERIAL_MIN_SIMILARITY` (default 0.45) are cited. **Level 3** is the smallest counterexample, found
+  by running the submission side by side with the reference solution.
+- **Level (RL)**: the same policy as the quiz (`app/rl/agent.next_index`), with its own signal for code
+  (`app/rl/reward.compute_practice_reward`): solving with few wrong attempts and few hints => level up; 3 wrong attempts without solving
+  => level down. The level only changes when the evidence points the right way (solving an easier problem doesn't level up, getting stuck on a harder one doesn't level down).
+  `GET /api/practice/me/level` returns the level and the next problem to do.
+- **Streak + badges** are counted in Vietnam time, only for the first AC of each problem; draft problems don't count.
 
-### Thiết lập
+### Setup
 
-1. Thêm vào `.env`:
+1. Add to `.env`:
 
    ```bash
-   JUDGE_TOKEN=<openssl rand -hex 32>   # bắt buộc; backend và judge dùng chung
+   JUDGE_TOKEN=<openssl rand -hex 32>   # required; shared by the backend and the judge
    JUDGE_URL=http://judge:8080
-   JUDGE_MODE=http                       # "local" = chạy không sandbox, chỉ để thử trên máy dev
-   # Tuỳ chọn: PRACTICE_MATERIAL_MIN_SIMILARITY=0.45, PRACTICE_WORKER_CONCURRENCY=4, JUDGE_MAX_PARALLEL=4,
+   JUDGE_MODE=http                       # "local" = run without a sandbox, only for trying on a dev machine
+   # Optional: PRACTICE_MATERIAL_MIN_SIMILARITY=0.45, PRACTICE_WORKER_CONCURRENCY=4, JUDGE_MAX_PARALLEL=4,
    #           PRACTICE_LLM_HINTS=true, PRACTICE_COUNTEREXAMPLE_RUNS=40
    ```
 
-2. Khởi động và kiểm tra sandbox (container `judge` chạy `privileged` để nsjail tạo namespace):
+2. Start and check the sandbox (the `judge` container runs `privileged` so nsjail can create namespaces):
 
    ```bash
    docker compose up -d --build
    docker compose exec judge python -m judge.selftest
    ```
 
-3. Nạp đề mẫu và cấp quyền quản trị:
+3. Load the sample problems and grant admin rights:
 
    ```bash
    docker compose exec practice-worker python -m scripts.seed_problems problems/ --publish
-   docker compose exec backend-ai python -m scripts.set_role <email-hoặc-username> Admin
+   docker compose exec backend-ai python -m scripts.set_role <email-or-username> Admin
    ```
 
-Database cũ được tự nâng cấp khi backend khởi động (`AUTO_MIGRATE_SCHEMA`); nếu tắt, chạy
-`backend-ai/scripts/migrations/004_practice.sql` rồi `005_practice_ai.sql`.
+An old database is upgraded automatically when the backend starts (`AUTO_MIGRATE_SCHEMA`); if that is turned off, run
+`backend-ai/scripts/migrations/004_knowledge_graph.sql`, `004_practice.sql`, `005_practice_ai.sql` and then
+`005_exam_lecturer.sql`.
 
-### Soạn đề bằng AI (multi-agent)
+### Authoring problems with AI (multi-agent)
 
-Quản trị viên vào **Quản trị đề → Soạn đề bằng AI**. Pipeline: Author → Reference solver → Test designer → *sandbox chạy
-lời giải mẫu* → Independent solver (chỉ đọc đề) → *so kết quả trong sandbox*, lệch thì Arbiter phân xử → Reviewer.
-Đề sinh ra luôn ở trạng thái **nháp**; nhật ký từng agent và mức đồng thuận được hiển thị để quản trị viên duyệt.
-Định dạng đề viết tay: `backend-ai/problems/README.md`.
+Administrators go to **Problem admin → Generate with AI**. Pipeline: Author → Reference solver → Test designer → *sandbox runs
+the reference solution* → Independent solver (reads only the statement) → *compare results in the sandbox*, on a mismatch the Arbiter decides → Reviewer.
+Generated problems are always in **draft** status; each agent's log and the level of agreement are shown for the administrator to review.
+Format for handwritten problems: `backend-ai/problems/README.md`.
 
-### Triển khai
+### Deployment
 
-Workflow CD build và push thêm image `judge` (`backend-ai/Dockerfile.judge`), và sau mỗi lần deploy chạy
-`docker compose exec -T judge python -m judge.selftest` — sandbox không cô lập đúng thì bản phát hành bị rollback.
-Trên server, `docker-compose` cần trỏ service `judge` tới `ghcr.io/<owner>/<repo>/judge:${IMAGE_TAG}`.
+The CD workflow also builds and pushes the `judge` image (`backend-ai/Dockerfile.judge`), and after every deploy runs
+`docker compose exec -T judge python -m judge.selftest` — if the sandbox doesn't isolate correctly, the release is rolled back.
+On the server, `docker-compose` must point the `judge` service to `ghcr.io/<owner>/<repo>/judge:${IMAGE_TAG}`.

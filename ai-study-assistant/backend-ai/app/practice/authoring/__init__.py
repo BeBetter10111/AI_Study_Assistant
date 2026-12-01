@@ -1,13 +1,13 @@
-"""Pipeline multi-agent soạn đề (chạy nền, không bị ràng buộc độ trễ).
+"""Multi-agent problem-authoring pipeline (runs in the background, not bound by latency).
 
-Các agent LLM chuyên biệt + một "công cụ" khách quan là SANDBOX:
+Specialised LLM agents + one objective "tool", the SANDBOX:
 
-    Author ──► Reference solver ──► Test designer ──► [sandbox: chạy lời giải mẫu trên mọi test]
+    Author ──► Reference solver ──► Test designer ──► [sandbox: run the reference solution on every test]
                                                           │
-    Independent solver (chỉ đọc đề) ──► [sandbox] ──► so với lời giải mẫu ──► khác nhau? ──► Arbiter ──► sửa
+    Independent solver (reads only the statement) ──► [sandbox] ──► compared with the reference solution ──► different? ──► Arbiter ──► fix
                                                           │
-                                                     Reviewer ──► lưu NHÁP chờ quản trị viên duyệt
+                                                     Reviewer ──► save as DRAFT awaiting admin approval
 
-Bộ điều phối là máy trạng thái tất định (``pipeline.ProblemPipeline``), không phải một LLM: agent không tự gọi
-nhau, mọi kết luận "đúng/sai" đến từ việc chạy code thật. Đề sinh ra luôn ở trạng thái ``draft``.
+The orchestrator is a deterministic state machine (``pipeline.ProblemPipeline``), not an LLM: agents do not call
+each other, and every "right/wrong" conclusion comes from running real code. Generated problems are always in ``draft`` state.
 """

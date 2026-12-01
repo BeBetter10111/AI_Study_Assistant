@@ -71,7 +71,7 @@ def test_silence_and_tips():
     assert m["word_count"] == 0 and m["wpm"] == 0 and m["pace_score"] is None
     assert "micro" in analysis.tips(m)[0]
     slow = analysis.fluency_metrics(words([("hello", 0.9)] * 6, step=1.5), 10, "en")
-    assert any("chậm" in t for t in analysis.tips(slow))
+    assert any("slow" in t for t in analysis.tips(slow))
 
 
 # ---- API ---------------------------------------------------------------------------------------------------------

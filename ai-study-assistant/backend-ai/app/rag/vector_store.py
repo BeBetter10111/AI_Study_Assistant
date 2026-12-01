@@ -2,7 +2,7 @@
 
 Pipeline of ``search_similar_chunks``
 -------------------------------------
-1. **Dense leg**  — multilingual mpnet embedding (ONNX INT8 nếu đã lượng tử hóa, ngược lại
+1. **Dense leg**  — multilingual mpnet embedding (ONNX INT8 if quantised, otherwise
    PyTorch), cosine search in Qdrant.
 2. **Sparse leg** — BM25 term weights stored as a Qdrant sparse vector (IDF is
    computed by Qdrant over the whole collection), searched *independently*
@@ -10,7 +10,7 @@ Pipeline of ``search_similar_chunks``
    the dense model misses them.  Both legs run in one ``query_batch_points``
    round-trip and share the same ``document_id`` filter.
 3. **Fusion**     — weighted Reciprocal Rank Fusion (``alpha`` = dense weight).
-4. **Re-ranking** — multilingual cross-encoder (ONNX INT8 hoặc PyTorch) on the top candidates;
+4. **Re-ranking** — multilingual cross-encoder (ONNX INT8 or PyTorch) on the top candidates;
    its score is *blended* with the fusion score (not a hard override).
 5. **Clean-up**   — drop summary chunks that duplicate a returned detail chunk.
 
@@ -57,7 +57,7 @@ class CollectionSchemaError(RuntimeError):
 
 
 def _try_onnx(model_name: str, kind: str):
-    """Tải bản ONNX đã lượng tử hóa nếu có; trả None để caller dùng PyTorch."""
+    """Load the quantised ONNX version if available; return None so the caller uses PyTorch."""
     if not settings.rag_onnx_enabled:
         return None
     from app.rag import onnx_models
@@ -130,17 +130,17 @@ def _get_reranker():
 
 
 def model_fingerprint() -> str:
-    """Định danh cấu hình model đang chạy — đổi model/backend thì cache ngữ nghĩa tự vô hiệu."""
+    """Identifier of the running model configuration — changing model/backend automatically invalidates the semantic cache."""
     _get_embedding_model()
     rerank = _reranker_backend if _get_reranker() is not None else "off"
     return f"{settings.rag_embedding_model}@{_embedding_backend}|{settings.rag_reranker_model}@{rerank}"
 
 
 def embed_query(text: str) -> np.ndarray:
-    """Embedding của MỘT câu truy vấn, có LRU cache.
+    """Embedding of ONE query, with an LRU cache.
 
-    Dùng chung cho tìm kiếm dense và semantic cache nên mỗi câu hỏi chỉ phải embed một lần.
-    Trả về bản sao (caller được phép sửa).
+    Shared by dense search and the semantic cache, so each question only has to be embedded once.
+    Returns a copy (the caller may modify it).
     """
     size = max(0, settings.rag_query_embed_cache_size)
     if size:
@@ -169,7 +169,11 @@ def _title_of(payload: Dict[str, Any]) -> Optional[str]:
 
 
 # Domain metadata from ChunkData.extra persisted in the Qdrant payload (whitelist).
-EXTRA_PAYLOAD_KEYS = ("content_format", "domain", "hierarchy_path", "article_key", "article", "clause")
+EXTRA_PAYLOAD_KEYS = (
+    "content_format", "domain", "hierarchy_path", "article_key", "article", "clause",
+    # Shared textbook library (app/kids/library.py)
+    "library", "grade", "subject", "series", "lesson", "lesson_title",
+)
 
 
 def hit_from_payload(payload: Dict[str, Any], score: float = 0.0) -> Dict[str, Any]:
@@ -194,6 +198,20 @@ def expanded_query_text(query: str, expansion_terms: Optional[List[str]]) -> str
     """Query text used for retrieval when entity linking added synonyms (brand -> ingredient ...)."""
     terms = [t for t in (expansion_terms or []) if t and t.lower() not in query.lower()]
     return f"{query} ({'; '.join(terms)})" if terms else query
+
+
+def library_filter(scope: Any):
+    """Qdrant filter for the library textbooks a learner may read (``app.kids.library.LibraryScope``)."""
+    from qdrant_client.http import models as qdrant_models
+
+    must = [
+        qdrant_models.FieldCondition(key="library", match=qdrant_models.MatchValue(value=True)),
+        qdrant_models.FieldCondition(key="grade", match=qdrant_models.MatchValue(value=int(scope.grade))),
+    ]
+    allowed = scope.allowed_series()
+    if allowed is not None:
+        must.append(qdrant_models.FieldCondition(key="series", match=qdrant_models.MatchAny(any=allowed)))
+    return qdrant_models.Filter(must=must)
 
 
 class VectorStoreManager:
@@ -260,6 +278,7 @@ class VectorStoreManager:
                 except Exception as exc:
                     logger.warning(f"Could not create payload index on owner_id: {exc}")
                 self._ensure_article_index()
+                self._ensure_library_indexes()
                 logger.info(f"Created Qdrant collection '{self.collection_name}' "
                             f"(dense={self.VECTOR_SIZE}, sparse={SPARSE_NAME}).")
                 return
@@ -280,6 +299,7 @@ class VectorStoreManager:
                 )
             logger.info(f"Qdrant collection '{self.collection_name}' already exists.")
             self._ensure_article_index()
+            self._ensure_library_indexes()
         except Exception as e:
             logger.error(f"Error initialising Qdrant collection: {e}")
             raise
@@ -296,6 +316,24 @@ class VectorStoreManager:
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug(f"Payload index on article_key not created: {exc}")
+
+    def _ensure_library_indexes(self) -> None:
+        """Indexes for the textbook-library filter used by every child-mode query (idempotent, best effort)."""
+        try:
+            from qdrant_client.http import models
+        except Exception:  # noqa: BLE001
+            return
+        for field_name, schema in (
+            ("library", models.PayloadSchemaType.BOOL),
+            ("grade", models.PayloadSchemaType.INTEGER),
+            ("series", models.PayloadSchemaType.KEYWORD),
+        ):
+            try:
+                self.client.create_payload_index(
+                    collection_name=self.collection_name, field_name=field_name, field_schema=schema,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"Payload index on {field_name} not created: {exc}")
 
     # Upsert — accepts ChunkData objects with rich metadata
     def upsert_chunks(
@@ -386,10 +424,10 @@ class VectorStoreManager:
 
     # Hybrid search (dense + BM25 sparse) -> RRF -> re-rank
     def delete_document(self, document_id: str, owner_id: Optional[str] = None) -> None:
-        """Xóa MỌI điểm (chunk dense + BM25 + chunk tóm tắt) của một tài liệu khỏi Qdrant.
+        """Delete EVERY point (dense chunks + BM25 + summary chunks) of a document from Qdrant.
 
-        Lọc theo cả ``owner_id`` (nếu có) để một id tài liệu của người khác không bao giờ bị xóa nhầm.
-        Ném lỗi nếu Qdrant lỗi — caller phải dừng việc xóa tài liệu để không bỏ lại vector mồ côi.
+        Filters by ``owner_id`` too (if given) so another person's document id is never deleted by mistake.
+        Raises if Qdrant fails — the caller must stop deleting the document so no orphan vectors are left behind.
         """
         from qdrant_client.http import models as qdrant_models
 
@@ -413,6 +451,7 @@ class VectorStoreManager:
         fetch_k: Optional[int] = None,
         alpha: Optional[float] = None,
         expansion_terms: Optional[List[str]] = None,
+        library: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """Hybrid dense + BM25 retrieval, RRF fusion, cross-encoder re-ranking.
 
@@ -434,6 +473,9 @@ class VectorStoreManager:
         :param expansion_terms: Synonyms / canonical names from entity linking (e.g. the active
                       ingredient of a brand-name drug). Added to the dense, BM25 and re-ranker
                       query text; the caller keeps the original query for caching/prompting.
+        :param library: ``app.kids.library.LibraryScope`` of a school learner. When set (together with
+                      ``owner_id``), the ownership condition becomes "owned by me OR a library textbook of my
+                      grade (and series)". None = own documents only (adults, internal tools).
         :return: Result dicts sorted by relevance; ``score`` is in [0, 1].
         """
         if not query or not query.strip():
@@ -452,12 +494,15 @@ class VectorStoreManager:
             # Using "must" (AND) so ALL conditions must match simultaneously.
             must_conditions = []
             if owner_id:
-                must_conditions.append(
-                    qdrant_models.FieldCondition(
-                        key="owner_id",
-                        match=qdrant_models.MatchValue(value=str(owner_id)),
-                    )
+                owned = qdrant_models.FieldCondition(
+                    key="owner_id",
+                    match=qdrant_models.MatchValue(value=str(owner_id)),
                 )
+                if library is not None:
+                    # Nested "should" = at least one: my own chunks, or the textbooks of my grade/series.
+                    must_conditions.append(qdrant_models.Filter(should=[owned, library_filter(library)]))
+                else:
+                    must_conditions.append(owned)
             if document_id:
                 must_conditions.append(
                     qdrant_models.FieldCondition(

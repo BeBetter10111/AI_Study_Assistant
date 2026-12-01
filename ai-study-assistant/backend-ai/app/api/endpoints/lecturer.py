@@ -132,7 +132,7 @@ def _uuid(value: str, what: str = "id") -> uuid.UUID:
     try:
         return uuid.UUID(value)
     except (ValueError, TypeError, AttributeError):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{what} không hợp lệ.") from None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid {what}.") from None
 
 
 def _item_dict(row: QuestionBankItem) -> Dict[str, Any]:
@@ -151,7 +151,7 @@ async def _owned_item(db: AsyncSession, item_id: str, user: User) -> QuestionBan
     row = (await db.execute(select(QuestionBankItem).where(
         QuestionBankItem.id == _uuid(item_id, "item_id"), QuestionBankItem.owner_id == user.id))).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy câu hỏi.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Question not found.")
     return row
 
 
@@ -222,11 +222,11 @@ async def generate_bank_items(
         document_uuid = _uuid(payload.document_id, "document_id")
         if (await db.execute(select(Document.id).where(Document.id == document_uuid,
                                                          Document.owner_id == current_user.id))).first() is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy tài liệu.")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     existing = (await db.execute(select(func.count(QuestionBankItem.id)).where(
         QuestionBankItem.owner_id == current_user.id))).scalar_one()
     if existing + payload.count > settings.max_bank_items_per_user:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Ngân hàng câu hỏi đã đầy. Hãy xoá bớt câu cũ.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The question bank is full. Please delete some old questions.")
 
     try:
         with user_request(str(current_user.id)):
@@ -235,10 +235,10 @@ async def generate_bank_items(
         raise
     except Exception as exc:  # noqa: BLE001
         logger.error("Question bank generation failed: %s", exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Không thể tạo câu hỏi từ mô hình ngôn ngữ.") from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Could not generate questions from the language model.") from exc
     if not items:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
-                            detail="Không tìm thấy nội dung phù hợp hoặc mô hình không tạo được câu hợp lệ.")
+                            detail="No suitable content found, or the model could not produce valid questions.")
 
     rows = [QuestionBankItem(
         owner_id=current_user.id, document_id=document_uuid, topic=payload.topic[:255], qtype=payload.qtype,
@@ -293,10 +293,10 @@ async def edit_bank_item(request: Request, item_id: str, patch: BankItemPatch,
     if row.qtype == "mcq":
         if not options or correct is None or not (0 <= correct < len(options)):
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                                detail="Câu trắc nghiệm cần đáp án đúng nằm trong danh sách lựa chọn.")
+                                detail="A multiple-choice question needs a correct answer that is in the list of options.")
     elif "options" in data or "correct_index" in data:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail="Câu hỏi tự luận không có lựa chọn/đáp án đúng.")
+                            detail="An essay question has no options/correct answer.")
     for field in ("topic", "difficulty", "question", "answer_key", "explanation", "status"):
         if field in data and data[field] is not None:
             setattr(row, field, data[field])
@@ -345,7 +345,7 @@ async def grade_answer(request: Request, item_id: str, payload: GradeRequest, db
     row = await _owned_item(db, item_id, current_user)
     item = _item_dict(row)
     if row.qtype == "mcq" or not item["rubric"]:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Chỉ chấm được câu có rubric (tự luận / câu ngắn).")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only questions with a rubric (essay / short answer) can be graded.")
     try:
         with user_request(str(current_user.id)):
             result = await run_in_threadpool(_grade_with_llm, item, payload.answer)
@@ -353,7 +353,7 @@ async def grade_answer(request: Request, item_id: str, payload: GradeRequest, db
         raise
     except Exception as exc:  # noqa: BLE001
         logger.error("AI grading failed: %s", exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Không thể chấm bằng mô hình ngôn ngữ.") from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Could not grade with the language model.") from exc
     graded = logic.clamp_grade(item["rubric"], result.get("scores") or [])
     graded["feedback"] = str(result.get("feedback") or "").strip()[:1500]
     graded["needs_review"] = True
@@ -365,7 +365,7 @@ async def _owned_paper(db: AsyncSession, paper_id: str, user: User) -> ExamPaper
     row = (await db.execute(select(ExamPaper).where(
         ExamPaper.id == _uuid(paper_id, "paper_id"), ExamPaper.owner_id == user.id))).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy đề thi.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam not found.")
     return row
 
 
@@ -375,21 +375,21 @@ async def compose_paper(request: Request, payload: PaperRequest, db: AsyncSessio
                         current_user: User = Depends(get_current_user)):
     """Compose a paper from chosen items (``item_ids``) or automatically (``auto``: counts per type, stratified)."""
     if (payload.item_ids is None) == (payload.auto is None):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Chỉ định đúng một trong item_ids hoặc auto.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Specify exactly one of item_ids or auto.")
     if payload.item_ids is not None:
         ids = [_uuid(i, "item_id") for i in dict.fromkeys(payload.item_ids)]
         if not ids:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="item_ids rỗng.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="item_ids is empty.")
         rows = list((await db.execute(select(QuestionBankItem).where(
             QuestionBankItem.owner_id == current_user.id, QuestionBankItem.id.in_(ids)))).scalars())
         if len(rows) != len(ids):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Có câu hỏi không tồn tại trong ngân hàng của bạn.")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Some questions do not exist in your question bank.")
         items = [_item_dict(r) for r in rows]
     else:
         spec = payload.auto
         counts = {"mcq": spec.mcq, "short_answer": spec.short_answer, "essay": spec.essay}
         if not any(counts.values()):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cần ít nhất một câu trong auto.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="auto needs at least one question.")
         cond = [QuestionBankItem.owner_id == current_user.id]
         if not spec.include_drafts:
             cond.append(QuestionBankItem.status == "approved")
@@ -400,7 +400,7 @@ async def compose_paper(request: Request, payload: PaperRequest, db: AsyncSessio
         items, short = logic.select_items(pool, counts, spec.mix, rng)
         if short:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                                detail=f"Ngân hàng không đủ câu hỏi (thiếu: {short}). Hãy tạo thêm hoặc duyệt thêm câu.")
+                                detail=f"Not enough questions in the bank (missing: {short}). Generate or approve more questions.")
     paper = logic.build_paper(payload.title.strip(), items, payload.mcq_points, payload.shuffle, payload.seed)
     row = ExamPaper(owner_id=current_user.id, title=paper["title"][:200],
                     snapshot_json=json.dumps(paper, ensure_ascii=False), total_points=paper["total_points"])

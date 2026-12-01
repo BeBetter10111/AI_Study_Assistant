@@ -146,30 +146,30 @@ def overall_score(metrics: Dict[str, Any], accuracy: Optional[float] = None) -> 
 
 
 def tips(metrics: Dict[str, Any], wer: Optional[Dict[str, Any]] = None) -> List[str]:
-    """Short, rule-based feedback in Vietnamese."""
+    """Short, rule-based feedback in English."""
     out: List[str] = []
     if not metrics.get("word_count"):
-        return ["Không nghe rõ nội dung. Hãy nói gần micro hơn và thử lại ở nơi yên tĩnh."]
+        return ["Couldn't hear the content clearly. Speak closer to the microphone and try again somewhere quiet."]
     lo, hi = metrics["pace_band"]
     if metrics["wpm"] < lo:
-        out.append(f"Tốc độ nói {metrics['wpm']:.0f} từ/phút, hơi chậm (khoảng thoải mái {lo:.0f}–{hi:.0f}). Thử nối ý liền mạch hơn.")
+        out.append(f"Speaking rate {metrics['wpm']:.0f} words/min, a bit slow (comfortable range {lo:.0f}–{hi:.0f}). Try connecting your ideas more smoothly.")
     elif metrics["wpm"] > hi:
-        out.append(f"Tốc độ nói {metrics['wpm']:.0f} từ/phút, hơi nhanh (khoảng thoải mái {lo:.0f}–{hi:.0f}). Hãy nói chậm lại và nhấn vào từ khoá.")
+        out.append(f"Speaking rate {metrics['wpm']:.0f} words/min, a bit fast (comfortable range {lo:.0f}–{hi:.0f}). Slow down and stress the key words.")
     else:
-        out.append(f"Tốc độ nói {metrics['wpm']:.0f} từ/phút nằm trong khoảng thoải mái.")
+        out.append(f"Speaking rate {metrics['wpm']:.0f} words/min is within the comfortable range.")
     if metrics["long_pauses"]:
-        out.append(f"Có {metrics['long_pauses']} lần ngắt dài (dài nhất {metrics['longest_pause_s']:.1f}s). Chuẩn bị ý trước để nói liền mạch hơn.")
+        out.append(f"There were {metrics['long_pauses']} long pauses (longest {metrics['longest_pause_s']:.1f}s). Prepare your ideas beforehand to speak more smoothly.")
     if metrics["fillers"] >= 3:
-        out.append(f"Dùng {metrics['fillers']} từ đệm (um/uh/ờ...). Thử dừng ngắn im lặng thay vì chèn từ đệm.")
+        out.append(f"Used {metrics['fillers']} filler words (um/uh...). Try a short silent pause instead of inserting fillers.")
     if metrics["low_confidence_words"]:
         words = ", ".join(w["word"] for w in metrics["low_confidence_words"][:5])
-        out.append(f"Các từ máy nhận dạng kém chắc chắn (có thể phát âm chưa rõ): {words}. Hãy luyện lại các từ này.")
+        out.append(f"Words the recognizer was less sure about (pronunciation may be unclear): {words}. Practise these words again.")
     if wer is not None:
         if wer["missed_words"]:
-            out.append("Bỏ sót từ: " + ", ".join(wer["missed_words"][:6]) + ".")
+            out.append("Missed words: " + ", ".join(wer["missed_words"][:6]) + ".")
         if wer["mispronounced_or_wrong"]:
             pairs = ", ".join(f"'{m['expected']}' → '{m['heard']}'" for m in wer["mispronounced_or_wrong"][:5])
-            out.append("Từ bị nhận khác với mẫu: " + pairs + ".")
+            out.append("Words recognised differently from the reference: " + pairs + ".")
         if wer["accuracy"] >= 0.9:
-            out.append("Độ chính xác so với câu mẫu rất tốt.")
+            out.append("Accuracy against the reference sentence is very good.")
     return out

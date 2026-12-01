@@ -1,11 +1,11 @@
-"""Bộ điều phối tất định của pipeline soạn đề.
+"""The deterministic orchestrator of the problem-authoring pipeline.
 
-Mọi kết luận về tính đúng đắn đến từ SANDBOX:
-* lời giải mẫu phải chạy OK trên mọi test, trong giới hạn thời gian;
-* output mẫu tác giả tự tính tay phải khớp lời giải mẫu (đối chứng thứ nhất);
-* lời giải độc lập (chỉ đọc đề) phải khớp lời giải mẫu trên mọi test (đối chứng thứ hai) — lệch thì Arbiter phân xử
-  trên input NGẮN NHẤT gây lệch, rồi sửa và chạy lại (tối đa ``authoring_max_repair_rounds`` vòng).
-Kết quả cuối được ``problem_io.materialize`` kiểm tra lần nữa trước khi lưu NHÁP.
+Every conclusion about correctness comes from the SANDBOX:
+* the reference solution must run OK on every test, within the time limit;
+* the sample output the author worked out by hand must match the reference solution (first cross-check);
+* the independent solution (reads only the statement) must match the reference solution on every test (second cross-check) — on a mismatch the Arbiter decides
+  on the SHORTEST input that causes the mismatch, then fixes and reruns (at most ``authoring_max_repair_rounds`` rounds).
+The final result is checked once more by ``problem_io.materialize`` before being saved as a DRAFT.
 """
 from __future__ import annotations
 

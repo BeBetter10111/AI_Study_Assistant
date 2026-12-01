@@ -1,12 +1,12 @@
-"""Gợi ý bám vào TÀI LIỆU CỦA CHÍNH NGƯỜI HỌC (RAG) — nối phòng luyện code với lõi hỏi đáp tài liệu.
+"""Hints grounded in the LEARNER'S OWN DOCUMENTS (RAG) — connecting the practice room with the document Q&A core.
 
-Khi người học mở gợi ý bậc 1–2, hệ thống tìm trong các tài liệu họ đã upload (giáo trình, slide) đoạn nói về khái
-niệm liên quan tới lỗi (đệ quy, độ phức tạp, đọc dữ liệu...), đưa vào prompt cho LLM và trích dẫn ngay dưới gợi ý:
-"xem lại slide 12 của bài giảng". Tuân thủ nguyên tắc grounded của dự án: không tìm web, chỉ tài liệu của người học.
+When a learner opens a level 1–2 hint, the system searches the documents they uploaded (textbooks, slides) for passages about the concept
+related to the error (recursion, complexity, reading data...), puts them in the LLM prompt and cites them right under the hint:
+"review slide 12 of the lecture". It follows the project's grounded principle: no web search, only the learner's documents.
 
-Chỉ giữ đoạn có độ tương đồng cosine (nhánh dense) >= ``PRACTICE_MATERIAL_MIN_SIMILARITY``: điểm ``score`` của
-hybrid search đã được chuẩn hoá theo từng truy vấn (đoạn đầu luôn ~1.0) nên không dùng làm ngưỡng tuyệt đối được.
-Không có tài liệu / không đủ liên quan => gợi ý vẫn chạy bình thường, chỉ không có trích dẫn.
+Only passages with cosine similarity (dense branch) >= ``PRACTICE_MATERIAL_MIN_SIMILARITY`` are kept: the hybrid search ``score``
+is normalised per query (the first passage is always ~1.0), so it cannot be used as an absolute threshold.
+No documents / not relevant enough => the hint still works normally, just without citations.
 """
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def build_query(problem_title: str, topics: str, diagnosis: Dict) -> str:
 
 
 def find_materials(owner_id: str, query: str, limit: int = 2) -> List[Dict]:
-    """Đoạn tài liệu liên quan của chính người học (đồng bộ — gọi trong threadpool)."""
+    """Relevant passages from the learner's own documents (synchronous — call in a threadpool)."""
     if not settings.practice_material_hints or not query:
         return []
     try:
@@ -109,7 +109,7 @@ def _where(m: Dict) -> str:
     if m.get("slide_number"):
         parts.append(f"slide {m['slide_number']}")
     elif m.get("page_number"):
-        parts.append(f"trang {m['page_number']}")
+        parts.append(f"page {m['page_number']}")
     if m.get("section_title"):
         parts.append(f"“{m['section_title']}”")
     return ", ".join(parts)
@@ -123,7 +123,7 @@ def citation_block(materials: List[Optional[Dict]]) -> str:
     materials = [m for m in materials if m]
     if not materials:
         return ""
-    lines = ["", "", "**Xem lại trong tài liệu của bạn**", ""]
+    lines = ["", "", "**Review in your documents**", ""]
     for m in materials:
         lines.append(f"- *{_where(m)}*: {m['snippet']}")
     return "\n".join(lines)

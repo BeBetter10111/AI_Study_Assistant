@@ -1,7 +1,7 @@
-"""ONNX INT8 end-to-end: xuất + lượng tử hóa + chạy thử trên model Transformer nhỏ ngẫu nhiên.
+"""ONNX INT8 end-to-end: export + quantise + trial run on a small random Transformer model.
 
-Cần torch/onnx/onnxruntime/transformers THẬT, trong khi conftest giả lập torch trong tiến trình pytest,
-nên kiểm tra thật chạy ở subprocess (tests/onnx_e2e_check.py). Tự bỏ qua nếu thiếu thư viện (CI nhẹ).
+Needs REAL torch/onnx/onnxruntime/transformers, while conftest stubs torch inside the pytest process,
+so the real check runs in a subprocess (tests/onnx_e2e_check.py). Skipped automatically if libraries are missing (light CI).
 """
 import json
 import subprocess

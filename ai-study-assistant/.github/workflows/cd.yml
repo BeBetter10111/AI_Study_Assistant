@@ -121,7 +121,7 @@ jobs:
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout (lấy scripts/smoke_test.sh)
+      - name: Checkout (to get scripts/smoke_test.sh)
         uses: actions/checkout@v4
 
       - name: SSH deploy to staging
@@ -139,7 +139,7 @@ jobs:
             docker compose up -d
             docker image prune -f
 
-      - name: Chờ container healthy rồi mới coi là deploy xong
+      - name: Wait for the containers to be healthy before considering the deploy done
         # docker-compose.yml defines health checks for backend-ai/frontend —
         # this step waits for Docker to report "healthy" instead of guessing with a fixed sleep.
         # If they are not healthy after 2 minutes, treat the deployment as failed.
@@ -156,10 +156,10 @@ jobs:
               if [ "$status" = "healthy" ]; then
                 echo "backend healthy"; exit 0
               fi
-              echo "Chờ backend healthy (lần $i/24): $status"
+              echo "Waiting for backend to be healthy (attempt $i/24): $status"
               sleep 5
             done
-            echo "TIMEOUT: backend không healthy sau 2 phút"; exit 1
+            echo "TIMEOUT: backend not healthy after 2 minutes"; exit 1
 
       - name: Sandbox self-test (judge) staging
         # The judge runs untrusted code: refuse a release whose sandbox does not isolate (no file system,
@@ -179,7 +179,7 @@ jobs:
           BASE_URL: https://staging.myapp.com
         run: bash scripts/smoke_test.sh
 
-      - name: Rollback nếu smoke test fail
+      - name: Roll back if the smoke test fails
         if: failure()
         uses: appleboy/ssh-action@v1
         with:
@@ -189,10 +189,10 @@ jobs:
           script: |
             set -e
             cd /opt/myapp
-            echo "Smoke test fail -> rollback về image 'previous'"
+            echo "Smoke test failed -> rolling back to the 'previous' image"
             export IMAGE_TAG=previous
             docker compose up -d
-            echo "Đã rollback staging về bản trước đó"
+            echo "Rolled staging back to the previous version"
 
   deploy-production:
     needs: deploy-staging
@@ -203,10 +203,10 @@ jobs:
     # only after someone clicks Approve.
     environment: production
     steps:
-      - name: Checkout (lấy scripts/smoke_test.sh)
+      - name: Checkout (to get scripts/smoke_test.sh)
         uses: actions/checkout@v4
 
-      - name: Gắn thẻ image đang chạy là "previous" trước khi deploy bản mới
+      - name: Tag the running image as "previous" before deploying the new version
         # This is the simplest rollback mechanism with docker compose (no
         # replicas/load balancer): always keep the previous build tagged
         # "previous" so it can be restored immediately if the new build fails.
@@ -237,7 +237,7 @@ jobs:
             docker compose up -d
             docker image prune -f
 
-      - name: Chờ container healthy
+      - name: Wait for the containers to be healthy
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.PROD_HOST }}
@@ -251,10 +251,10 @@ jobs:
               if [ "$status" = "healthy" ]; then
                 echo "backend healthy"; exit 0
               fi
-              echo "Chờ backend healthy (lần $i/24): $status"
+              echo "Waiting for backend to be healthy (attempt $i/24): $status"
               sleep 5
             done
-            echo "TIMEOUT: backend không healthy sau 2 phút"; exit 1
+            echo "TIMEOUT: backend not healthy after 2 minutes"; exit 1
 
       - name: Sandbox self-test (judge) production
         uses: appleboy/ssh-action@v1
@@ -272,7 +272,7 @@ jobs:
           BASE_URL: https://myapp.com
         run: bash scripts/smoke_test.sh
 
-      - name: Rollback về bản trước nếu smoke test fail
+      - name: Roll back to the previous version if the smoke test fails
         if: failure()
         uses: appleboy/ssh-action@v1
         with:
@@ -282,7 +282,7 @@ jobs:
           script: |
             set -e
             cd /opt/myapp
-            echo "Smoke test fail -> rollback production về image 'previous'"
+            echo "Smoke test failed -> rolling production back to the 'previous' image"
             export IMAGE_TAG=previous
             docker compose up -d
-            echo "Đã rollback production về bản trước đó — cần kiểm tra thủ công nguyên nhân"
+            echo "Rolled production back to the previous version — the cause needs a manual check"

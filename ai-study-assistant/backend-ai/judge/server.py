@@ -1,4 +1,4 @@
-"""HTTP API của judge — chạy trong container ``judge`` (xem ``Dockerfile.judge``).
+"""HTTP API of the judge — runs in the ``judge`` container (see ``Dockerfile.judge``).
 
     POST /v1/execute   (header X-Judge-Token)
         {"language": "python", "source": "...", "tests": [{"id": "1", "input": "..."}],
@@ -6,11 +6,11 @@
      -> {"compile": {"ok", "message", "line"}, "results": [{"id", "status", "stdout", "stderr", "time_ms", ...}]}
     GET /health
 
-Cấu hình qua biến môi trường:
-    JUDGE_TOKEN          bắt buộc (trừ khi JUDGE_ALLOW_UNSAFE=true) — so khớp hằng thời gian.
-    JUDGE_RUNNER         nsjail (mặc định) | subprocess (CHỈ dev: không cô lập).
-    JUDGE_ALLOW_UNSAFE   true để cho phép runner subprocess / không token.
-    JUDGE_MAX_PARALLEL   số job chạy đồng thời (mặc định = số CPU).
+Configuration via environment variables:
+    JUDGE_TOKEN          required (unless JUDGE_ALLOW_UNSAFE=true) — compared in constant time.
+    JUDGE_RUNNER         nsjail (default) | subprocess (dev ONLY: no isolation).
+    JUDGE_ALLOW_UNSAFE   true to allow the subprocess runner / no token.
+    JUDGE_MAX_PARALLEL   number of jobs running concurrently (default = number of CPUs).
     JUDGE_NSJAIL_PATH, JUDGE_SANDBOX_UID, JUDGE_WORK_DIR.
 """
 from __future__ import annotations

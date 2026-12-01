@@ -16,7 +16,7 @@ export default function AchievementsPage({ stats }) {
     let cancelled = false;
     getBadges()
       .then((b) => !cancelled && setBadges(b.data))
-      .catch((err) => !cancelled && setError(getErrorMessage(err, "Không tải được thành tích.")));
+      .catch((err) => !cancelled && setError(getErrorMessage(err, "Couldn't load achievements.")));
     return () => {
       cancelled = true;
     };
@@ -28,23 +28,23 @@ export default function AchievementsPage({ stats }) {
   return (
     <div className="page page--wide">
       <header className="page-head">
-        <h1 className="page-title">Thành tích</h1>
-        <p className="page-sub">Chuỗi ngày luyện tập, huy hiệu và trình độ luyện code do trợ lý AI đánh giá từ chính kết quả của bạn.</p>
+        <h1 className="page-title">Achievements</h1>
+        <p className="page-sub">Your practice streak, badges and coding level, assessed by the AI assistant from your own results.</p>
       </header>
 
       <StatsBar stats={stats} />
       {streak && (
         <div className="streak-card card card-pad">
           <div>
-            <div className="card-title">Chuỗi dài nhất: {streak.longest} ngày</div>
+            <div className="card-title">Longest streak: {streak.longest} days</div>
             <div className="card-sub">
               {streak.next_milestone
-                ? `Còn ${streak.next_milestone - streak.current} ngày nữa đến huy hiệu chuỗi ${streak.next_milestone} ngày.`
-                : "Bạn đã vượt mọi mốc chuỗi!"}
+                ? `${streak.next_milestone - streak.current} more days until the ${streak.next_milestone}-day streak badge.`
+                : "You've passed every streak milestone!"}
             </div>
           </div>
           {streak.next_milestone && (
-            <div className="progress" aria-label="Tiến độ đến mốc chuỗi tiếp theo">
+            <div className="progress" aria-label="Progress to the next streak milestone">
               <div style={{ width: `${Math.min(100, (streak.current / streak.next_milestone) * 100)}%` }} />
             </div>
           )}
@@ -53,8 +53,8 @@ export default function AchievementsPage({ stats }) {
 
       {error && <div className="note note--err">{error}</div>}
 
-      <h2 className="section-title">Huy hiệu {badges && <span className="section-count">{earned}/{badges.length}</span>}</h2>
-      {!badges && !error && <p className="page-sub"><span className="spinner" /> Đang tải…</p>}
+      <h2 className="section-title">Badges {badges && <span className="section-count">{earned}/{badges.length}</span>}</h2>
+      {!badges && !error && <p className="page-sub"><span className="spinner" /> Loading…</p>}
       {badges && (
         <ul className="badge-grid">
           {badges.map((b) => (
@@ -63,7 +63,7 @@ export default function AchievementsPage({ stats }) {
               <span className="badge-name">{b.name}</span>
               <span className="badge-desc">{b.description}</span>
               {b.earned && b.awarded_at && (
-                <span className="badge-date">{new Date(b.awarded_at).toLocaleDateString("vi-VN")}</span>
+                <span className="badge-date">{new Date(b.awarded_at).toLocaleDateString("en-US")}</span>
               )}
             </li>
           ))}

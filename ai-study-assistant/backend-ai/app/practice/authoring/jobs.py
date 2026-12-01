@@ -1,11 +1,11 @@
-"""Chạy job soạn đề trong tiến trình API, tuần tự (1 job một lúc) trên một thread nền.
+"""Run problem-authoring jobs inside the API process, sequentially (one job at a time) on a background thread.
 
-Vì sao không dùng Celery: với ``LLM_BACKEND=vllm`` model được nhúng ngay trong tiến trình API — worker Celery sẽ
-phải nạp thêm một bản model lên GPU. Job được lưu trong bảng ``problem_generation_jobs`` nên trạng thái/nhật ký
-không mất; job đang dở khi backend khởi động lại được đánh dấu ``failed`` (``recover_interrupted``).
+Why not Celery: with ``LLM_BACKEND=vllm`` the model is embedded right in the API process — a Celery worker would
+have to load another copy of the model onto the GPU. Jobs are stored in the ``problem_generation_jobs`` table so status/logs
+are not lost; a job in progress when the backend restarts is marked ``failed`` (``recover_interrupted``).
 
-Mỗi lần gọi LLM chờ một "chỗ" trong giới hạn ``MAX_CONCURRENT_GENERATIONS`` chung với chat/quiz/gợi ý, nên soạn
-đề không bao giờ chiếm hết GPU của người đang học.
+Every LLM call waits for a "slot" within the ``MAX_CONCURRENT_GENERATIONS`` limit shared with chat/quiz/hints, so authoring
+problems never takes over the GPU from people who are studying.
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ def default_llm() -> StructuredLLM:
 
 def run_job(job_id, *, llm: Optional[StructuredLLM] = None, judge=None,
             engine_factory: Callable = _sync_engine) -> str:
-    """Chạy một job đến khi xong; trả về trạng thái cuối. An toàn để gọi trực tiếp trong test."""
+    """Run a job to completion; return the final status. Safe to call directly in tests."""
     with Session(engine_factory()) as session:
         job = session.get(ProblemGenerationJob, job_id)
         if job is None or job.status not in ("queued",):

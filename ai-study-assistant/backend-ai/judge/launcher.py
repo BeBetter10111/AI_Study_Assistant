@@ -1,12 +1,12 @@
-"""Launcher nhỏ: spawn từng lần chạy, chờ bằng ``wait4`` và trả rusage — chạy như một TIẾN TRÌNH RIÊNG.
+"""Small launcher: spawns each run, waits with ``wait4`` and returns rusage — runs as its own SEPARATE PROCESS.
 
-Vì sao cần: Linux ghi nhận ``ru_maxrss`` của tiến trình con TỐI THIỂU bằng RSS của tiến trình cha tại thời điểm
-fork (mm được sao chép rồi mới exec). Nếu judge server (~50 MB) hay pytest (hàng trăm MB) fork trực tiếp, bộ nhớ
-đo được của bài nộp bị cộng "ảo" chừng đó — báo MLE oan. Launcher này được khởi động bằng ``python -I -S`` (RSS ~10
-MB, thấp hơn mức nền của chính một chương trình Python), nên số đo phản ánh đúng bài nộp.
+Why it is needed: Linux records a child process's ``ru_maxrss`` as AT LEAST the parent's RSS at the time of
+the fork (the mm is copied before exec). If the judge server (~50 MB) or pytest (hundreds of MB) forks directly, the measured memory
+of the submission gets that much "phantom" added — reporting an unfair MLE. This launcher is started with ``python -I -S`` (RSS ~10
+MB, below the baseline of a Python program itself), so the measurement reflects the submission accurately.
 
-Tự chứa (không import ``judge``) vì ``-I`` bỏ thư mục script khỏi ``sys.path``.
-Vào: JSON trên stdin ``{"jobs": [...], "time_limit_ms": int, "stop_on_failure": bool}``. Ra: JSON trên stdout.
+Self-contained (does not import ``judge``) because ``-I`` removes the script directory from ``sys.path``.
+In: JSON on stdin ``{"jobs": [...], "time_limit_ms": int, "stop_on_failure": bool}``. Out: JSON on stdout.
 """
 import json
 import os

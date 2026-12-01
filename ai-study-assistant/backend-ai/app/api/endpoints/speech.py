@@ -35,23 +35,23 @@ async def _read_audio(file: UploadFile) -> bytes:
     data = await file.read(limit + 1)
     if len(data) > limit:
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                            detail=f"File âm thanh quá lớn (tối đa {settings.stt_max_audio_mb} MB).")
+                            detail=f"Audio file too large (max {settings.stt_max_audio_mb} MB).")
     if not data or not _looks_like_audio(data[:16]):
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                            detail="Định dạng âm thanh không được hỗ trợ (dùng wav, mp3, ogg, webm, m4a hoặc flac).")
+                            detail="Unsupported audio format (use wav, mp3, ogg, webm, m4a or flac).")
     return data
 
 
 def _check_language(language: Optional[str]) -> Optional[str]:
     lang = (language or "auto").lower()
     if lang not in _LANG_OK:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Ngôn ngữ không hỗ trợ: {language}.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsupported language: {language}.")
     return lang
 
 
 def _transcribe_guarded(audio: bytes, language: str) -> transcriber.Transcript:
     if not _STT_SLOTS.acquire(timeout=2.0):
-        raise too_busy("Hệ thống đang xử lý nhiều bản ghi. Vui lòng thử lại sau vài giây.")
+        raise too_busy("The system is processing many recordings. Please try again in a few seconds.")
     try:
         return transcriber.transcribe_audio(audio, language)
     finally:
@@ -70,7 +70,7 @@ async def _run_stt(audio: bytes, language: str) -> transcriber.Transcript:
     except Exception as exc:  # noqa: BLE001 - corrupt audio, decoder errors...
         logger.warning("Transcription failed: %s", exc)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail="Không đọc được bản ghi âm. Hãy thử ghi lại.") from exc
+                            detail="Couldn't read the recording. Please try recording again.") from exc
 
 
 def _grammar(text: str, language: str):

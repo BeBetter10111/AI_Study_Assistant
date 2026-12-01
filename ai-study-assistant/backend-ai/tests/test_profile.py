@@ -1,4 +1,4 @@
-"""Hồ sơ cá nhân (GET/PATCH /me) và đổi mật khẩu khi đang đăng nhập."""
+"""Personal profile (GET/PATCH /me) and changing the password while logged in."""
 import pytest
 
 from app.api.security.rate_limiter import limiter

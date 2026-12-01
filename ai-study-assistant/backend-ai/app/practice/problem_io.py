@@ -1,17 +1,17 @@
-"""Nhập đề vào ngân hàng bài: kiểm tra định dạng, sinh đáp án BẰNG CÁCH CHẠY LỜI GIẢI MẪU trong sandbox, lưu DB.
+"""Import problems into the problem bank: validate the format, generate answers BY RUNNING THE REFERENCE SOLUTION in the sandbox, save to the DB.
 
-Dùng chung cho đề viết tay (``scripts/seed_problems.py``, file JSON trong ``problems/``) và đề do pipeline
-multi-agent sinh ra (``app.practice.authoring``). Đáp án kỳ vọng luôn đến từ việc chạy lời giải mẫu, nên đề và
-test không bao giờ lệch nhau; nếu file có sẵn ``expected`` thì nó được dùng để KIỂM TRA lời giải mẫu.
+Shared by handwritten problems (``scripts/seed_problems.py``, JSON files in ``problems/``) and problems produced by the
+multi-agent pipeline (``app.practice.authoring``). The expected answer always comes from running the reference solution, so the statement and
+the tests never drift apart; if the file already has ``expected`` it is used to CHECK the reference solution.
 
-Định dạng file JSON (xem ``problems/README.md``)::
+JSON file format (see ``problems/README.md``)::
 
     {"slug", "title", "difficulty": "easy|medium|hard", "topics": [...], "time_limit_ms", "memory_mb",
      "checker": "tokens", "statement_md", "input_format", "output_format", "constraints_md",
-     "reference_solution": "...", "generator": "def generate(rng, size): ... (tuỳ chọn)",
+     "reference_solution": "...", "generator": "def generate(rng, size): ... (optional)",
      "tests": [{"input": "...", "tag": "sample|basic|edge|min|max|large|random", "is_sample": bool,
-                "expected": "(tuỳ chọn)"}],
-     "random_tests": [{"size": 1000, "count": 2, "tag": "large"}]   (tuỳ chọn, cần generator)}
+                "expected": "(optional)"}],
+     "random_tests": [{"size": 1000, "count": 2, "tag": "large"}]   (optional, needs a generator)}
 """
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ MAX_TEST_INPUT_CHARS = 2 * 1024 * 1024
 
 
 class ProblemSpecError(ValueError):
-    """Đề không hợp lệ (thiếu trường, lời giải mẫu lỗi, test trùng...)."""
+    """Invalid problem (missing field, broken reference solution, duplicate tests...)."""
 
 
 @dataclass
@@ -108,7 +108,7 @@ def _generated_inputs(judge, spec: Dict, memory_mb: int) -> List[Dict]:
 
 
 def materialize(judge, spec: Dict, *, min_tests: int = MIN_TESTS, max_tests: int = MAX_TESTS) -> Materialized:
-    """Chạy lời giải mẫu trên mọi input => đáp án. Ném ``ProblemSpecError`` nếu có gì sai."""
+    """Run the reference solution on every input => answers. Raises ``ProblemSpecError`` if anything is wrong."""
     validate_spec(spec)
     time_limit_ms = int(spec.get("time_limit_ms", 1000))
     memory_mb = int(spec.get("memory_mb", 256))
@@ -161,7 +161,7 @@ def materialize(judge, spec: Dict, *, min_tests: int = MIN_TESTS, max_tests: int
 
 def save_problem(session: Session, spec: Dict, materialized: Materialized, *, status: str, source: str,
                  created_by=None, review: Optional[Dict] = None) -> Problem:
-    """Tạo hoặc cập nhật (theo slug) đề + toàn bộ test. Caller commit."""
+    """Create or update (by slug) a problem + all its tests. The caller commits."""
     problem = session.execute(select(Problem).where(Problem.slug == spec["slug"])).scalar_one_or_none()
     if problem is None:
         problem = Problem(slug=spec["slug"], created_by=created_by)

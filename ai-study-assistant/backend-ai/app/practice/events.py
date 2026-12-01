@@ -1,7 +1,7 @@
-"""Sự kiện realtime (verdict, thưởng, huy hiệu) qua Redis pub/sub -> WebSocket.
+"""Realtime events (verdict, reward, badges) via Redis pub/sub -> WebSocket.
 
-Worker publish (sync), API subscribe (async) và đẩy xuống trình duyệt. Redis lỗi thì chỉ mất "realtime":
-frontend vẫn có polling ``GET /api/practice/submissions/{id}`` làm dự phòng, và kết quả nằm trong DB.
+The worker publishes (sync), the API subscribes (async) and pushes to the browser. If Redis fails only "realtime" is lost:
+the frontend still polls ``GET /api/practice/submissions/{id}`` as a fallback, and the result is in the DB.
 """
 from __future__ import annotations
 

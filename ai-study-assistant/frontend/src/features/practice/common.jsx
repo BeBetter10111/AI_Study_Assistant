@@ -19,7 +19,7 @@ export function VerdictBadge({ verdict, label }) {
 const hoursLeft = (seconds) => {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  return h > 0 ? `${h} giờ ${m} phút` : `${m} phút`;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
 };
 
 export function StatsBar({ stats, compact = false }) {
@@ -31,22 +31,22 @@ export function StatsBar({ stats, compact = false }) {
       <div className={`stat stat--streak${streak.today_done ? " is-lit" : ""}`}>
         <Icon name="flame" size={22} />
         <div>
-          <div className="stat-value">{streak.current} ngày</div>
+          <div className="stat-value">{streak.current} days</div>
           <div className="stat-label">
             {streak.today_done
-              ? "Đã giữ chuỗi hôm nay"
+              ? "Streak kept today"
               : atRisk
-                ? `Giải 1 bài trong ${hoursLeft(streak.seconds_left_today)} để giữ chuỗi`
-                : "Giải 1 bài để bắt đầu chuỗi"}
+                ? `Solve 1 problem within ${hoursLeft(streak.seconds_left_today)} to keep your streak`
+                : "Solve 1 problem to start a streak"}
           </div>
         </div>
       </div>
       {level && (
-        <div className="stat stat--level" title="Trợ lý AI điều chỉnh trình độ theo kết quả: giải gọn bài đúng sức thì lên, bế tắc thì xuống">
+        <div className="stat stat--level" title="The AI assistant adjusts your level based on results: cleanly solving problems at your level moves you up, getting stuck moves you down">
           <Icon name="sparkle" size={22} />
           <div>
             <div className="stat-value">{level.label}</div>
-            <div className="stat-label">Trình độ do AI đánh giá</div>
+            <div className="stat-label">AI-assessed level</div>
           </div>
         </div>
       )}
@@ -54,9 +54,9 @@ export function StatsBar({ stats, compact = false }) {
         <div className="stat">
           <Icon name="check" size={22} />
           <div>
-            <div className="stat-value">{solved.total} bài</div>
+            <div className="stat-value">{solved.total} problems</div>
             <div className="stat-label">
-              {solved.easy} dễ · {solved.medium} TB · {solved.hard} khó
+              {solved.easy} easy · {solved.medium} med · {solved.hard} hard
             </div>
           </div>
         </div>

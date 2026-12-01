@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -38,16 +39,21 @@ class User(Base):
     role            = Column(String(50),  nullable=False, default="Staff")
     created_at      = Column(DateTime(timezone=True), server_default=func.now())
     password_changed_at = Column(DateTime(timezone=True), nullable=True)
+    # School grade 1–12 (Vietnamese GDPT). NULL = adult learner. Any value turns on child mode in chat:
+    # age-appropriate prompts + input/output safety checks (app/kids). Grades 1–5 = primary school (cấp 1).
+    grade_level     = Column(SmallInteger, nullable=True)
+    # Textbook series the learner's school uses (app.kids.library.SERIES); NULL = any series of their grade.
+    textbook_series = Column(String(32), nullable=True)
 
     documents = relationship("Document", back_populates="owner")
     quiz_attempts = relationship("QuizAttempt", back_populates="user")
 
 
 class PasswordResetToken(Base):
-    """Mã xác nhận đặt lại mật khẩu (UUID gửi qua email).
+    """Password-reset confirmation code (UUID sent by email).
 
-    Chỉ lưu SHA-256 của mã, không lưu mã gốc: lộ DB cũng không dùng được mã.
-    Mỗi mã dùng một lần, hết hạn sau PASSWORD_RESET_EXPIRE_MINUTES.
+    Only the SHA-256 of the code is stored, not the code itself: a leaked DB cannot be used to reuse a code.
+    Each code is single-use and expires after PASSWORD_RESET_EXPIRE_MINUTES.
     """
 
     __tablename__ = "password_reset_tokens"
@@ -64,10 +70,10 @@ class PasswordResetToken(Base):
 
 
 class UserRLState(Base):
-    """Trạng thái RL bền vững theo user — thay thế dict in-memory.
+    """Persistent per-user RL state — replaces the in-memory dict.
 
-    Mỗi user có đúng một row, được upsert sau mỗi lần submit quiz.
-    Đây là ground truth; Redis là cache nhanh phía trên.
+    Each user has exactly one row, upserted after every quiz submission.
+    This is the ground truth; Redis is the fast cache on top.
     """
 
     __tablename__ = "user_rl_states"
@@ -76,6 +82,8 @@ class UserRLState(Base):
     difficulty_index = Column(Integer, default=0, nullable=False)
     # Reward history (list of floats) stored as JSON text
     reward_history_json = Column(Text, default="[]", nullable=False)
+    # Answers given since the level last changed (school learners move on a window: app.rl.agent.next_index_kid)
+    answers_at_level = Column(Integer, default=0, server_default="0", nullable=False)
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -96,6 +104,11 @@ class Document(Base):
     # (counted as 0 bytes when calculating the total).
     size_bytes = Column(BigInteger, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # Shared textbook library (app/kids/library.py): uploaded by an admin, readable by every learner of the grade.
+    is_library = Column(Boolean, nullable=False, default=False, server_default="false")
+    grade_level = Column(SmallInteger, nullable=True)
+    subject = Column(String(32), nullable=True)
+    textbook_series = Column(String(32), nullable=True)
 
     owner = relationship("User", back_populates="documents")
     quiz_attempts = relationship("QuizAttempt", back_populates="document")
@@ -118,7 +131,7 @@ class QuizAttempt(Base):
 
 
 class Conversation(Base):
-    """Một cuộc trò chuyện hỏi đáp. Chỉ hiện trong danh sách khi đã có ít nhất một tin nhắn."""
+    """A Q&A conversation. Only shown in the list once it has at least one message."""
 
     __tablename__ = "conversations"
 
@@ -244,7 +257,7 @@ class HintRequest(Base):
 
 
 class UserProblemSolve(Base):
-    """Lần AC ĐẦU TIÊN của user cho một bài — khoá chính kép bảo đảm thưởng đúng một lần."""
+    """A user's FIRST AC on a problem — the composite primary key guarantees the reward is given exactly once."""
 
     __tablename__ = "user_problem_solves"
 
@@ -267,8 +280,8 @@ class UserStreak(Base):
 
 
 class UserPracticeLevel(Base):
-    """Trình độ luyện code do RL điều chỉnh (tách khỏi ``UserRLState`` của quiz: hai kỹ năng khác nhau,
-    cùng một chính sách ``app.rl.agent.next_index``)."""
+    """Coding level adjusted by RL (separate from the quiz ``UserRLState``: two different skills,
+    same policy ``app.rl.agent.next_index``)."""
 
     __tablename__ = "user_practice_levels"
 
@@ -335,3 +348,82 @@ class KGEdge(Base):
     relation = Column(String(128), nullable=False, default="related_to")
     weight = Column(Float, nullable=False, default=1.0)
     chunk_index = Column(Integer)
+
+
+class Exam(Base):
+    """Exam generated from a syllabus (student exam-prep mode). The answer key stays on the server."""
+
+    __tablename__ = "exams"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    title = Column(String(200), nullable=False, default="")
+    syllabus = Column(Text, nullable=False, default="")
+    num_questions = Column(Integer, nullable=False, default=0)
+    duration_min = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExamQuestion(Base):
+    __tablename__ = "exam_questions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exam_id = Column(UUID(as_uuid=True), ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    idx = Column(Integer, nullable=False)
+    topic = Column(String(255), nullable=False, default="")
+    question = Column(Text, nullable=False)
+    options_json = Column(Text, nullable=False, default="[]")
+    correct_index = Column(Integer, nullable=False)
+    explanation = Column(Text, nullable=False, default="")
+
+
+class ExamAttempt(Base):
+    __tablename__ = "exam_attempts"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exam_id = Column(UUID(as_uuid=True), ForeignKey("exams.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    answers_json = Column(Text, nullable=False, default="[]")
+    correct = Column(Integer, nullable=False, default=0)
+    total = Column(Integer, nullable=False, default=0)
+    score = Column(Float, nullable=False, default=0.0)          # percent 0..100
+    per_topic_json = Column(Text, nullable=False, default="{}")  # {topic: {"correct": c, "total": n}}
+    duration_s = Column(Float, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class QuestionBankItem(Base):
+    """Lecturer question bank: MCQ / short answer / essay with answer key and grading rubric."""
+
+    __tablename__ = "question_bank_items"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    topic = Column(String(255), nullable=False, default="")
+    qtype = Column(String(16), nullable=False, default="mcq")          # mcq | short_answer | essay
+    difficulty = Column(String(8), nullable=False, default="medium")   # easy | medium | hard
+    question = Column(Text, nullable=False)
+    options_json = Column(Text, nullable=True)
+    correct_index = Column(Integer, nullable=True)
+    answer_key = Column(Text, nullable=False, default="")
+    rubric_json = Column(Text, nullable=True)
+    explanation = Column(Text, nullable=False, default="")
+    source_ref = Column(String(255), nullable=True)
+    status = Column(String(16), nullable=False, default="draft")       # draft | approved
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExamPaper(Base):
+    """A composed exam paper (snapshot of bank items so later edits do not change an issued paper)."""
+
+    __tablename__ = "exam_papers"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(200), nullable=False, default="")
+    snapshot_json = Column(Text, nullable=False, default="{}")
+    total_points = Column(Float, nullable=False, default=0.0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

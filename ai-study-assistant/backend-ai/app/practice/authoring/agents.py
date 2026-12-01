@@ -1,6 +1,6 @@
-"""Các agent LLM của pipeline soạn đề. Mỗi agent = một vai trò + prompt + schema đầu ra (JSON có cấu trúc).
+"""The LLM agents of the problem-authoring pipeline. Each agent = a role + prompt + output schema (structured JSON).
 
-``StructuredLLM`` được tiêm vào (mặc định ``llm_engine.generate_structured_output``) để test thay bằng agent giả.
+``StructuredLLM`` is injected (default ``llm_engine.generate_structured_output``) so tests can swap in a fake agent.
 """
 from __future__ import annotations
 
@@ -107,7 +107,7 @@ class AuthorAgent(Agent):
             "You are an experienced competitive-programming problem setter for a university coding club.\n"
             f"Write ONE original practice problem about: {topic}.\nDifficulty: {difficulty} — "
             f"{DIFFICULTY_GUIDE[difficulty]}\n{IO_RULES}\n"
-            "Write title and all text fields in Vietnamese. statement_md: a short story or context and the precise "
+            "Write title and all text fields in English. statement_md: a short story or context and the precise "
             "task (Markdown, no solution hints). input_format / output_format: exact line-by-line description. "
             "constraints_md: explicit numeric bounds for every value. Provide 1-2 samples whose outputs you have "
             "computed carefully by hand. Do NOT reuse these existing titles: " + avoid,
@@ -158,7 +158,7 @@ class TestDesignerAgent(Agent):
 
 
 class IndependentSolverAgent(Agent):
-    """Giải độc lập CHỈ từ đề bài (không thấy lời giải mẫu) — bản đối chứng để phát hiện lời giải mẫu sai."""
+    """Solve independently from the problem statement ONLY (without seeing the reference solution) — a cross-check to catch a wrong reference solution."""
 
     role = "independent_solver"
     temperature = 0.5
@@ -199,7 +199,7 @@ class ReviewerAgent(Agent):
         return self.ask(
             "You review a practice problem before it is shown to club members. Check: is the statement clear "
             "and unambiguous, are input/output formats and constraints complete, does the requested difficulty "
-            "match the intended approach, is the Vietnamese natural? List concrete issues. approve=true only if "
+            "match the intended approach, is the English natural? List concrete issues. approve=true only if "
             "members could solve it without asking questions.\n\n"
             f"REQUESTED DIFFICULTY: {difficulty}\nINTENDED APPROACH: {approach}\n"
             f"TEST SUMMARY: {_dump(test_summary)}\n\nPROBLEM:\n{_dump(draft)}",

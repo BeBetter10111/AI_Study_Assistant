@@ -86,7 +86,7 @@ def _uuid(value: str, what: str = "id") -> uuid.UUID:
     try:
         return uuid.UUID(value)
     except (ValueError, TypeError, AttributeError):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{what} không hợp lệ.") from None
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid {what}.") from None
 
 
 async def _owned_exam(db: AsyncSession, exam_id: str, user: User) -> Exam:
@@ -94,7 +94,7 @@ async def _owned_exam(db: AsyncSession, exam_id: str, user: User) -> Exam:
         select(Exam).where(Exam.id == _uuid(exam_id, "exam_id"), Exam.owner_id == user.id)
     )).scalar_one_or_none()
     if exam is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy đề thi.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Exam not found.")
     return exam
 
 
@@ -147,7 +147,7 @@ async def generate_exam(
     """Generate an exam from a syllabus: topics are parsed, questions are allocated evenly and generated per topic."""
     topics = logic.parse_syllabus(payload.syllabus, settings.exam_max_topics)
     if not topics:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Đề cương không có chủ đề hợp lệ.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="The syllabus has no valid topics.")
     total = min(payload.num_questions, settings.exam_max_questions)
     document_uuid = None
     if payload.document_id:
@@ -156,11 +156,11 @@ async def generate_exam(
             select(Document.id).where(Document.id == document_uuid, Document.owner_id == current_user.id)
         )).first()
         if owned is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy tài liệu.")
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
     count = (await db.execute(select(func.count(Exam.id)).where(Exam.owner_id == current_user.id))).scalar_one()
     if count >= settings.max_exams_per_user:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bạn đã đạt số đề thi tối đa. Hãy xoá bớt đề cũ.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You have reached the maximum number of exams. Please delete some old ones.")
 
     owner_id = str(current_user.id)
     generated: List[Dict[str, Any]] = []
@@ -193,7 +193,7 @@ async def generate_exam(
         )
 
     exam = Exam(owner_id=current_user.id, document_id=document_uuid,
-                title=(payload.title.strip() or f"Đề thi {topics[0]}")[:200], syllabus=payload.syllabus,
+                title=(payload.title.strip() or f"Exam: {topics[0]}")[:200], syllabus=payload.syllabus,
                 num_questions=len(generated), duration_min=payload.duration_min)
     db.add(exam)
     await db.flush()
@@ -252,7 +252,7 @@ async def weak_topics_report(
         "topics": rows,
         "weak_topics": weak,
         "recommendations": [
-            {"topic": t, "action": "quiz", "message": f"Ôn lại '{t}': tạo quiz luyện tập theo chủ đề này."} for t in weak
+            {"topic": t, "action": "quiz", "message": f"Review '{t}': create a practice quiz on this topic."} for t in weak
         ],
     }
 
@@ -280,11 +280,11 @@ async def submit_exam(
     for a in payload.answers:
         q = by_index.get(a.index)
         if q is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Câu hỏi {a.index} không tồn tại.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Question {a.index} does not exist.")
         if a.index in answers:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Câu hỏi {a.index} bị gửi trùng.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Question {a.index} was submitted more than once.")
         if a.choice is not None and a.choice >= len(json.loads(q.options_json or "[]")):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Đáp án của câu {a.index} không hợp lệ.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"The answer to question {a.index} is invalid.")
         answers[a.index] = a.choice
 
     graded = logic.grade_attempt(

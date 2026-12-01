@@ -20,13 +20,13 @@ async def get_db():
 
 
 class InvalidToken(Exception):
-    """Token không hợp lệ / hết hạn / đã bị thu hồi."""
+    """Invalid, expired or revoked token."""
 
 
 async def user_from_token(token: str, db: AsyncSession) -> User:
-    """Giải mã JWT truy cập và trả về User; ném ``InvalidToken`` nếu không dùng được.
+    """Decode the access JWT and return the User; raise ``InvalidToken`` if it is unusable.
 
-    Dùng chung cho HTTP (``get_current_user``) và WebSocket (token gửi trong message đầu tiên).
+    Shared by HTTP (``get_current_user``) and WebSocket (token sent in the first message).
     """
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
@@ -69,7 +69,7 @@ async def get_current_user(
     token: str = Depends(oauth2_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Giải mã JWT (do /api/auth/login cấp) và trả về User tương ứng."""
+    """Decode the JWT (issued by /api/auth/login) and return the matching User."""
     try:
         return await user_from_token(token, db)
     except InvalidToken as exc:
@@ -88,7 +88,7 @@ def is_admin(user: User) -> bool:
 
 
 async def require_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Chỉ quản trị viên (role Admin). Không có endpoint công khai nào tự nâng quyền: dùng scripts/set_role.py."""
+    """Administrators only (Admin role). No public endpoint elevates a role: use scripts/set_role.py."""
     if not is_admin(current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
     return current_user

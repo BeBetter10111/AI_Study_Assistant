@@ -13,6 +13,7 @@ from app.api.dependencies import get_current_user, get_db
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.conversation_store import DEFAULT_TITLE, parse_uuid, purge_stale_empty
+from app.kids.library import readable_document_clause
 from app.models.models import ChatMessage, Conversation, Document, User
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ async def _owned(db: AsyncSession, conversation_id: str, user: User) -> Conversa
 async def list_conversations(
     request: Request, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
 ):
-    """Mới nhất trước. Hội thoại chưa có tin nhắn nào (vừa tạo, chưa gửi) được ẩn đi."""
+    """Newest first. Conversations with no messages yet (just created, nothing sent) are hidden."""
     has_messages = exists().where(ChatMessage.conversation_id == Conversation.id)
     rows = (await db.execute(
         select(Conversation)
@@ -110,7 +111,8 @@ async def create_conversation(
         owned = None
         if doc_uuid is not None:
             owned = (await db.execute(
-                select(Document.id).where(Document.id == doc_uuid, Document.owner_id == current_user.id)
+                # Own document, or a library textbook of the learner's grade.
+                select(Document.id).where(Document.id == doc_uuid, readable_document_clause(current_user))
             )).first()
         if owned is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")

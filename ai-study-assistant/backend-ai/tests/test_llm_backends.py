@@ -184,9 +184,9 @@ async def test_quiz_generate_returns_502_when_llm_fails(app_client, auth_headers
 
 
 def test_vllm_backend_still_works_after_lazy_import_refactor(monkeypatch):
-    """Đường vLLM (môi trường chạy thật) không được hỏng khi dời import vào
-    trong hàm: giả lập CUDA khả dụng + vLLM/Outlines giả rồi kiểm tra cả
-    sinh text lẫn structured output.
+    """The vLLM path (the real runtime environment) must not break when the imports are moved
+    inside the function: simulate CUDA being available + a fake vLLM/Outlines, then check both
+    text generation and structured output.
     """
     import sys
     import types

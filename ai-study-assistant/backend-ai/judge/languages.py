@@ -1,13 +1,13 @@
-"""Danh mục ngôn ngữ judge hỗ trợ.
+"""Catalogue of languages the judge supports.
 
-Thêm ngôn ngữ = thêm một ``LanguageSpec``. Ví dụ Java (chưa bật — chỉ thêm khi thật sự cần, và phải cài JDK
-vào ``Dockerfile.judge`` + bind-mount thư mục JDK trong ``runner.NsjailRunner``)::
+Adding a language = adding a ``LanguageSpec``. Example: Java (not enabled — add only when really needed, and the JDK must be installed
+in ``Dockerfile.judge`` + the JDK directory bind-mounted in ``runner.NsjailRunner``)::
 
     "java": LanguageSpec(
         name="java", source_name="Main.java",
         compile_cmd=["/usr/bin/javac", "-encoding", "UTF-8", "Main.java"],
         run_cmd=["/usr/bin/java", "-Xss64m", "-XX:+UseSerialGC", "Main"],
-        # JVM tự dự trữ nhiều bộ nhớ ảo: giới hạn bằng -Xmx thay vì RLIMIT_AS.
+        # The JVM reserves a lot of virtual memory itself: limit with -Xmx instead of RLIMIT_AS.
     ),
 """
 from __future__ import annotations
@@ -28,14 +28,14 @@ class CompileCheck:
 
 
 def _python_compile_check(source: str) -> CompileCheck:
-    """Bắt lỗi cú pháp KHÔNG cần chạy code: ``compile()`` chỉ parse + sinh bytecode, không thực thi gì.
+    """Catch syntax errors WITHOUT running the code: ``compile()`` only parses + generates bytecode, executing nothing.
 
-    Nhờ vậy lỗi biên dịch (CE) được báo ngay, kèm số dòng, mà không tốn một lần khởi động sandbox.
+    This way a compile error (CE) is reported immediately, with the line number, without the cost of starting a sandbox.
     """
     try:
         compile(source, "main.py", "exec", dont_inherit=True)
     except SyntaxError as exc:  # includes IndentationError / TabError
-        where = f"dòng {exc.lineno}" if exc.lineno else "không rõ dòng"
+        where = f"line {exc.lineno}" if exc.lineno else "unknown line"
         return CompileCheck(False, f"{type(exc).__name__}: {exc.msg} ({where})", exc.lineno)
     except (ValueError, MemoryError, RecursionError) as exc:  # NUL bytes, absurdly nested expressions
         return CompileCheck(False, f"{type(exc).__name__}: {exc}")
@@ -73,7 +73,7 @@ def get_language(name: str) -> LanguageSpec:
 
 
 def local_run_cmd(spec: LanguageSpec) -> List[str]:
-    """Lệnh chạy cho runner ``subprocess`` (dev/test): dùng interpreter hiện tại thay vì đường dẫn trong sandbox."""
+    """Run command for the ``subprocess`` runner (dev/test): uses the current interpreter instead of the path inside the sandbox."""
     if spec.name == "python":
         return [sys.executable, *spec.run_cmd[1:]]
     return list(spec.run_cmd)

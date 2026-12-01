@@ -1,16 +1,16 @@
-"""Động lực học tập: streak + huy hiệu — luật tất định, idempotent.
+"""Study motivation: streak + badges — deterministic, idempotent rules.
 
-Luật:
-* Chỉ lần AC ĐẦU TIÊN của một bài mới được ghi nhận (``user_problem_solves``, khoá chính kép => không trùng
-  khi Celery chạy lại task); nộp lại bài đã giải không tính thêm.
-* Bài bị đánh dấu không phải tự làm (``Submission.flagged``) và đề nháp không được tính.
-* Streak tính theo ngày giờ Việt Nam: ngày nào có ít nhất một bài giải MỚI thì ngày đó được tính.
-  Bỏ một ngày => streak về 1 ở lần giải kế tiếp. Không cần cron chốt ngày: streak "hiện tại" được suy ra
-  lúc đọc (ngày hoạt động cuối < hôm qua => streak đã đứt).
-* Huy hiệu cho các mốc (bài đầu tiên, 10/25/50 bài, bài khó, tự lực không gợi ý, chuỗi 3/7/14/30 ngày...).
+Rules:
+* Only the FIRST AC on a problem is recorded (``user_problem_solves``, composite primary key => no duplicates
+  when Celery reruns the task); resubmitting a solved problem earns nothing more.
+* Submissions flagged as not self-written (``Submission.flagged``) and draft problems do not count.
+* Streaks are counted by Vietnam-time day: a day counts if at least one NEW problem is solved that day.
+  Skip a day => the streak goes back to 1 on the next solve. No cron is needed to close the day: the "current" streak is derived
+  at read time (last active day < yesterday => the streak is broken).
+* Badges for milestones (first problem, 10/25/50 problems, hard problem, self-reliance without hints, 3/7/14/30-day streaks...).
 
-Việc dùng gợi ý không bị "phạt điểm" ở đây: nó được tính vào reward của RL (``app.practice.level``), tức là
-ảnh hưởng tới việc hệ thống tăng độ khó cho bạn — đúng ý nghĩa sư phạm hơn một con số xu.
+Using hints is not "penalised" here: it is factored into the RL reward (``app.practice.level``), meaning it
+affects whether the system raises the difficulty for you — which is pedagogically more meaningful than a coin count.
 """
 from __future__ import annotations
 
@@ -38,18 +38,18 @@ logger = logging.getLogger(__name__)
 STREAK_MILESTONES = (3, 7, 14, 30)
 
 BADGES: Dict[str, Dict[str, str]] = {
-    "first_solve": {"name": "Bài đầu tiên", "description": "Giải đúng bài đầu tiên.", "icon": "spark"},
-    "solve_10": {"name": "Thập toàn", "description": "Giải đúng 10 bài.", "icon": "medal"},
-    "solve_25": {"name": "Chăm chỉ", "description": "Giải đúng 25 bài.", "icon": "medal"},
-    "solve_50": {"name": "Cao thủ", "description": "Giải đúng 50 bài.", "icon": "crown"},
-    "hard_1": {"name": "Leo núi", "description": "Giải đúng một bài khó.", "icon": "mountain"},
-    "no_hint_5": {"name": "Tự lực", "description": "Giải 5 bài không mở gợi ý nào.", "icon": "bolt"},
-    "first_try_5": {"name": "Chuẩn từ đầu", "description": "5 bài đúng ngay lần nộp đầu tiên.", "icon": "target"},
-    "persistent": {"name": "Kiên trì", "description": "Giải đúng một bài sau ít nhất 5 lần nộp sai.", "icon": "heart"},
-    "streak_3": {"name": "Khởi động", "description": "Giữ chuỗi 3 ngày.", "icon": "flame"},
-    "streak_7": {"name": "Một tuần", "description": "Giữ chuỗi 7 ngày.", "icon": "flame"},
-    "streak_14": {"name": "Hai tuần", "description": "Giữ chuỗi 14 ngày.", "icon": "flame"},
-    "streak_30": {"name": "Một tháng", "description": "Giữ chuỗi 30 ngày.", "icon": "flame"},
+    "first_solve": {"name": "First problem", "description": "Solve your first problem.", "icon": "spark"},
+    "solve_10": {"name": "Perfect ten", "description": "Solve 10 problems.", "icon": "medal"},
+    "solve_25": {"name": "Diligent", "description": "Solve 25 problems.", "icon": "medal"},
+    "solve_50": {"name": "Master", "description": "Solve 50 problems.", "icon": "crown"},
+    "hard_1": {"name": "Mountaineer", "description": "Solve a hard problem.", "icon": "mountain"},
+    "no_hint_5": {"name": "Self-reliant", "description": "Solve 5 problems without opening any hints.", "icon": "bolt"},
+    "first_try_5": {"name": "Right the first time", "description": "5 problems correct on the first submission.", "icon": "target"},
+    "persistent": {"name": "Persistent", "description": "Solve a problem after at least 5 wrong submissions.", "icon": "heart"},
+    "streak_3": {"name": "Warm-up", "description": "Keep a 3-day streak.", "icon": "flame"},
+    "streak_7": {"name": "One week", "description": "Keep a 7-day streak.", "icon": "flame"},
+    "streak_14": {"name": "Two weeks", "description": "Keep a 14-day streak.", "icon": "flame"},
+    "streak_30": {"name": "One month", "description": "Keep a 30-day streak.", "icon": "flame"},
 }
 
 
@@ -58,7 +58,7 @@ BADGES: Dict[str, Dict[str, str]] = {
 # ------------------------------------------------------------------------------------------------------------
 
 def next_streak(current: int, longest: int, last: Optional[date], today: date) -> Tuple[int, int, bool]:
-    """(current mới, longest mới, có tăng/khởi động lại streak hôm nay không)."""
+    """(new current, new longest, whether the streak was incremented/restarted today)."""
     if last == today:
         return current, longest, False
     if last is not None and last == today - timedelta(days=1):
@@ -108,7 +108,7 @@ def _hints_used(session: Session, user_id, problem_id) -> int:
 
 
 def award_for_accepted(session: Session, submission: Submission, problem: Problem) -> Dict:
-    """Gọi trong transaction của worker SAU KHI verdict là AC. Caller commit."""
+    """Called inside the worker's transaction AFTER the verdict is AC. The caller commits."""
     user_id = submission.user_id
     reward: Dict = {"first_solve": False, "streak": None, "badges": []}
     if submission.flagged:
@@ -180,7 +180,7 @@ def award_for_accepted(session: Session, submission: Submission, problem: Proble
 
 
 def _first_try_solves(session: Session, user_id) -> int:
-    """Số bài mà lần nộp đầu tiên (không tính lỗi hệ thống) đã AC."""
+    """Number of problems whose first submission (not counting system errors) was AC."""
     rows = session.execute(
         select(Submission.problem_id, Submission.verdict, Submission.created_at)
         .join(UserProblemSolve, (UserProblemSolve.problem_id == Submission.problem_id)

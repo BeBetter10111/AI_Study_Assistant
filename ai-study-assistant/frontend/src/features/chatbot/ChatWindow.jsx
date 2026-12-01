@@ -81,8 +81,9 @@ export default function ChatWindow({
 
   const handleStop = () => abortRef.current?.abort();
 
-  const handleSend = async () => {
-    const question = input.trim();
+  // `preset`: a quick reply (e.g. "Gợi ý tiếp" under a homework hint); otherwise the text box is sent.
+  const handleSend = async (preset) => {
+    const question = (typeof preset === "string" ? preset : input).trim();
     if (!question || isLoading) return;
 
     const history = buildHistory();
@@ -110,7 +111,7 @@ export default function ChatWindow({
 
     const userMessage = { role: "user", content: question };
     setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+    if (typeof preset !== "string") setInput(""); // a quick reply keeps whatever is being typed
     setIsLoading(true);
     setError(saveWarning);
     setSteps([]);
@@ -232,6 +233,15 @@ export default function ChatWindow({
                     <button type="button" className="msg-action" onClick={() => speak(message.ttsText, index)}>
                       {speakingIndex === index ? "Stop reading" : "Listen to pronunciation"}
                     </button>
+                  )}
+                  {message.intent === "homework_hint" && index === messages.length - 1 && !isLoading && (
+                    // Homework coach: the learner asks for the next hint or answers in the text box.
+                    <div className="msg-extra">
+                      <button type="button" className="msg-action" onClick={() => handleSend("Gợi ý tiếp")}>
+                        💡 Gợi ý tiếp
+                      </button>{" "}
+                      <span>hoặc gõ câu trả lời của bạn vào ô bên dưới ✏️</span>
+                    </div>
                   )}
                   {message.toolUsed && <p className="msg-extra">Tool used: {message.toolUsed}</p>}
                   {message.partial && <p className="msg-extra">The answer is incomplete (stopped or interrupted).</p>}

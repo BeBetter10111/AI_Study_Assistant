@@ -12,7 +12,18 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
-from app.api.endpoints import auth, chat, conversations, documents, practice, practice_admin, quiz
+from app.api.endpoints import (
+    auth,
+    chat,
+    conversations,
+    documents,
+    exams,
+    lecturer,
+    practice,
+    practice_admin,
+    quiz,
+    speech,
+)
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core import conversation_store
@@ -63,14 +74,14 @@ ALLOWED_ORIGINS = _expand_local_origins(
 
 
 class UnhandledErrorMiddleware:
-    """Biến exception chưa được xử lý thành JSON 500 *nằm bên trong* CORS.
+    """Turn an unhandled exception into a JSON 500 that sits *inside* CORS.
 
-    Starlette đặt ServerErrorMiddleware ở lớp NGOÀI CÙNG, bên ngoài
-    CORSMiddleware, nên một lỗi 500 bất ngờ (DB/Redis lỗi, bug...) được trả về
-    KHÔNG có header Access-Control-Allow-Origin. Trình duyệt chặn response đó
-    và axios chỉ thấy "Network Error" — che mất lỗi thật. Middleware này bắt lỗi
-    ở lớp trong để CORS vẫn gắn header, giúp frontend đọc được 500 và backend
-    log đầy đủ traceback.
+    Starlette places ServerErrorMiddleware at the OUTERMOST layer, outside
+    CORSMiddleware, so an unexpected 500 error (DB/Redis failure, bug...) is returned
+    WITHOUT an Access-Control-Allow-Origin header. The browser blocks that response
+    and axios only sees "Network Error" — hiding the real error. This middleware catches the error
+    in the inner layer so CORS still attaches the header, letting the frontend read the 500 and the backend
+    log the full traceback.
     """
 
     def __init__(self, app):
@@ -165,8 +176,8 @@ app.state.limiter = limiter
 
 
 def _retry_after_seconds(exc: RateLimitExceeded) -> int | None:
-    """Độ dài cửa sổ giới hạn (giây). slowapi KHÔNG có thuộc tính ``retry_after``
-    (code cũ dùng getattr nên header Retry-After không bao giờ được gửi)."""
+    """Length of the rate-limit window (seconds). slowapi has NO ``retry_after`` attribute
+    (the old code used getattr, so the Retry-After header was never sent)."""
     try:
         return int(exc.limit.limit.get_expiry())
     except Exception:  # noqa: BLE001 - Do not let a secondary error break the 429 response.
@@ -193,6 +204,13 @@ app.add_middleware(
     path="/api/documents/upload",
     max_body_bytes=documents.MAX_UPLOAD_SIZE_BYTES + 1024 * 1024,  # +1 MB for multipart overhead.
 )
+# Audio uploads for speaking practice are small; reject oversized bodies before Starlette spools them to disk.
+for _speech_path in ("/api/speech/transcribe", "/api/speech/practice"):
+    app.add_middleware(
+        UploadSizeLimitMiddleware,
+        path=_speech_path,
+        max_body_bytes=settings.stt_max_audio_mb * 1024 * 1024 + 1024 * 1024,
+    )
 app.add_middleware(UnhandledErrorMiddleware)
 
 # CORS — explicit allow-list instead of wildcard "*".
@@ -209,6 +227,9 @@ app.include_router(documents.router, prefix="/api/documents", tags=["documents"]
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(conversations.router, prefix="/api/conversations", tags=["conversations"])
 app.include_router(quiz.router, prefix="/api/quiz", tags=["quiz"])
+app.include_router(exams.router, prefix="/api/exams", tags=["exams"])
+app.include_router(lecturer.router, prefix="/api/lecturer", tags=["lecturer"])
+app.include_router(speech.router, prefix="/api/speech", tags=["speech"])
 app.include_router(practice.router, prefix="/api/practice", tags=["practice"])
 app.include_router(practice_admin.router, prefix="/api/practice/admin", tags=["practice-admin"])
 

@@ -1,4 +1,4 @@
-"""aiter_blocking / run_with_heartbeat: đóng generator khi dừng sớm, heartbeat khi chờ lâu."""
+"""aiter_blocking / run_with_heartbeat: close the generator on early stop, heartbeat on a long wait."""
 import asyncio
 import threading
 import time
@@ -7,7 +7,7 @@ from app.core.streaming import HEARTBEAT, Done, aiter_blocking, run_with_heartbe
 
 
 async def _wait_closed(src, timeout=3.0):
-    """Chờ không chặn event loop (callback đóng generator chạy ngay trên loop)."""
+    """Waiting doesn't block the event loop (the generator-closing callback runs right on the loop)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if src.closed.is_set():
@@ -17,7 +17,7 @@ async def _wait_closed(src, timeout=3.0):
 
 
 class _Source:
-    """Generator đồng bộ giả lập luồng LLM: ghi lại việc nó có bị close() hay không."""
+    """A synchronous generator simulating the LLM stream: records whether it gets close()d."""
 
     def __init__(self, items, delay=0.0, boom_after=None):
         self.items, self.delay, self.boom_after = items, delay, boom_after

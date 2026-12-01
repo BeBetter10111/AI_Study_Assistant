@@ -41,38 +41,74 @@ _STOP = frozenset(
 )
 
 # "X is a/an Y", "X causes Y", "X thuộc về Y", "X gây ra Y", ...
+# The subject is anchored at the START of a sentence: matching anywhere turned clause fragments such as
+# "If all functions occurring in expression e" or "Note that there" into concepts.
+_SUBJ = r"^(?P<s>[^\W\d_][^,;:()\[\]{}]{0,60}?)"
 _REL_PATTERNS: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(
-        r"(?P<s>[A-ZÀ-Ỹ][\wÀ-ỹ\- ]{1,60}?)\s+(?:is|are|was|were)\s+(?:a|an|the)\s+"
-        r"(?P<o>[A-Za-zÀ-ỹ][\wÀ-ỹ\- ]{1,60})",
-        re.UNICODE,
+        _SUBJ + r"\s+(?:is|are|was|were)\s+(?:a|an|the|one)\s+(?:(?:kind|type|form|sort)\s+of\s+)?(?P<o>.+)$",
+        re.IGNORECASE | re.UNICODE,
     ), "is_a"),
     (re.compile(
-        r"(?P<s>[A-ZÀ-Ỹ][\wÀ-ỹ\- ]{1,60}?)\s+(?:causes?|leads?\s+to|results?\s+in)\s+"
-        r"(?P<o>[A-Za-zÀ-ỹ][\wÀ-ỹ\- ]{1,60})",
+        _SUBJ + r"\s+(?:causes?|caused|leads?\s+to|led\s+to|results?\s+in)\s+(?P<o>.+)$",
         re.IGNORECASE | re.UNICODE,
     ), "causes"),
     (re.compile(
-        r"(?P<s>[A-ZÀ-Ỹ][\wÀ-ỹ\- ]{1,60}?)\s+(?:includes?|contains?|consists?\s+of)\s+"
-        r"(?P<o>[A-Za-zÀ-ỹ][\wÀ-ỹ\- ]{1,60})",
+        _SUBJ + r"\s+(?:includes?|contains?|consists?\s+of|comprises?)\s+(?P<o>.+)$",
         re.IGNORECASE | re.UNICODE,
     ), "includes"),
     (re.compile(
-        r"(?P<s>[\wÀ-ỹ][\wÀ-ỹ\- ]{1,60}?)\s+(?:là một|là một loại|là)\s+"
-        r"(?P<o>[\wÀ-ỹ][\wÀ-ỹ\- ]{1,60})",
+        _SUBJ + r"\s+(?:là một loại|là một|là)\s+(?P<o>.+)$",
         re.IGNORECASE | re.UNICODE,
     ), "is_a"),
     (re.compile(
-        r"(?P<s>[\wÀ-ỹ][\wÀ-ỹ\- ]{1,60}?)\s+(?:gây ra|dẫn đến|làm cho)\s+"
-        r"(?P<o>[\wÀ-ỹ][\wÀ-ỹ\- ]{1,60})",
+        _SUBJ + r"\s+(?:gây ra|dẫn đến|làm cho)\s+(?P<o>.+)$",
         re.IGNORECASE | re.UNICODE,
     ), "causes"),
     (re.compile(
-        r"(?P<s>[\wÀ-ỹ][\wÀ-ỹ\- ]{1,60}?)\s+(?:thuộc về|nằm trong|liên quan đến|liên quan tới)\s+"
-        r"(?P<o>[\wÀ-ỹ][\wÀ-ỹ\- ]{1,60})",
+        _SUBJ + r"\s+(?:thuộc về|nằm trong|liên quan đến|liên quan tới)\s+(?P<o>.+)$",
         re.IGNORECASE | re.UNICODE,
     ), "related_to"),
 ]
+
+# Sentence splitting; "-\n" joins words hyphenated across PDF lines ("complex-\nity").
+_SENT_SPLIT = re.compile(r"(?<=[.!?;])\s+|\n\s*\n|\n(?=[A-ZÀ-Ỹ•\-*\d])", re.UNICODE)
+# The object ends at the first clause boundary (relative pronoun, conjunction, preposition, verb, punctuation).
+_OBJECT_END = re.compile(
+    r"[,;:.!?()\[\]{}\"]|\s(?:which|that|who|whom|whose|where|when|if|because|since|while|whereas|and|or|but|so|"
+    r"to|for|with|by|in|on|at|from|as|than|such|into|is|are|was|were|be|been|will|can|could|should|would|may|"
+    r"might|must|has|have|had|does|do|did|not|using|used|ở|trong|của|và|hoặc|nhưng|khi|nếu|vì|để|với|cho|là|"
+    r"được|bởi|mà|thì)\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_LEADING_DET = re.compile(
+    r"^(?:the|a|an|this|that|these|those|its|their|our|your|his|her|một|các|những|cái)\s+", re.IGNORECASE
+)
+# A concept never starts with a discourse word / pronoun ...
+_BAD_LEAD = frozenset(
+    """
+    if there here this these those that it its they them we you he she i thus so but however also note now then
+    because since where which who whom whose what when while although though such another other one each every
+    some any many most all both either neither only even let consider suppose assume given hence therefore
+    furthermore moreover finally first second third next same always never usually often sometimes generally
+    exactly simply just
+    nếu khi thì đây đó này kia nó họ chúng bạn tuy nhưng vì do cũng
+    """.split()
+)
+# ... nor ends with a function word (a truncated clause), ...
+_BAD_TAIL = _STOP | frozenset(
+    "which that who whom whose where when if because since while so but than such very more most also there "
+    "one ones may might can could should would must always never usually often exactly".split()
+)
+# ... nor consists only of generic nouns.
+_GENERIC = frozenset(
+    """
+    result results example examples way ways thing things case cases part parts number numbers following
+    problem problems issue issues lot kind sort point points note fact idea one ones time times other others
+    section chapter page figure table important
+    """.split()
+)
+MINDMAP_MAX_NODES = 40
 
 _ALLOWED_RELATIONS = frozenset({
     "is_a", "causes", "includes", "related_to", "part_of", "defines", "contrasts_with", "uses",
@@ -85,18 +121,38 @@ def _norm_name(name: str) -> str:
 
 def _clean_entity(raw: str, max_len: int = 80) -> str:
     text = re.sub(r"\s+", " ", (raw or "").strip(" .,:;\"'()[]{}"))
+    text = _LEADING_DET.sub("", text).strip()
     if len(text) > max_len:
         text = text[:max_len].rsplit(" ", 1)[0] or text[:max_len]
     return text.strip()
 
 
+def _clip_object(raw: str, max_words: int = 5) -> str:
+    """The noun phrase right after the verb: up to the first clause boundary, at most ``max_words`` words."""
+    text = " " + _LEADING_DET.sub("", (raw or "").strip())
+    m = _OBJECT_END.search(text)
+    if m:
+        text = text[:m.start()]
+    return " ".join(text.split()[:max_words])
+
+
 def _is_good_entity(name: str) -> bool:
-    tokens = _WORD_RE.findall(name)
-    if not tokens or len(tokens) > 8:
+    """A short noun phrase that reads as a concept — not a clause fragment like "If x" or "Note that there"."""
+    if len(name) < 2 or len(name) > 120 or name.endswith("-"):
         return False
-    if all(t.lower() in _STOP for t in tokens):
+    tokens = _WORD_RE.findall(_LEADING_DET.sub("", name.strip()))
+    if not tokens or len(tokens) > 6:
         return False
-    if len(name) < 2 or len(name) > 120:
+    low = [t.lower() for t in tokens]
+    if all(t in _STOP for t in low):
+        return False
+    if low[0] in _BAD_LEAD or low[0] in _STOP or low[-1] in _BAD_TAIL:
+        return False
+    if len(tokens[0]) == 1 and tokens[0].islower():          # "s which", "x is a ..."
+        return False
+    # Short upper-case names ("R", "C", "SQL") are real concepts; other content words need >= 3 letters.
+    content = [t for t in tokens if t.lower() not in _STOP and t.lower() not in _GENERIC]
+    if not any(len(t) >= 3 or t.isupper() for t in content):
         return False
     return True
 
@@ -162,16 +218,20 @@ def extract_heuristic(chunks: Sequence[Any]) -> ExtractedGraph:
         if getattr(chunk, "extra", {}).get("is_summary"):
             continue
         text = getattr(chunk, "content", None) or str(chunk)
-        for line in text.splitlines():
-            line = line.strip()
-            if len(line) < 8 or len(line) > 400:
+        text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)
+        for sentence in _SENT_SPLIT.split(text):
+            sentence = " ".join(sentence.split()).lstrip("•*-–0123456789. )")
+            if len(sentence) < 8 or len(sentence) > 400:
                 continue
             for pattern, relation in _REL_PATTERNS:
-                m = pattern.search(line)
+                m = pattern.search(sentence)
                 if not m:
                     continue
+                subject = m.group("s")
+                if len(_WORD_RE.findall(subject)) > 6:   # a long clause, not a concept name
+                    continue
                 tri = Triple(
-                    m.group("s"), relation, m.group("o"), chunk_index=idx,
+                    subject, relation, _clip_object(m.group("o")), chunk_index=idx,
                 ).normalised()
                 if tri is None:
                     continue
@@ -493,9 +553,32 @@ def facts_for_query(
         return []
 
 
-def mindmap_for_document(document_id: str, owner_id: str) -> Dict[str, Any]:
-    """Serialise the document graph for a mindmap UI: ``{nodes, edges, stats}``."""
-    empty = {"nodes": [], "edges": [], "stats": {"nodes": 0, "edges": 0}}
+def _rank_for_mindmap(
+    nodes: List[Dict[str, Any]], edges: List[Dict[str, Any]], max_nodes: int,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Keep a readable mindmap: drop clause-fragment nodes (graphs stored before the extractor was tightened),
+    keep the ``max_nodes`` most connected / most mentioned concepts, and drop nodes left without any edge."""
+    good = {n["id"] for n in nodes if _is_good_entity(n["name"])}
+    edges = [e for e in edges if e["source"] in good and e["target"] in good and e["source"] != e["target"]]
+    degree: Dict[str, int] = {}
+    for e in edges:
+        degree[e["source"]] = degree.get(e["source"], 0) + 1
+        degree[e["target"]] = degree.get(e["target"], 0) + 1
+    ranked = sorted(
+        (n for n in nodes if n["id"] in degree),
+        key=lambda n: (-degree[n["id"]], -len(n.get("chunk_indices") or []), n["name"].lower()),
+    )
+    keep = {n["id"] for n in ranked[:max_nodes]}
+    edges = [e for e in edges if e["source"] in keep and e["target"] in keep]
+    linked = {e["source"] for e in edges} | {e["target"] for e in edges}
+    return [n for n in ranked if n["id"] in linked], edges
+
+
+def mindmap_for_document(document_id: str, owner_id: str, max_nodes: int = MINDMAP_MAX_NODES) -> Dict[str, Any]:
+    """Serialise the document graph for a mindmap UI: ``{nodes, edges, stats}``.
+
+    ``stats`` counts what is shown; ``total_nodes`` / ``total_edges`` count what is stored."""
+    empty = {"nodes": [], "edges": [], "stats": {"nodes": 0, "edges": 0, "total_nodes": 0, "total_edges": 0}}
     if not owner_id or not document_id:
         return empty
     try:
@@ -513,7 +596,8 @@ def mindmap_for_document(document_id: str, owner_id: str) -> Dict[str, Any]:
             node_payload = [
                 {
                     "id": str(n.id),
-                    "name": n.name,
+                    # Graphs stored by the old extractor carry clause tails ("transformation that explicitly").
+                    "name": _clip_object(n.name, max_words=6) or n.name,
                     "type": n.type or "concept",
                     "chunk_indices": json.loads(n.chunk_indices or "[]"),
                 }
@@ -530,10 +614,14 @@ def mindmap_for_document(document_id: str, owner_id: str) -> Dict[str, Any]:
                 }
                 for e in edges
             ]
+            shown_nodes, shown_edges = _rank_for_mindmap(node_payload, edge_payload, max_nodes)
             return {
-                "nodes": node_payload,
-                "edges": edge_payload,
-                "stats": {"nodes": len(node_payload), "edges": len(edge_payload)},
+                "nodes": shown_nodes,
+                "edges": shown_edges,
+                "stats": {
+                    "nodes": len(shown_nodes), "edges": len(shown_edges),
+                    "total_nodes": len(node_payload), "total_edges": len(edge_payload),
+                },
             }
     except Exception as exc:  # noqa: BLE001
         logger.warning("mindmap_for_document failed: %s", exc)

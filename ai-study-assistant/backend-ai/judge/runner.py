@@ -1,16 +1,16 @@
-"""Chạy một chương trình với một bộ input, đo thời gian/bộ nhớ và phân loại kết quả thô.
+"""Run a program on a set of inputs, measure time/memory and classify the raw result.
 
-Hai runner, cùng giao diện ``Runner.run(...)``:
+Two runners with the same interface ``Runner.run(...)``:
 
-* ``NsjailRunner`` (môi trường thật, trong container ``judge``): mỗi lần chạy là một tiến trình trong namespace riêng
-  (PID, mount, network, user, IPC, UTS), root filesystem là tmpfs trống chỉ bind-mount READ-ONLY ``/usr`` + ``/lib*``
-  + thư mục code, không mạng (kể cả loopback), không ``/proc``, chạy bằng uid 99999, giới hạn CPU / bộ nhớ ảo /
-  kích thước file ghi ra / số tiến trình / số file mở.
-* ``SubprocessRunner`` (dev/test): chỉ có rlimit, KHÔNG cô lập filesystem/mạng => KHÔNG an toàn với code lạ.
-  Server judge từ chối dùng nó trừ khi đặt ``JUDGE_ALLOW_UNSAFE=true``.
+* ``NsjailRunner`` (the real environment, inside the ``judge`` container): each run is a process in its own namespaces
+  (PID, mount, network, user, IPC, UTS), the root filesystem is an empty tmpfs with only ``/usr`` + ``/lib*`` bind-mounted READ-ONLY
+  + the code directory, no network (not even loopback), no ``/proc``, running as uid 99999, with limits on CPU / virtual memory /
+  size of files written / number of processes / number of open files.
+* ``SubprocessRunner`` (dev/test): rlimit only, NO filesystem/network isolation => NOT safe for untrusted code.
+  The judge server refuses to use it unless ``JUDGE_ALLOW_UNSAFE=true`` is set.
 
-stdout/stderr được ghi vào FILE (không phải pipe): ``RLIMIT_FSIZE`` chặn chương trình in vô hạn (=> OLE) mà
-tiến trình judge không phải giữ hàng GB output trong RAM.
+stdout/stderr are written to a FILE (not a pipe): ``RLIMIT_FSIZE`` stops a program that prints forever (=> OLE) while
+the judge process does not have to hold gigabytes of output in RAM.
 """
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def classify(
     stderr_text: str,
     limits: Limits,
 ) -> str:
-    """Thứ tự ưu tiên: OLE > TLE > MLE > RE > OK (giống đa số online judge)."""
+    """Priority order: OLE > TLE > MLE > RE > OK (like most online judges)."""
     if sig == signal.SIGXFSZ or stdout_bytes > limits.output_limit_kb * 1024:
         return OLE
     if killed_by_wall or sig == signal.SIGXCPU or cpu_ms > limits.time_limit_ms:
@@ -113,9 +113,9 @@ def classify(
 
 
 class Runner:
-    """Base: chuẩn bị file IO, giao cho ``launcher.py`` (tiến trình nhỏ, riêng) spawn + đo, rồi phân loại.
+    """Base: prepare the IO files, hand over to ``launcher.py`` (a small, separate process) to spawn + measure, then classify.
 
-    Đo bằng launcher thay vì fork trực tiếp từ tiến trình này: xem docstring của ``judge/launcher.py``.
+    Measured by the launcher instead of forking directly from this process: see the docstring of ``judge/launcher.py``.
     """
 
     name = "base"
@@ -124,14 +124,14 @@ class Runner:
         raise NotImplementedError
 
     def rlimits(self, limits: Limits) -> Optional[Dict[str, int]]:
-        """rlimit do launcher đặt cho tiến trình con (None = runner tự lo, như nsjail)."""
+        """rlimits the launcher sets on the child process (None = the runner handles it itself, like nsjail)."""
         return None
 
     def cwd(self, code_dir: str) -> Optional[str]:
         return code_dir
 
     def interpret(self, log_path: str, sig: Optional[int], exit_code: Optional[int]):
-        """Hook cho runner bọc ngoài (nsjail) dịch mã thoát của chính nó => (sig, exit_code, killed, system_error)."""
+        """Hook for a wrapping runner (nsjail) to translate its own exit code => (sig, exit_code, killed, system_error)."""
         return sig, exit_code, False, None
 
     def run(self, cmd: Sequence[str], code_dir: str, stdin: bytes, limits: Limits) -> RunOutcome:
@@ -139,7 +139,7 @@ class Runner:
 
     def run_batch(self, cmd: Sequence[str], code_dir: str, stdins: List[bytes], limits: Limits,
                   stop_on_failure: bool = False) -> List[Optional[RunOutcome]]:
-        """Chạy cùng chương trình với nhiều input. Phần tử ``None`` = bị bỏ qua (``stop_on_failure``)."""
+        """Run the same program on several inputs. An element of ``None`` = skipped (``stop_on_failure``)."""
         batch_dir = tempfile.mkdtemp(prefix="io-", dir=os.path.dirname(code_dir))
         try:
             jobs, paths = [], []
@@ -212,7 +212,7 @@ class Runner:
 
 
 class SubprocessRunner(Runner):
-    """Chỉ rlimit — dùng cho test/dev. Không chặn đọc file hay mạng!"""
+    """rlimit only — for test/dev. Does not block file reads or network access!"""
 
     name = "subprocess"
 
@@ -311,7 +311,7 @@ MAX_TOTAL_INPUT_BYTES = 16 * 1024 * 1024
 
 
 class RequestError(ValueError):
-    """Yêu cầu không hợp lệ (quá lớn, ngôn ngữ lạ...) — server trả 400."""
+    """Invalid request (too large, unknown language...) — the server returns 400."""
 
 
 def _command_for(spec: LanguageSpec, runner: Runner) -> List[str]:
@@ -330,11 +330,11 @@ def execute(
     stop_on_first_failure: bool = False,
     work_dir: Optional[str] = None,
 ) -> Dict:
-    """Chạy ``source`` với từng ``tests[i]["input"]``.
+    """Run ``source`` on each ``tests[i]["input"]``.
 
-    Trả về ``{"compile": {"ok", "message", "line"}, "results": [{"id", "status", "stdout", ...}]}``.
-    Lỗi biên dịch => ``results`` rỗng. ``stop_on_first_failure`` => các test sau lần đầu khác OK bị bỏ qua
-    (dùng cho contest; luyện tập thì chạy hết để chẩn đoán).
+    Returns ``{"compile": {"ok", "message", "line"}, "results": [{"id", "status", "stdout", ...}]}``.
+    Compile error => ``results`` is empty. ``stop_on_first_failure`` => tests after the first non-OK one are skipped
+    (used for contests; practice runs everything for diagnosis).
     """
     try:
         spec = get_language(language)

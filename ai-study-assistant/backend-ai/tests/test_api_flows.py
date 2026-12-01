@@ -1,6 +1,6 @@
-"""Test tích hợp qua HTTP thật (httpx.AsyncClient + ASGITransport), DB SQLite
-trong bộ nhớ. Đây chính là các trường hợp biên đã từng gây lỗi thật trong
-quá trình phát triển — giữ lại làm regression test để không tái diễn.
+"""Integration tests over real HTTP (httpx.AsyncClient + ASGITransport), SQLite DB
+in memory. These are the edge cases that caused real bugs during
+development — kept as regression tests so they do not recur.
 """
 import uuid
 

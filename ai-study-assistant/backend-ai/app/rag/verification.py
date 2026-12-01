@@ -44,7 +44,7 @@ _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
 _ABSTAIN_RE = re.compile(
     r"(does not (?:contain|mention|provide|include|specify)|do not contain|no (?:relevant )?information|"
     r"not (?:mentioned|provided|found|covered|specified)|cannot (?:find|answer)|can't find|insufficient|"
-    r"không (?:có|đề cập|tìm thấy|đủ|nêu|cung cấp|được nhắc)|chưa (?:có|đề cập)|không thể trả lời)",
+    r"không (?:có|đề cập|tìm thấy|đủ|nêu|cung cấp|được nhắc)|chưa (?:có|đề cập|tìm thấy)|không thể trả lời)",
     re.IGNORECASE,
 )
 

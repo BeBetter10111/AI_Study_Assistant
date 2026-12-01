@@ -1,8 +1,8 @@
-"""Kiểm tra end-to-end ONNX INT8 trên model Transformer NHỎ ngẫu nhiên (không cần tải gì từ mạng).
+"""End-to-end ONNX INT8 check on a SMALL random Transformer model (nothing needs to be downloaded from the network).
 
-Chạy ĐỘC LẬP (không qua conftest vì conftest giả lập torch):  python tests/onnx_e2e_check.py <arch>
-với <arch> là "bert" (3 input, có token_type_ids) hoặc "distilbert" (2 input, như XLM-R/mpnet).
-In ra một dòng JSON kết quả; tests/test_onnx_quantization.py chạy file này trong subprocess.
+Runs STANDALONE (not through conftest because conftest stubs torch):  python tests/onnx_e2e_check.py <arch>
+where <arch> is "bert" (3 inputs, with token_type_ids) or "distilbert" (2 inputs, like XLM-R/mpnet).
+Prints one JSON result line; tests/test_onnx_quantization.py runs this file in a subprocess.
 """
 import json
 import sys

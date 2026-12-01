@@ -56,7 +56,7 @@ class CacheHit:
 
 
 class CacheSession:
-    """Một lượt hỏi: giữ embedding + khóa đã tính để lookup() rồi store() không phải tính lại."""
+    """One query turn: holds the embedding + key already computed so lookup() then store() don't recompute them."""
 
     def __init__(self, cache: "SemanticCache", embedding: np.ndarray, query: str, index_key: str):
         self._cache = cache
@@ -133,9 +133,14 @@ class SemanticCache:
 
     # ---- API ----------------------------------------------------------------------
     async def open(
-        self, owner_id: str, document_id: Optional[str], intent: str, top_k: int, query: str
+        self, owner_id: str, document_id: Optional[str], intent: str, top_k: int, query: str,
+        shared_owner: Optional[str] = None,
     ) -> Optional[CacheSession]:
-        """Chuẩn bị một lượt tra cứu. Trả None nếu cache tắt/không dùng được."""
+        """Prepare a lookup. Returns None if the cache is off/unusable.
+
+        ``shared_owner``: a second generation counter the answers also depend on (the shared textbook library for
+        school learners) — bumping it invalidates these entries too.
+        """
         if not self._available() or not query.strip():
             return None
         try:
@@ -143,12 +148,16 @@ class SemanticCache:
                 lambda: (_normalise(self._embed(query)), self._fingerprint())
             )
             generation = int(await self._redis().get(generation_key(owner_id)) or 0)
+            shared_generation = (
+                int(await self._redis().get(generation_key(shared_owner)) or 0) if shared_owner else 0
+            )
         except Exception as exc:  # noqa: BLE001 - The cache must NOT break chat.
             self._trip(exc)
             return None
-        scope = hashlib.sha1(
-            f"{document_id or '*'}|{intent}|{top_k}|{fingerprint}".encode("utf-8")
-        ).hexdigest()[:16]
+        raw_scope = f"{document_id or '*'}|{intent}|{top_k}|{fingerprint}"
+        if shared_owner:  # unchanged key for everyone else, so existing entries stay valid
+            raw_scope += f"|{shared_owner}:{shared_generation}"
+        scope = hashlib.sha1(raw_scope.encode("utf-8")).hexdigest()[:16]
         return CacheSession(self, embedding, query, f"{PREFIX}:idx:{owner_id}:{generation}:{scope}")
 
     async def _lookup(self, session: CacheSession) -> Optional[CacheHit]:
@@ -233,9 +242,9 @@ class SemanticCache:
         return f"{PREFIX}:e:{entry_id}"
 
     async def invalidate_owner(self, owner_id: str) -> None:
-        """Vô hiệu toàn bộ cache của một user (tăng generation; mục cũ tự hết hạn theo TTL).
+        """Invalidate all of a user's cache (bump the generation; old entries expire by TTL).
 
-        Cache tắt hoặc Redis đang lỗi (breaker) => không làm gì, để xóa tài liệu không phải chờ Redis.
+        Cache off or Redis failing (breaker) => do nothing, so deleting a document doesn't have to wait for Redis.
         """
         if not self._available():
             return
@@ -246,9 +255,9 @@ class SemanticCache:
 
 
 def invalidate_owner_sync(owner_id: str) -> None:
-    """Bản đồng bộ cho Celery worker: gọi sau khi tài liệu mới được nhúng xong.
+    """Synchronous version for the Celery worker: call it after a new document has been embedded.
 
-    Không bao giờ ném lỗi — nếu Redis không có thì cache cũng không hoạt động, và mục cũ tự hết hạn.
+    Never raises — if Redis is unavailable the cache is not active either, and old entries expire by themselves.
     """
     if not settings.semantic_cache_enabled or not owner_id:
         return

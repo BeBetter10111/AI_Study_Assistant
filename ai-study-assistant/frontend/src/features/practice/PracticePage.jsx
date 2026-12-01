@@ -6,16 +6,16 @@ import { DifficultyBadge, StatsBar } from "./common";
 import "./practice.css";
 
 const FILTERS = [
-  { key: "all", label: "Tất cả" },
-  { key: "easy", label: "Dễ" },
-  { key: "medium", label: "Trung bình" },
-  { key: "hard", label: "Khó" },
+  { key: "all", label: "All" },
+  { key: "easy", label: "Easy" },
+  { key: "medium", label: "Medium" },
+  { key: "hard", label: "Hard" },
 ];
 
 const STATUS_ICON = {
-  solved: { icon: "check", label: "Đã giải", cls: "is-solved" },
-  attempted: { icon: "clock", label: "Đang làm", cls: "is-attempted" },
-  new: { icon: "code", label: "Chưa làm", cls: "" },
+  solved: { icon: "check", label: "Solved", cls: "is-solved" },
+  attempted: { icon: "clock", label: "In progress", cls: "is-attempted" },
+  new: { icon: "code", label: "Not started", cls: "" },
 };
 
 export default function PracticePage({ stats, onOpenProblem }) {
@@ -31,7 +31,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
     let cancelled = false;
     listProblems()
       .then((res) => !cancelled && setProblems(res.data))
-      .catch((err) => !cancelled && setError(getErrorMessage(err, "Không tải được danh sách bài.")));
+      .catch((err) => !cancelled && setError(getErrorMessage(err, "Couldn't load the problem list.")));
     // The RL agent picks the next problem for the learner's current level.
     getLevel()
       .then((res) => !cancelled && setRecommended(res.data.recommended))
@@ -58,8 +58,8 @@ export default function PracticePage({ stats, onOpenProblem }) {
   return (
     <div className="page page--wide">
       <header className="page-head">
-        <h1 className="page-title">Phòng luyện code</h1>
-        <p className="page-sub">Nộp sai không sao: trợ lý chỉ ra chỗ sai, gợi ý từng bước (kèm tài liệu của bạn) và chọn bài tiếp theo vừa với trình độ.</p>
+        <h1 className="page-title">Practice room</h1>
+        <p className="page-sub">Wrong submissions are fine: the assistant points out the mistake, gives step-by-step hints (using your documents) and picks the next problem to match your level.</p>
       </header>
 
       <StatsBar stats={stats} />
@@ -69,8 +69,8 @@ export default function PracticePage({ stats, onOpenProblem }) {
           <Icon name="play" size={18} />
           <span className="next-up-text">
             <span className="next-up-label">
-              {next.reason === "in_progress" ? "Làm tiếp bài đang dở" : "Trợ lý gợi ý cho trình độ của bạn"}
-              {stats?.streak && !stats.streak.today_done ? " · giữ chuỗi hôm nay" : ""}
+              {next.reason === "in_progress" ? "Continue the problem in progress" : "Suggested by the assistant for your level"}
+              {stats?.streak && !stats.streak.today_done ? " · keep today's streak" : ""}
             </span>
             <span className="next-up-title">{next.title}</span>
           </span>
@@ -79,7 +79,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
       )}
 
       <div className="pr-toolbar">
-        <div className="segmented" role="group" aria-label="Lọc theo độ khó">
+        <div className="segmented" role="group" aria-label="Filter by difficulty">
           {FILTERS.map((f) => (
             <button key={f.key} type="button" aria-pressed={difficulty === f.key} onClick={() => setDifficulty(f.key)}>
               {f.label}
@@ -87,8 +87,8 @@ export default function PracticePage({ stats, onOpenProblem }) {
           ))}
         </div>
         {topics.length > 0 && (
-          <select className="input pr-select" value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Chủ đề">
-            <option value="">Mọi chủ đề</option>
+          <select className="input pr-select" value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Topic">
+            <option value="">All topics</option>
             {topics.map((t) => (
               <option key={t} value={t}>{t}</option>
             ))}
@@ -96,15 +96,15 @@ export default function PracticePage({ stats, onOpenProblem }) {
         )}
         <label className="pr-check">
           <input type="checkbox" checked={hideSolved} onChange={(e) => setHideSolved(e.target.checked)} />
-          Ẩn bài đã giải
+          Hide solved problems
         </label>
-        {problems && <span className="pr-count">{solvedCount}/{problems.length} đã giải</span>}
+        {problems && <span className="pr-count">{solvedCount}/{problems.length} solved</span>}
       </div>
 
       {error && <div className="note note--err">{error}</div>}
-      {!problems && !error && <p className="page-sub"><span className="spinner" /> Đang tải…</p>}
+      {!problems && !error && <p className="page-sub"><span className="spinner" /> Loading…</p>}
       {problems && problems.length === 0 && (
-        <div className="card card-pad"><p className="page-sub">Chưa có bài nào được xuất bản. Quay lại sau nhé!</p></div>
+        <div className="card card-pad"><p className="page-sub">No problems have been published yet. Check back later!</p></div>
       )}
 
       {visible.length > 0 && (
@@ -125,7 +125,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
                       </span>
                     )}
                   </span>
-                  <span className="problem-solvers" title="Số thành viên đã giải">{p.solvers} người giải</span>
+                  <span className="problem-solvers" title="Members who solved it">{p.solvers} solvers</span>
                   <DifficultyBadge value={p.difficulty} />
                 </button>
               </li>
@@ -133,7 +133,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
           })}
         </ul>
       )}
-      {problems && problems.length > 0 && visible.length === 0 && <p className="page-sub">Không có bài nào khớp bộ lọc.</p>}
+      {problems && problems.length > 0 && visible.length === 0 && <p className="page-sub">No problems match the filter.</p>}
     </div>
   );
 }

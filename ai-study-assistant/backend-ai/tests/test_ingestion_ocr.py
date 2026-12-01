@@ -1,8 +1,8 @@
-"""Test OCR fallback trong ingestion.py — dùng tesseract THẬT (không mock),
-vì đây đúng là phần dễ âm thầm hỏng nhất (đổi ngưỡng, đổi API pytesseract,
-thiếu binary tesseract-ocr trên máy CI/production) mà một bản mock sẽ
-không bao giờ bắt được. CI workflow (ci.yml) cài tesseract-ocr +
-tesseract-ocr-vie qua apt trước khi chạy bộ test này.
+"""Test the OCR fallback in ingestion.py — uses REAL tesseract (no mock),
+because this is exactly the part most likely to break silently (changed thresholds, changed pytesseract API,
+missing tesseract-ocr binary on the CI/production machine) which a mock would
+never catch. The CI workflow (ci.yml) installs tesseract-ocr +
+tesseract-ocr-vie via apt before running this test suite.
 """
 import docx
 import fitz
@@ -92,10 +92,10 @@ def test_pptx_slide_text_and_embedded_image_both_extracted(tmp_path):
 
 
 def test_ocr_failure_degrades_gracefully_without_crashing(tmp_path, monkeypatch):
-    """Nếu binary tesseract-ocr không có trên máy (thiếu cài đặt hệ điều
-    hành), pipeline không được crash toàn bộ document — chỉ trả về ít/không
-    có text OCR, để worker/tasks.py xử lý như "không trích xuất được nội
-    dung" (status=failed) thay vì lỗi 500 khó hiểu.
+    """If the tesseract-ocr binary is not on the machine (missing OS
+    install), the pipeline must not crash the whole document — it should return little/no
+    OCR text, so worker/tasks.py handles it as "could not extract any
+    content" (status=failed) instead of a confusing 500 error.
     """
     monkeypatch.setattr(pytesseract.pytesseract, "tesseract_cmd", "/nonexistent/tesseract")
 

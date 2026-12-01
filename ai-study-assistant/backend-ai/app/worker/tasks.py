@@ -38,7 +38,15 @@ def _update_document_status(document_id: str, status: str) -> None:
 
 
 @celery_app.task(name="task_process_document", bind=True, max_retries=3)
-def task_process_document(self, document_id: str, storage_path: str, mime_type: str, owner_id: str = ""):
+def task_process_document(
+    self, document_id: str, storage_path: str, mime_type: str, owner_id: str = "",
+    library_meta: dict | None = None,
+):
+    """Extract, chunk, embed and index one document.
+
+    ``library_meta`` ({"grade", "subject", "series"}) marks a shared textbook (app/kids/library.py): every chunk
+    gets the library payload and, when detected, the lesson ("Bài 12. ...") it belongs to.
+    """
     _update_document_status(document_id, "chunking")
 
     suffix = os.path.splitext(storage_path)[1]
@@ -53,6 +61,16 @@ def task_process_document(self, document_id: str, storage_path: str, mime_type: 
         chunks = ingestion.extract_and_chunk(tmp_path, mime_type)
         if not chunks:
             raise ValueError("No valid chunks created after processing the document.")
+
+        if library_meta:
+            from app.kids import library
+
+            chunks = library.tag_lessons(chunks)
+            payload = library.payload_for(
+                library_meta["grade"], library_meta["subject"], library_meta.get("series"),
+            )
+            for chunk in chunks:
+                chunk.extra.update(payload)
 
         # Pass owner_id so every Qdrant point carries the owner for access-control filtering.
         vector_store.upsert_chunks(chunks, document_id, owner_id=owner_id or None)
@@ -71,6 +89,10 @@ def task_process_document(self, document_id: str, storage_path: str, mime_type: 
             logger.warning("Knowledge-graph build skipped for %s: %s", document_id, kg_exc)
 
         invalidate_owner_sync(owner_id)
+        if library_meta:  # every learner of that grade may now get different answers
+            from app.kids.library import CACHE_OWNER
+
+            invalidate_owner_sync(CACHE_OWNER)
         _update_document_status(document_id, "embedded")
         logger.info(
             f"Document {document_id} processed successfully: {len(chunks)} chunks "

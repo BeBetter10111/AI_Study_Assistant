@@ -1,4 +1,4 @@
-"""Ngày theo giờ Việt Nam — streak chốt lúc 0h giờ VN, không phải 0h UTC."""
+"""Date in Vietnam time — streaks roll over at 00:00 Vietnam time, not 00:00 UTC."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone

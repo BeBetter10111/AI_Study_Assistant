@@ -142,7 +142,7 @@ def quantize_int8(src: Path, dst: Path, reduce_range: bool, quantize_gather: boo
         prepared = src.with_suffix(".pre.onnx")
         quant_pre_process(str(src), str(prepared), skip_symbolic_shape=True)
     except Exception as exc:  # noqa: BLE001
-        print(f"  (bỏ qua bước pre-process: {exc})")
+        print(f"  (skipping the pre-process step: {exc})")
         prepared = src
 
     # By default, quantize only MatMul/Gemm (attention + FFN layers), which determine performance.
@@ -289,9 +289,9 @@ def process(kind: str, name: str, out_root: Path, args) -> bool:
     fp32 = onnx_models.model_file(directory, "fp32")
     int8 = onnx_models.model_file(directory, "int8")
 
-    print("  Xuất ONNX fp32 …")
+    print("  Exporting ONNX fp32 …")
     export_fp32(model, tokenizer, kind, fp32, max_length, args.opset)
-    print("  Lượng tử hóa INT8 …")
+    print("  Quantising INT8 …")
     quantize_int8(fp32, int8, reduce_range=not args.no_reduce_range, quantize_gather=args.quantize_gather)
     tokenizer.save_pretrained(str(directory))
 
@@ -316,12 +316,12 @@ def process(kind: str, name: str, out_root: Path, args) -> bool:
     for key, value in report.items():
         print(f"  {key:>16}: {round(value, 4) if isinstance(value, float) else value}")
     speedup = report["ms_reference"] / max(report["ms_onnx"], 1e-9)
-    print(f"  → tốc độ ONNX INT8 so với PyTorch: x{speedup:.2f}")
+    print(f"  → ONNX INT8 speed vs PyTorch: x{speedup:.2f}")
     if not args.keep_fp32:
         fp32.unlink(missing_ok=True)
         data = fp32.with_name(fp32.name + ".data")
         data.unlink(missing_ok=True)
-    print(f"  {'ĐẠT' if ok else 'KHÔNG ĐẠT'} ngưỡng chất lượng.  Thư mục: {directory}")
+    print(f"  {'PASSED' if ok else 'FAILED'} the quality threshold.  Directory: {directory}")
     return ok
 
 
@@ -336,10 +336,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--opset", type=int, default=17)
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--no-reduce-range", action="store_true",
-                        help="Tắt reduce_range (chỉ nên tắt trên CPU có AVX512-VNNI/AMX).")
+                        help="Disable reduce_range (only advisable on CPUs with AVX512-VNNI/AMX).")
     parser.add_argument("--quantize-gather", action="store_true",
-                        help="Lượng tử hóa cả bảng embedding từ (giảm RAM, nhưng vector lệch nhiều hơn).")
-    parser.add_argument("--keep-fp32", action="store_true", help="Giữ file ONNX fp32 (nặng, ~1 GB cho mpnet).")
+                        help="Also quantise the word-embedding table (saves RAM, but vectors drift more).")
+    parser.add_argument("--keep-fp32", action="store_true", help="Keep the ONNX fp32 file (heavy, ~1 GB for mpnet).")
     parser.add_argument("--min-cosine", type=float, default=0.97)
     parser.add_argument("--min-spearman", type=float, default=0.85)
     parser.add_argument("--min-top1", type=float, default=0.66)
@@ -353,11 +353,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         results.append(process("reranker", args.reranker_model, out_root, args))
 
     if all(results):
-        print("\nXong. Khởi động lại backend để dùng bản INT8 (docker compose restart backend-ai celery-worker).")
-        print("Nên upload lại tài liệu để vector trong Qdrant cùng bản embedding với truy vấn.")
+        print("\nDone. Restart the backend to use the INT8 version (docker compose restart backend-ai celery-worker).")
+        print("You should re-upload documents so the vectors in Qdrant use the same embedding version as the queries.")
         return 0
-    print("\nCẢNH BÁO: có model không đạt ngưỡng chất lượng. KHÔNG nên dùng bản INT8 đó "
-          "(xóa thư mục ở trên hoặc đặt RAG_ONNX_ENABLED=false).", file=sys.stderr)
+    print("\nWARNING: some model failed the quality threshold. Do NOT use that INT8 version "
+          "(delete the directory above or set RAG_ONNX_ENABLED=false).", file=sys.stderr)
     return 2
 
 

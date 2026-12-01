@@ -1,11 +1,11 @@
-"""Giới hạn số việc nặng chạy ĐỒNG THỜI (khác với rate limit: không đếm theo thời gian mà đếm số đang chạy).
+"""Limit how many heavy jobs run CONCURRENTLY (unlike a rate limit: it counts how many are running, not how many per unit of time).
 
-Vì sao cần: mỗi luồng sinh câu trả lời (stream) giữ một thread của pool (mặc định 40) gần như suốt thời gian
-model đang nghĩ. Chỉ cần vài chục câu hỏi cùng lúc là pool cạn và MỌI endpoint — kể cả đăng nhập — bị treo.
-Rate limit "30/phút" không cứu được vì nó cho phép xếp hàng hàng chục câu cùng lúc.
+Why it is needed: each answer-generating stream holds one thread of the pool (40 by default) for almost the whole time
+the model is thinking. A few dozen simultaneous questions are enough to exhaust the pool and hang EVERY endpoint — login included.
+A "30/minute" rate limit does not help because it still lets dozens of questions queue up at once.
 
-Bộ đếm nằm trong tiến trình (không dùng Redis): bảo vệ đúng thứ cần bảo vệ là thread pool CỦA TIẾN TRÌNH này,
-không thêm độ trễ hay điểm lỗi. Chạy nhiều worker uvicorn thì giới hạn là theo từng worker.
+The counter lives in-process (no Redis): it protects exactly what needs protecting, THIS process's thread pool,
+without adding latency or a point of failure. With several uvicorn workers the limit applies per worker.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from app.config import settings
 
 
 class Lease:
-    """Một "chỗ" đã giữ. ``release()`` an toàn khi gọi nhiều lần."""
+    """A held "slot". ``release()`` is safe to call multiple times."""
 
     __slots__ = ("_on_release", "_released")
 
@@ -85,13 +85,13 @@ class ConcurrencyGate:
 
 
 class SlotTimeout(Exception):
-    """Chờ lượt quá lâu."""
+    """Waited too long for a turn."""
 
 
 class AsyncSlots:
-    """Semaphore bất đồng bộ có giới hạn đọc từ settings và thời gian chờ tối đa.
+    """Async semaphore whose limit is read from settings, with a maximum wait time.
 
-    Semaphore gắn với event loop nên được tạo lại khi loop hoặc giới hạn đổi (vd. giữa các test).
+    A semaphore is bound to the event loop, so it is recreated when the loop or the limit changes (e.g. between tests).
     """
 
     def __init__(self, limit_fn: Callable[[], int]):
@@ -138,7 +138,7 @@ gate = ConcurrencyGate()
 
 @contextmanager
 def user_request(key: str) -> Iterator[None]:
-    """Giữ một chỗ "yêu cầu đang chạy" của user trong khối ``with``; hết chỗ => 429."""
+    """Hold one of the user's "running request" slots inside the ``with`` block; no slot left => 429."""
     lease = gate.try_acquire_user(key)
     if lease is None:
         raise too_busy(USER_BUSY)
@@ -150,7 +150,7 @@ def user_request(key: str) -> Iterator[None]:
 
 @contextmanager
 def llm_slot() -> Iterator[None]:
-    """Giữ một chỗ gọi LLM toàn hệ thống trong khối ``with``; hết chỗ => 429 "đang bận"."""
+    """Hold one system-wide LLM-call slot inside the ``with`` block; no slot left => 429 "busy"."""
     lease = gate.try_acquire_llm()
     if lease is None:
         raise too_busy(LLM_BUSY)

@@ -1,7 +1,7 @@
-"""Luồng chấm một bài nộp (chạy trong Celery worker ``practice``, session đồng bộ).
+"""The flow for judging a submission (runs in the Celery ``practice`` worker, synchronous session).
 
-queued -> running -> judge (sandbox) -> so đáp án -> chẩn đoán (+ phản ví dụ) -> thưởng nếu AC -> done
-Mỗi bước chuyển trạng thái được publish qua Redis để trình duyệt cập nhật ngay.
+queued -> running -> judge (sandbox) -> compare answers -> diagnose (+ counterexample) -> reward if AC -> done
+Every state transition is published through Redis so the browser updates immediately.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ OUTPUT_PREVIEW = 2000
 
 
 def visible_results(grading: Grading, tests: List[JudgeCase]) -> List[Dict]:
-    """Kết quả từng test cho người học: test mẫu thấy đủ input/đáp án/output; test ẩn chỉ thấy trạng thái + loại test."""
+    """Per-test results for the learner: sample tests show the full input/answer/output; hidden tests show only the status + test type."""
     by_idx = {t.idx: t for t in tests}
     rows = []
     for outcome in grading.tests:
@@ -52,7 +52,7 @@ def summary_event(sub: Submission) -> Dict:
 
 
 def _sample_counterexample(grading: Grading, tests: List[JudgeCase]) -> Optional[Dict]:
-    """Nếu đã sai ngay ở test mẫu thì test mẫu đó chính là phản ví dụ (người học vốn đã thấy nó)."""
+    """If it already fails on a sample test, that sample test is the counterexample (the learner has already seen it)."""
     by_idx = {t.idx: t for t in tests}
     for outcome in grading.tests:
         if outcome.is_sample and outcome.verdict in (WA, RE):
@@ -91,8 +91,8 @@ def judge_submission(session: Session, submission_id, judge: JudgeClient, publis
             session.commit()
             raise
         sub.status, sub.verdict, sub.total = "error", SE, len(tests)
-        sub.diagnosis_json = json.dumps({"category": "system", "headline": "Hệ thống chấm đang gặp sự cố. "
-                                         "Bài nộp này không bị tính, hãy thử lại sau."}, ensure_ascii=False)
+        sub.diagnosis_json = json.dumps({"category": "system", "headline": "The judging system is having a problem. "
+                                         "This submission doesn't count; please try again later."}, ensure_ascii=False)
         sub.finished_at = datetime.now(timezone.utc)
         session.commit()
         publish(sub.user_id, summary_event(sub))

@@ -74,20 +74,20 @@ def _installed_vllm_version() -> Optional[str]:
 
 
 class LLMUnavailableError(RuntimeError):
-    """LLM không trả lời được; ``str(exc)`` là thông báo thân thiện cho người dùng.
+    """The LLM could not answer; ``str(exc)`` is a user-friendly message.
 
-    Tách riêng với ``generate_rag_response`` (vốn trả lỗi dưới dạng chuỗi để API cũ không đổi) để
-    những nơi cần biết "đây có phải câu trả lời thật không" — như semantic cache — phân biệt được.
+    Kept separate from ``generate_rag_response`` (which returns errors as strings so the old API is unchanged) so that
+    places that need to know "is this a real answer?" — like the semantic cache — can tell the difference.
     """
 
 
 class LLMEngineManager:
     """
-    Quản lý mô hình LLM chính, có 2 backend chọn bằng LLM_BACKEND:
-      - "vllm": vLLM engine trên GPU NVIDIA (môi trường chạy thật, 4 GPU A16),
-        ép cấu trúc đầu ra bằng Outlines cho Tool Calling (Quiz / Flashcard).
-      - "ollama": gọi Ollama qua HTTP — dùng cho máy dev không có GPU NVIDIA
-        (vLLM không chạy được trên GPU tích hợp AMD / Windows).
+    Manages the main LLM, with 2 backends selected via LLM_BACKEND:
+      - "vllm": vLLM engine on NVIDIA GPUs (the real deployment environment, 4 A16 GPUs),
+        forcing the output structure with Outlines for Tool Calling (Quiz).
+      - "ollama": calls Ollama over HTTP — used on dev machines without an NVIDIA GPU
+        (vLLM cannot run on AMD integrated GPUs / Windows).
     """
 
     def __init__(self):
@@ -206,14 +206,14 @@ class LLMEngineManager:
         return response.json()["message"]["content"]
 
     def stream_rag_response(self, prompt, system_prompt, temperature=0.2, max_tokens=512):
-        """Yield ``{"token": str}`` liên tục, kết thúc bằng ``{"done": True, ...}``.
+        """Yield ``{"token": str}`` continuously, ending with ``{"done": True, ...}``.
 
-        Lỗi xảy ra TRƯỚC khi có token nào được yield thành ``{"error": "<thông báo>"}`` (kèm return) để
-        tầng trên báo lỗi đúng nghĩa thay vì coi thông báo lỗi là câu trả lời. Lỗi giữa chừng (đã stream
-        dở) được ném lại.
+        An error that happens BEFORE any token is yielded becomes ``{"error": "<message>"}`` (followed by a return) so that
+        the upper layer can report a real error instead of treating the error message as the answer. A mid-stream error (already streamed
+        partially) is re-raised.
 
-        Generator này giữ kết nối HTTP tới Ollama; hãy ``close()`` nó khi dừng sớm (xem
-        ``app.core.streaming.aiter_blocking``) để Ollama ngừng sinh.
+        This generator holds the HTTP connection to Ollama; ``close()`` it when stopping early (see
+        ``app.core.streaming.aiter_blocking``) so Ollama stops generating.
         """
         if self.backend != "ollama":
             try:
@@ -288,7 +288,7 @@ class LLMEngineManager:
         temperature: float = 0.2,
         max_tokens: int = 512
     ) -> str:
-        """Như ``generate_rag_response_strict`` nhưng lỗi được trả về dưới dạng chuỗi thân thiện."""
+        """Like ``generate_rag_response_strict`` but errors are returned as a friendly string."""
         try:
             return self.generate_rag_response_strict(prompt, system_prompt, temperature, max_tokens)
         except LLMUnavailableError as exc:
@@ -301,7 +301,7 @@ class LLMEngineManager:
         temperature: float = 0.2,
         max_tokens: int = 512
     ) -> str:
-        """Sinh câu trả lời; ném ``LLMUnavailableError`` (có thông báo thân thiện) nếu thất bại."""
+        """Generate the answer; raise ``LLMUnavailableError`` (with a friendly message) on failure."""
         if self.backend == "ollama":
             try:
                 messages = [
@@ -339,17 +339,17 @@ class LLMEngineManager:
         temperature: float = 0.1
     ) -> Dict[str, Any]:
         """
-        Thực thi Tool Calling: Ép 100% LLM trả về đúng định dạng JSON theo Pydantic Schema.
-        vLLM: dùng Outlines. Ollama: truyền JSON schema vào tham số `format`,
-        rồi validate lại bằng Pydantic (model nhỏ vẫn có thể sinh sai nội dung).
+        Execute Tool Calling: force the LLM to return 100% valid JSON per the Pydantic Schema.
+        vLLM: uses Outlines. Ollama: passes the JSON schema in the `format` parameter,
+        then re-validates with Pydantic (small models can still generate wrong content).
         
-        :param prompt: Prompt mô tả câu hỏi / bài kiểm tra cần sinh
-        :param schema_class: Lớp Pydantic định nghĩa JSON Schema (Quiz Schema, Flashcard Schema)
+        :param prompt: Prompt describing the question / test to generate
+        :param schema_class: Pydantic class defining the JSON Schema (e.g. Quiz Schema)
         """
         if self.backend == "ollama":
             schema = schema_class.model_json_schema()
             grounded_prompt = (
-                f"{prompt}\n\nChỉ trả về JSON hợp lệ đúng theo schema sau:\n"
+                f"{prompt}\n\nReturn only valid JSON that matches this schema:\n"
                 f"{json.dumps(schema, ensure_ascii=False)}"
             )
             try:

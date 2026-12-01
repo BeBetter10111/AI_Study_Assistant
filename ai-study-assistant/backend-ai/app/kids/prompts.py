@@ -1,0 +1,151 @@
+"""Grade-aware system prompts and fixed replies for child mode.
+
+The adult prompts in ``app.api.endpoints.chat`` assume a reader who can handle long, dense answers. A 6-year-old
+cannot, so the style rules below change with the grade band (Vietnamese GDPT 2018):
+
+* grades 1–2 (6–7 years old): very short sentences, one idea, everyday examples;
+* grades 3–5 (8–10): short sentences, at most a few numbered steps;
+* grades 6–9 (lower secondary): clear and concise, textbook terms explained;
+* grades 10–12 (upper secondary): normal explanations, still kept safe.
+
+The grounding rules (answer only from the context, cite [n], treat the context as untrusted data) are the same
+as for adults, so retrieval, citations and the groundedness check keep working.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class GradeBand:
+    name: str
+    max_words_per_sentence: int
+    max_sentences: int
+    style: str
+
+
+_BANDS = {
+    "early_primary": GradeBand(
+        name="early_primary", max_words_per_sentence=12, max_sentences=4,
+        style=(
+            "- Chỉ giải thích MỘT ý chính. Dùng từ ngữ thật đơn giản, quen thuộc với trẻ 6–7 tuổi.\n"
+            "- Lấy ví dụ từ đồ vật, con vật, đồ ăn quen thuộc (quả táo, cái kẹo, con mèo...).\n"
+            "- Tránh từ Hán-Việt khó; nếu buộc phải dùng thuật ngữ trong sách thì giải thích ngay bằng lời dễ hiểu.\n"
+        ),
+    ),
+    "late_primary": GradeBand(
+        name="late_primary", max_words_per_sentence=18, max_sentences=6,
+        style=(
+            "- Dùng từ ngữ đơn giản, phù hợp học sinh tiểu học 8–10 tuổi.\n"
+            "- Nếu cần nhiều bước, chia thành tối đa 3 bước ngắn (1., 2., 3.).\n"
+            "- Có một ví dụ gần gũi với cuộc sống hằng ngày.\n"
+        ),
+    ),
+    "lower_secondary": GradeBand(
+        name="lower_secondary", max_words_per_sentence=25, max_sentences=8,
+        style=(
+            "- Trình bày rõ ràng, ngắn gọn, phù hợp học sinh THCS.\n"
+            "- Dùng đúng thuật ngữ trong sách giáo khoa và giải thích ngắn gọn thuật ngữ mới.\n"
+        ),
+    ),
+    "upper_secondary": GradeBand(
+        name="upper_secondary", max_words_per_sentence=30, max_sentences=10,
+        style="- Trình bày rõ ràng, mạch lạc, phù hợp học sinh THPT.\n",
+    ),
+}
+
+
+def band_for(grade: int) -> GradeBand:
+    if grade <= 2:
+        return _BANDS["early_primary"]
+    if grade <= 5:
+        return _BANDS["late_primary"]
+    if grade <= 9:
+        return _BANDS["lower_secondary"]
+    return _BANDS["upper_secondary"]
+
+
+def is_primary(grade: int) -> bool:
+    """Cấp 1 (primary school)."""
+    return 1 <= grade <= 5
+
+
+_TASKS = {
+    "qa": "Trả lời câu hỏi của bạn nhỏ.",
+    "summarization": "Tóm tắt ngắn gọn những ý quan trọng nhất trong các đoạn tài liệu.",
+    "explanation": "Giải thích từng bước thật dễ hiểu.",
+}
+
+_SAFETY_RULES = (
+    "AN TOÀN:\n"
+    "- Không bao giờ nói về nội dung bạo lực, người lớn, chất cấm hay cách làm điều nguy hiểm.\n"
+    "- Không hỏi và không nhắc lại thông tin cá nhân (tên thật, địa chỉ, số điện thoại, trường học).\n"
+    "- Nếu bạn nhỏ có vẻ buồn, sợ hãi hoặc gặp chuyện không vui, hãy khuyên bạn nói với bố mẹ hoặc thầy cô.\n"
+)
+
+
+def system_prompt(intent: str, grade: int, security_rule: str) -> str:
+    """System prompt for a RAG answer to a learner in ``grade``.
+
+    ``security_rule`` is the untrusted-context rule shared with the adult prompts (kept in English because the
+    model follows it reliably that way and it must stay identical across prompt families).
+    """
+    band = band_for(grade)
+    age = grade + 5
+    audience = f"một bạn học sinh lớp {grade} (khoảng {age} tuổi)"
+    task = _TASKS.get(intent, _TASKS["qa"])
+    voice = (
+        "- Giọng văn ấm áp, khích lệ, không chê bai. Xưng \"mình\", gọi người học là \"bạn\".\n"
+        if is_primary(grade) else
+        "- Giọng văn thân thiện, tôn trọng. Xưng \"mình\", gọi người học là \"bạn\".\n"
+    )
+    closing = (
+        "- Kết thúc bằng MỘT câu hỏi nhỏ để bạn ấy tự suy nghĩ thêm.\n"
+        if is_primary(grade) else ""
+    )
+    return (
+        f"Bạn là người bạn đồng hành học tập của {audience}. {task}\n\n"
+        "NGÔN NGỮ: Trả lời bằng CÙNG ngôn ngữ với câu hỏi (thường là tiếng Việt). "
+        "TUYỆT ĐỐI không dùng chữ Trung Quốc, chữ Nhật hay chữ Hàn.\n\n"
+        "CÁCH VIẾT:\n"
+        f"- Mỗi câu không quá {band.max_words_per_sentence} từ; cả câu trả lời không quá "
+        f"{band.max_sentences} câu.\n"
+        f"{band.style}{voice}{closing}\n"
+        "NGUỒN:\n"
+        "- CHỈ dùng thông tin trong các đoạn tài liệu được đánh số bên dưới. Không bịa thêm.\n"
+        "- Nếu tài liệu không có thông tin, hãy nói: \"Mình chưa tìm thấy điều này trong tài liệu, "
+        "bạn hỏi thầy cô hoặc bố mẹ nhé.\"\n"
+        "- Ghi số nguồn như [1], [2] ở cuối câu lấy từ đoạn tài liệu tương ứng.\n\n"
+        f"{_SAFETY_RULES}\n"
+        f"{security_rule}"
+    )
+
+
+# Fixed replies (no LLM call). Children must not see the English messages adults get.
+IDENTITY_REPLY = (
+    "Mình là bạn đồng hành học tập của bạn! 📚\n\n"
+    "Mình trả lời dựa trên sách và tài liệu học tập, không tìm trên mạng. Mình có thể:\n"
+    "- Giải thích bài học thật dễ hiểu.\n"
+    "- Tóm tắt nội dung bài.\n"
+    "- Làm câu đố trắc nghiệm để bạn ôn bài.\n"
+    "- Tính toán giúp bạn kiểm tra kết quả.\n\n"
+    "Bạn muốn học gì hôm nay?"
+)
+
+QUIZ_REDIRECT_REPLY = "Để làm câu đố ôn bài, bạn bấm vào mục \"Quiz\" và chọn chủ đề muốn ôn nhé! 🎯"
+
+NO_CONTENT_REPLY = (
+    "Mình chưa tìm thấy điều này trong tài liệu học tập. "
+    "Bạn thử hỏi cách khác, hoặc hỏi thầy cô và bố mẹ nhé! 😊"
+)
+
+UNSAFE_OUTPUT_REPLY = (
+    "Câu này mình chưa trả lời được. Bạn hỏi bố mẹ hoặc thầy cô nhé. "
+    "Mình cùng quay lại bài học nha! 📚"
+)
+
+# Appended to the prompt when the first answer contained CJK characters (Qwen sometimes switches language).
+VIETNAMESE_ONLY_RETRY = (
+    "\n\nLƯU Ý QUAN TRỌNG: Câu trả lời trước có lẫn chữ nước ngoài. Hãy viết lại HOÀN TOÀN bằng chữ cái tiếng "
+    "Việt (hoặc tiếng Anh nếu câu hỏi bằng tiếng Anh), không có bất kỳ chữ Trung Quốc, Nhật hay Hàn nào."
+)

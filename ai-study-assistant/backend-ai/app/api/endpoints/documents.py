@@ -5,17 +5,18 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_user, get_db
+from app.api.dependencies import get_current_user, get_db, is_admin
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.concurrency import SlotTimeout, upload_slots
 from app.core.database import minio_client
+from app.kids import library
 from app.models.models import Conversation, Document, QuizAttempt, User
 from app.rag.semantic_cache import semantic_cache
 from app.rag.vector_store import vector_store
@@ -50,7 +51,7 @@ def _check_magic_bytes(extension: str, data: bytes) -> bool:
 
 
 async def _upload_size(file: UploadFile) -> int:
-    """Dung lượng file mà KHÔNG đọc nội dung vào RAM (Starlette đã ghi sẵn ra file tạm)."""
+    """File size WITHOUT reading the content into RAM (Starlette has already spooled it to a temp file)."""
     size = getattr(file, "size", None)
     if size is not None:
         return int(size)
@@ -61,10 +62,13 @@ async def _upload_size(file: UploadFile) -> int:
 
 
 async def _enforce_quota(db: AsyncSession, owner_id, incoming_bytes: int) -> None:
-    """Hạn mức mỗi user: số tài liệu và tổng dung lượng. Tài liệu cũ (size_bytes NULL) tính là 0 byte."""
+    """Per-user quota: number of documents and total size. Old documents (size_bytes NULL) count as 0 bytes.
+
+    Library textbooks an admin uploaded are shared infrastructure and do not count against their personal quota.
+    """
     count, used = (await db.execute(
         select(func.count(Document.id), func.coalesce(func.sum(Document.size_bytes), 0))
-        .where(Document.owner_id == owner_id)
+        .where(Document.owner_id == owner_id, Document.is_library.is_not(True))
     )).one()
     max_docs = settings.max_documents_per_user
     if max_docs > 0 and int(count) >= max_docs:
@@ -82,7 +86,7 @@ async def _enforce_quota(db: AsyncSession, owner_id, incoming_bytes: int) -> Non
 
 
 def _store_object(storage_path: str, fileobj, size: int, mime_type: str) -> None:
-    """Ghi file lên MinIO (đồng bộ — gọi trong threadpool). Truyền thẳng file tạm, không nạp cả file vào RAM."""
+    """Write the file to MinIO (synchronous — call in a threadpool). Pass the temp file straight through without loading it all into RAM."""
     if not minio_client.bucket_exists(settings.minio_bucket):
         minio_client.make_bucket(settings.minio_bucket)
     fileobj.seek(0)
@@ -91,14 +95,44 @@ def _store_object(storage_path: str, fileobj, size: int, mime_type: str) -> None
     )
 
 
+def _library_meta(
+    user: User, library_book: bool, grade_level: Optional[int], subject: Optional[str], series: Optional[str],
+) -> Optional[dict]:
+    """Validate the textbook fields of an upload. None = a normal personal document."""
+    if not library_book:
+        return None
+    if not is_admin(user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only administrators can add textbooks.")
+    if grade_level is None or not 1 <= grade_level <= 12:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="grade_level must be 1–12.")
+    if subject not in library.SUBJECTS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown subject. Choose one of: {', '.join(library.SUBJECTS)}.",
+        )
+    series = (series or "").strip() or library.SHARED_SERIES
+    if series not in library.SERIES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown textbook series. Choose one of: {', '.join(library.SERIES)}.",
+        )
+    return {"grade": grade_level, "subject": subject, "series": series}
+
+
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
 @limiter.limit("20/minute")
 async def upload_document(
     request: Request,
     file: UploadFile = File(...),
+    # Shared textbook library (admins only): the book is searchable by every learner of that grade / series.
+    library_book: bool = Form(False),
+    grade_level: Optional[int] = Form(None),
+    subject: Optional[str] = Form(None),
+    textbook_series: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    library_meta = _library_meta(current_user, library_book, grade_level, subject, textbook_series)
     filename = file.filename or ""
     if not filename.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Filename is empty.")
@@ -138,14 +172,20 @@ async def upload_document(
         )
 
     owner_id = current_user.id
-    await _enforce_quota(db, owner_id, size)
-    await db.commit()
+    if library_meta is None:  # textbooks are shared infrastructure, not the admin's personal storage
+        await _enforce_quota(db, owner_id, size)
+        await db.commit()
 
     try:
         async with upload_slots.slot(settings.upload_slot_wait_s):
             document = Document(
                 owner_id=owner_id, filename=filename, mime_type=mime_type, status="pending", size_bytes=size,
             )
+            if library_meta is not None:
+                document.is_library = True
+                document.grade_level = library_meta["grade"]
+                document.subject = library_meta["subject"]
+                document.textbook_series = library_meta["series"]
             db.add(document)
             await db.commit()
             await db.refresh(document)
@@ -174,10 +214,16 @@ async def upload_document(
     # .delay() makes a synchronous network call to the Redis broker: run it in a thread pool, and
     # return a clear 503 if the broker fails (previously: 500 after the file was saved, leaving the document "pending").
     try:
-        await run_in_threadpool(
-            task_process_document.delay,
-            str(document.id), storage_path, mime_type, str(owner_id),
-        )
+        if library_meta is None:
+            await run_in_threadpool(
+                task_process_document.delay,
+                str(document.id), storage_path, mime_type, str(owner_id),
+            )
+        else:
+            await run_in_threadpool(
+                task_process_document.delay,
+                str(document.id), storage_path, mime_type, str(owner_id), library_meta=library_meta,
+            )
     except Exception as exc:
         logger.exception("Could not enqueue processing for document %s", document.id)
         document.status = "failed"
@@ -211,7 +257,7 @@ async def get_document_status(
         ) from exc
 
     result = await db.execute(
-        select(Document).where(Document.id == doc_uuid, Document.owner_id == current_user.id)
+        select(Document).where(Document.id == doc_uuid, library.readable_document_clause(current_user))
     )
     document = result.scalar_one_or_none()
     if document is None:
@@ -257,7 +303,10 @@ async def get_document_mindmap(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Knowledge-graph mindmap for one owned document (GraphRAG). Empty when KG is off or not built yet."""
+    """Knowledge-graph mindmap for one readable document (own, or a library textbook of the learner's grade).
+
+    Empty when KG is off or not built yet.
+    """
     try:
         doc_uuid = uuid.UUID(document_id)
     except ValueError as exc:
@@ -266,7 +315,7 @@ async def get_document_mindmap(
         ) from exc
 
     document = (await db.execute(
-        select(Document).where(Document.id == doc_uuid, Document.owner_id == current_user.id)
+        select(Document).where(Document.id == doc_uuid, library.readable_document_clause(current_user))
     )).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
@@ -278,8 +327,9 @@ async def get_document_mindmap(
 
     from app.rag import knowledge_graph
 
+    # The graph is stored under the document's owner (the admin, for a library textbook).
     graph = await run_in_threadpool(
-        knowledge_graph.mindmap_for_document, str(document.id), str(current_user.id),
+        knowledge_graph.mindmap_for_document, str(document.id), str(document.owner_id),
     )
     return MindmapResponse(
         document_id=str(document.id),
@@ -303,6 +353,46 @@ class DocumentOut(BaseModel):
     created_at: Optional[datetime] = None
 
 
+class LibraryDocumentOut(DocumentOut):
+    grade_level: int
+    subject: str
+    subject_name: str
+    textbook_series: Optional[str] = None
+    series_name: Optional[str] = None
+
+
+@router.get("/library", response_model=List[LibraryDocumentOut])
+@limiter.limit("120/minute")
+async def list_library(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Textbooks of the shared library.
+
+    Administrators see every book (any status, to manage them). Learners see the ready books of their grade and
+    series; adults without a grade get an empty list.
+    """
+    query = select(Document).where(Document.is_library.is_(True))
+    if not is_admin(current_user):
+        scope = library.scope_for(current_user)
+        if scope is None:
+            return []
+        query = query.where(library.readable_document_clause(current_user), Document.status == "embedded")
+    rows = (await db.execute(
+        query.order_by(Document.grade_level, Document.subject, Document.filename).limit(LIST_LIMIT)
+    )).scalars().all()
+    return [
+        LibraryDocumentOut(
+            id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            grade_level=d.grade_level or 0, subject=d.subject or "khac",
+            subject_name=library.SUBJECTS.get(d.subject or "", d.subject or ""),
+            textbook_series=d.textbook_series, series_name=library.SERIES.get(d.textbook_series or ""),
+        )
+        for d in rows
+    ]
+
+
 @router.get("", response_model=List[DocumentOut])
 @limiter.limit("120/minute")
 async def list_documents(
@@ -310,10 +400,13 @@ async def list_documents(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Tài liệu của người dùng hiện tại, mới nhất trước (để giao diện khôi phục danh sách sau khi tải lại)."""
+    """The current user's documents, newest first (so the UI can restore the list after a reload).
+
+    Library textbooks are listed by GET /documents/library instead (also for the admin who uploaded them).
+    """
     rows = (await db.execute(
         select(Document)
-        .where(Document.owner_id == current_user.id)
+        .where(Document.owner_id == current_user.id, Document.is_library.is_not(True))
         .order_by(Document.created_at.desc())
         .limit(LIST_LIMIT)
     )).scalars().all()
@@ -339,11 +432,11 @@ async def delete_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Xóa tài liệu và MỌI dấu vết của nó: vector (Qdrant), file gốc (MinIO), bản ghi (Postgres).
+    """Delete the document and EVERY trace of it: vectors (Qdrant), original file (MinIO), record (Postgres).
 
-    Thứ tự được chọn để lỗi nào cũng không để lại thứ gì không dọn được:
-    vector trước (lỗi => dừng, báo 502, thử lại được) -> bản ghi DB -> file MinIO (lỗi chỉ ghi log).
-    Câu trả lời đã cache của user cũng bị vô hiệu vì có thể trích dẫn tài liệu này.
+    The order is chosen so that no failure leaves anything that cannot be cleaned up:
+    vectors first (failure => stop, report 502, retry is possible) -> DB record -> MinIO file (failure is only logged).
+    The user's cached answers are also invalidated because they may cite this document.
     """
     try:
         doc_uuid = uuid.UUID(document_id)
@@ -391,4 +484,6 @@ async def delete_document(
             logger.warning("Could not remove object %s from MinIO", storage_path, exc_info=True)
 
     await semantic_cache.invalidate_owner(owner_id)
+    if document.is_library:  # learners' cached answers may cite this textbook
+        await semantic_cache.invalidate_owner(library.CACHE_OWNER)
     return None

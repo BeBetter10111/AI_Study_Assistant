@@ -1,18 +1,18 @@
 {
   "slug": "doan-con-tong-lon-nhat",
-  "title": "Chuỗi ngày lãi nhất",
+  "title": "Most profitable stretch",
   "difficulty": "medium",
   "topics": [
-    "mang",
-    "quy-hoach-dong",
-    "tham-lam"
+    "arrays",
+    "dynamic-programming",
+    "greedy"
   ],
   "time_limit_ms": 1000,
   "memory_mb": 256,
   "checker": "tokens",
-  "statement_md": "Quầy bán nước của CLB ghi lại lãi/lỗ của $n$ ngày liên tiếp: ngày thứ $i$ lãi $a_i$ (âm nghĩa là lỗ).\n\nBan muốn chọn **một đoạn ngày liên tiếp, khác rỗng** có tổng lãi lớn nhất để viết bài tổng kết. Hãy in ra tổng lãi lớn nhất đó.",
-  "input_format": "Dòng 1: số nguyên n.\nDòng 2: n số nguyên a1, a2, ..., an.",
-  "output_format": "Một số nguyên: tổng lớn nhất của một đoạn con liên tiếp khác rỗng.",
+  "statement_md": "The club's drink stand records its profit/loss over $n$ consecutive days: day $i$ earns $a_i$ (negative means a loss).\n\nThe committee wants to choose **a non-empty stretch of consecutive days** with the largest total profit for a summary article. Print that largest total profit.",
+  "input_format": "Line 1: the integer n.\nLine 2: n integers a1, a2, ..., an.",
+  "output_format": "One integer: the largest sum of a non-empty contiguous subarray.",
   "constraints_md": "- 1 ≤ n ≤ 2·10^5\n- -10^9 ≤ ai ≤ 10^9",
   "reference_solution": "import sys\ndata = sys.stdin.buffer.read().split()\nn = int(data[0])\nbest = cur = int(data[1])\nfor x in map(int, data[2:n + 1]):\n    cur = max(x, cur + x)\n    best = max(best, cur)\nprint(best)\n",
   "generator": "def generate(rng, size):\n    n = max(1, min(size, 200000))\n    lo = -10 ** 9 if size > 50 else -9\n    hi = 10 ** 9 if size > 50 else 9\n    vals = [rng.randint(lo, hi) for _ in range(n)]\n    return f\"{n}\\n{' '.join(map(str, vals))}\\n\"\n",

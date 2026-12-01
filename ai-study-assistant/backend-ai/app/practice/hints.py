@@ -1,12 +1,12 @@
-"""Gợi ý bậc thang: chẩn đoán (tất định) -> LLM diễn đạt -> guard chặn lộ lời giải -> (nếu cần) template.
+"""Laddered hints: diagnosis (deterministic) -> LLM phrasing -> guard against leaking the solution -> (if needed) template.
 
-Bậc 1 "Hướng đi"   — loại vấn đề + khái niệm cần xem lại; không số dòng, không input cụ thể.
-Bậc 2 "Vị trí"      — đoạn code đáng nghi + loại test sai + vì sao.
-Bậc 3 "Phản ví dụ"  — input nhỏ nhất làm bài sai (tìm bằng cách so với lời giải mẫu) để tự chạy tay.
-Bậc 1–2 còn trích dẫn tài liệu người học đã upload nếu có đoạn liên quan (``app.practice.materials``, RAG).
+Level 1 "Approach"   — kind of problem + concept to review; no line numbers, no concrete input.
+Level 2 "Location"      — suspicious code + type of failing test + why.
+Level 3 "Counterexample"  — smallest input that breaks the solution (found by comparing with the reference solution) to trace by hand.
+Levels 1–2 also cite the learner's uploaded documents when a passage is relevant (``app.practice.materials``, RAG).
 
-LLM KHÔNG được xem lời giải mẫu (giảm rủi ro lộ). Guard vẫn so gợi ý với lời giải mẫu phòng trường hợp LLM tự
-viết ra đúng lời giải. Số bậc đã mở được tính vào reward RL khi đánh giá trình độ (``app.practice.level``).
+The LLM is NOT shown the reference solution (reducing the risk of a leak). The guard still compares the hint with the reference solution in case the LLM writes
+the correct solution itself. The number of levels opened is factored into the RL reward when assessing level (``app.practice.level``).
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from app.practice.materials import citation_block, prompt_block
 logger = logging.getLogger(__name__)
 
 MAX_LEVEL = 3
-LEVEL_NAMES = {1: "Hướng đi", 2: "Vị trí", 3: "Phản ví dụ"}
+LEVEL_NAMES = {1: "Approach", 2: "Location", 3: "Counterexample"}
 MAX_HINT_CHARS = 900
 SHINGLE = 6
 MAX_LEAKED_SHINGLES = 1
@@ -34,44 +34,44 @@ MAX_LEAKED_SHINGLES = 1
 # ------------------------------------------------------------------------------------------------------------
 
 _L1 = {
-    "syntax": "Đọc kỹ thông báo lỗi cú pháp: thường là thiếu dấu `:`, ngoặc chưa đóng hoặc thụt lề không đều.",
-    "index_out_of_range": "Xem lại các chỉ số khi truy cập danh sách/chuỗi: chỉ số hợp lệ là từ 0 đến len - 1. "
-                          "Trường hợp danh sách rỗng hoặc chỉ có một phần tử có được xử lý không?",
-    "division_by_zero": "Có phép chia hoặc lấy dư nào mà mẫu số có thể bằng 0 với một số đầu vào hợp lệ không?",
-    "recursion_depth": "Đệ quy của bạn đi quá sâu. Hãy nghĩ cách chuyển sang vòng lặp, hoặc giảm số tầng gọi.",
-    "input_parsing": "Đối chiếu từng dòng đầu vào trong đề với cách bạn đọc: mỗi dòng có bao nhiêu số, "
-                     "có dòng nào chứa nhiều giá trị cách nhau bởi dấu cách không?",
-    "reads_too_much_input": "Bạn đang gọi input() nhiều lần hơn số dòng thật sự có. Đếm lại số dòng đề bài cho.",
-    "missing_key": "Trước khi đọc dict[key], khoá đó đã chắc chắn tồn tại chưa? Hãy nghĩ tới get() hoặc giá trị mặc định.",
-    "type_or_name": "Kiểm tra kiểu dữ liệu (chuỗi hay số?) và tên biến/hàm có được định nghĩa trước khi dùng không.",
-    "runtime_other": "Chương trình dừng giữa chừng vì một lỗi khi chạy. Hãy chạy thử với ví dụ mẫu trên máy để xem lỗi.",
-    "complexity": "Ý tưởng có thể đúng nhưng số phép tính tăng quá nhanh theo kích thước đầu vào. "
-                  "Hãy ước lượng độ phức tạp và tìm cách tránh tính lặp lại.",
-    "slow_io": "Với đầu vào lớn, gọi input() từng dòng trong vòng lặp khá chậm. Hãy tìm hiểu cách đọc toàn bộ đầu vào một lần.",
-    "infinite_loop": "Có vòng lặp nào mà điều kiện dừng có thể không bao giờ xảy ra không? Hoặc bạn đang chờ đọc "
-                     "thêm dữ liệu không tồn tại?",
-    "memory": "Bạn đang lưu nhiều dữ liệu hơn cần thiết. Có thể chỉ giữ lại phần thật sự dùng tới không?",
-    "output_flood": "Chương trình in ra rất nhiều — có lệnh print nằm trong vòng lặp không dừng không?",
-    "output_format": "Đáp án gần đúng rồi! Hãy so cách in của bạn với phần Định dạng đầu ra: hoa/thường, số chữ số "
-                     "thập phân, số dòng in ra.",
-    "logic_basic": "Thử tự tính tay kết quả của ví dụ mẫu theo đúng các bước code của bạn — chỗ nào khác đề yêu cầu?",
-    "edge_case": "Bài đúng với trường hợp thông thường. Hãy liệt kê các trường hợp biên: giá trị nhỏ nhất, lớn nhất, "
-                 "chỉ có một phần tử, các phần tử bằng nhau...",
-    "large_input_logic": "Bài sai khi đầu vào lớn. Có giả định nào chỉ đúng với số nhỏ (ví dụ dùng số thực, "
-                         "giới hạn cứng trong code) không?",
-    "logic_hidden": "Bài đúng ví dụ mẫu nhưng chưa đúng mọi trường hợp. Hãy tự nghĩ thêm vài bộ test khác ví dụ mẫu.",
+    "syntax": "Read the syntax error message carefully: it's usually a missing `:`, an unclosed bracket or uneven indentation.",
+    "index_out_of_range": "Re-check the indices when accessing a list/string: valid indices run from 0 to len - 1. "
+                          "Are the cases of an empty list or a single element handled?",
+    "division_by_zero": "Is there any division or modulo whose denominator could be 0 for some valid input?",
+    "recursion_depth": "Your recursion goes too deep. Think about switching to a loop, or reducing the number of call levels.",
+    "input_parsing": "Compare each input line in the statement with how you read it: how many numbers are on each line, "
+                     "does any line hold several values separated by spaces?",
+    "reads_too_much_input": "You are calling input() more times than there are actual lines. Re-count the lines the statement gives.",
+    "missing_key": "Before reading dict[key], are you sure the key exists? Think about get() or a default value.",
+    "type_or_name": "Check the data types (string or number?) and whether variable/function names are defined before use.",
+    "runtime_other": "The program stopped midway because of a runtime error. Try running the sample on your machine to see the error.",
+    "complexity": "The idea may be right but the number of operations grows too fast with the input size. "
+                  "Estimate the complexity and look for ways to avoid repeated work.",
+    "slow_io": "With large input, calling input() line by line in a loop is slow. Look into reading the whole input at once.",
+    "infinite_loop": "Is there a loop whose stop condition might never happen? Or are you waiting to read "
+                     "more data that doesn't exist?",
+    "memory": "You are storing more data than necessary. Could you keep only the part you actually use?",
+    "output_flood": "The program prints a huge amount — is there a print inside a loop that never stops?",
+    "output_format": "Almost there! Compare how you print with the Output format section: capitalisation, number of digits "
+                     "after the decimal point, number of lines printed.",
+    "logic_basic": "Try working out the sample's result by hand following exactly the steps of your code — where does it differ from what the problem asks?",
+    "edge_case": "Your solution is right for ordinary cases. List the edge cases: smallest value, largest value, "
+                 "a single element, equal elements...",
+    "large_input_logic": "Your solution fails on large inputs. Is there an assumption that only holds for small numbers (for example using floats, "
+                         "a hard limit in the code)?",
+    "logic_hidden": "Your solution passes the sample but not every case. Come up with a few more tests different from the sample.",
 }
 
 _L2_TAG_TEXT = {
-    "edge": "test biên", "min": "test giá trị nhỏ nhất", "max": "test giá trị lớn nhất", "large": "test lớn",
-    "single": "test một phần tử", "empty": "test rỗng", "zero": "test có số 0", "negative": "test có số âm",
-    "random": "test ngẫu nhiên", "basic": "test cơ bản", "sample": "ví dụ mẫu", "special": "test đặc biệt",
+    "edge": "edge test", "min": "smallest-value test", "max": "largest-value test", "large": "large test",
+    "single": "single-element test", "empty": "empty test", "zero": "test with zero", "negative": "test with negatives",
+    "random": "random test", "basic": "basic test", "sample": "sample case", "special": "special test",
 }
 
 
 def _tags_text(failed_tags: Dict[str, int]) -> str:
     parts = [f"{count} {_L2_TAG_TEXT.get(tag, 'test ' + tag)}" for tag, count in failed_tags.items()]
-    return ", ".join(parts) if parts else "một số test"
+    return ", ".join(parts) if parts else "some tests"
 
 
 def template_hint(diagnosis: Dict, level: int) -> str:
@@ -79,45 +79,45 @@ def template_hint(diagnosis: Dict, level: int) -> str:
     if level <= 1:
         return _L1.get(category, _L1["logic_hidden"])
     if level == 2:
-        pieces = [f"Bài đang sai ở {_tags_text(diagnosis.get('failed_tags') or {})}."]
+        pieces = [f"Your solution fails on {_tags_text(diagnosis.get('failed_tags') or {})}."]
         error = diagnosis.get("error")
         if error and error.get("type"):
-            where = f" ở dòng {error['line']}" if error.get("line") else ""
-            pieces.append(f"Lỗi `{error['type']}`{where}: {error.get('message') or ''}".rstrip(": "))
+            where = f" at line {error['line']}" if error.get("line") else ""
+            pieces.append(f"Error `{error['type']}`{where}: {error.get('message') or ''}".rstrip(": "))
         lines = diagnosis.get("suspect_lines") or []
         if lines:
-            pieces.append("Hãy xem kỹ dòng " + ", ".join(str(x) for x in lines[:3]) + " trong code của bạn.")
+            pieces.append("Take a close look at line(s) " + ", ".join(str(x) for x in lines[:3]) + " in your code.")
         signals = diagnosis.get("signals") or []
         if any(s.startswith("nested_loops") for s in signals):
-            pieces.append("Các vòng lặp lồng nhau khiến số phép tính tăng theo bình phương kích thước đầu vào.")
+            pieces.append("Nested loops make the number of operations grow with the square of the input size.")
         if "recursion_without_memo" in signals:
-            pieces.append("Hàm đệ quy đang tính lại cùng một giá trị nhiều lần.")
+            pieces.append("The recursive function recomputes the same value many times.")
         if "pop_front_in_loop" in signals:
-            pieces.append("pop(0)/insert(0, ...) trên list tốn O(n) mỗi lần.")
-        pieces.append("Điều gì xảy ra với đoạn code đó trong loại test trên?" if lines else
-                      "Hãy tự tạo một input nhỏ thuộc loại test trên và chạy tay code của bạn: kết quả có đúng không?")
+            pieces.append("pop(0)/insert(0, ...) on a list costs O(n) each time.")
+        pieces.append("What happens with that code on the type of test above?" if lines else
+                      "Create a small input of the test type above and trace your code by hand: is the result correct?")
         return " ".join(pieces)
     ce = diagnosis.get("counterexample")
     if ce:
-        return ("Hãy chạy tay code của bạn với phản ví dụ bên dưới và so từng bước với kết quả mong đợi. "
-                "Bước nào cho giá trị khác đi?")
-    return ("Chưa tìm được phản ví dụ nhỏ tự động cho bài này. Hãy tự tạo một input nhỏ thuộc loại "
-            f"{_tags_text(diagnosis.get('failed_tags') or {})} và chạy thử.")
+        return ("Trace your code by hand on the counterexample below and compare step by step with the expected result. "
+                "Which step gives a different value?")
+    return ("Couldn't automatically find a small counterexample for this problem. Create a small input of the type "
+            f"{_tags_text(diagnosis.get('failed_tags') or {})} and try it.")
 
 
 def counterexample_block(diagnosis: Dict) -> str:
     ce = diagnosis.get("counterexample")
     if not ce:
         return ""
-    actual = ce.get("actual") or "(không in gì)"
+    actual = ce.get("actual") or "(printed nothing)"
     if ce.get("verdict") == "RE" and ce.get("error"):
-        actual = f"(lỗi {ce['error'].get('type')}: {ce['error'].get('message', '')})"
+        actual = f"(error {ce['error'].get('type')}: {ce['error'].get('message', '')})"
     elif ce.get("verdict") not in (None, "WA"):
         actual = f"({ce['verdict']})"
     return (
-        "\n\n**Phản ví dụ nhỏ nhất**\n\nĐầu vào:\n```\n" + ce["input"].rstrip() + "\n```\n"
-        "Kết quả đúng:\n```\n" + ce["expected"].rstrip() + "\n```\n"
-        "Code của bạn in:\n```\n" + actual.rstrip() + "\n```"
+        "\n\n**Smallest counterexample**\n\nInput:\n```\n" + ce["input"].rstrip() + "\n```\n"
+        "Expected output:\n```\n" + ce["expected"].rstrip() + "\n```\n"
+        "Your code printed:\n```\n" + actual.rstrip() + "\n```"
     )
 
 
@@ -127,7 +127,7 @@ def counterexample_block(diagnosis: Dict) -> str:
 
 _CODE_LINE = re.compile(r"^\s*(def |class |for |while |if |elif |else:|return |import |from \S+ import|print\()")
 _FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
-_FORBIDDEN = re.compile(r"lời giải mẫu|reference solution|đáp án đầy đủ|code hoàn chỉnh như sau", re.IGNORECASE)
+_FORBIDDEN = re.compile(r"reference solution|full answer|complete code as follows|lời giải mẫu|đáp án đầy đủ|code hoàn chỉnh như sau", re.IGNORECASE)
 
 
 def _code_tokens(text: str) -> List[str]:
@@ -173,20 +173,20 @@ def guard_hint(hint: str, reference_solution: str, student_code: str) -> GuardRe
 # ------------------------------------------------------------------------------------------------------------
 
 SYSTEM_PROMPT = (
-    "Bạn là trợ giảng lập trình Python của một câu lạc bộ sinh viên. Nhiệm vụ: viết MỘT gợi ý giúp học viên TỰ "
-    "sửa bài. Quy tắc bắt buộc:\n"
-    "- Viết tiếng Việt, tối đa 4 câu, giọng thân thiện.\n"
-    "- KHÔNG viết lời giải, KHÔNG viết hàm hay đoạn code hoàn chỉnh. Nếu cần chỉ đúng chỗ, chỉ trích tối đa "
-    "một dòng code ngắn trong dấu backtick.\n"
-    "- Chỉ dựa trên BẰNG CHỨNG được cung cấp, không bịa thêm test hay lỗi.\n"
-    "- Kết thúc bằng một câu hỏi gợi mở để học viên tự suy nghĩ."
+    "You are a Python programming teaching assistant for a student club. Task: write ONE hint that helps the learner "
+    "fix their own solution. Mandatory rules:\n"
+    "- Write in English, at most 4 sentences, in a friendly tone.\n"
+    "- Do NOT write the solution, do NOT write a function or complete code. If you need to point at the spot, quote at most "
+    "one short line of code in backticks.\n"
+    "- Rely only on the EVIDENCE provided; do not invent tests or errors.\n"
+    "- End with a guiding question so the learner can think it through."
 )
 
 LEVEL_INSTRUCTIONS = {
-    1: "Bậc 1 - Hướng đi: nêu loại vấn đề và khái niệm cần xem lại. KHÔNG nêu số dòng, KHÔNG nêu input cụ thể.",
-    2: "Bậc 2 - Vị trí: chỉ ra dòng/đoạn code đáng nghi và loại test đang sai, giải thích vì sao đoạn đó có thể sai.",
-    3: "Bậc 3 - Phản ví dụ: hướng dẫn học viên tự chạy tay code của mình trên phản ví dụ đã cho để thấy chỗ sai. "
-       "Không cần chép lại phản ví dụ (hệ thống sẽ hiển thị bên dưới).",
+    1: "Level 1 - Approach: state the kind of problem and the concept to review. Do NOT give line numbers, do NOT give a concrete input.",
+    2: "Level 2 - Location: point to the suspicious line/section of code and the kind of test that fails, and explain why that part may be wrong.",
+    3: "Level 3 - Counterexample: guide the learner to trace their own code by hand on the given counterexample to see where it goes wrong. "
+       "No need to copy the counterexample (the system shows it below).",
 }
 
 
@@ -215,19 +215,19 @@ def numbered(code: str, max_lines: int = 120) -> str:
 
 def build_prompt(problem_title: str, statement: str, code: str, diagnosis: Dict, level: int,
                  previous_hints: List[str], material: str = "") -> str:
-    previous = "\n".join(f"- {h[:300]}" for h in previous_hints) or "(chưa có)"
+    previous = "\n".join(f"- {h[:300]}" for h in previous_hints) or "(none yet)"
     material_part = (
-        "TÀI LIỆU HỌC CỦA CHÍNH HỌC VIÊN (chỉ dùng nếu thật sự liên quan; khi dùng, gợi ý họ xem lại đoạn [số] "
-        f"tương ứng, KHÔNG chép nguyên văn):\n{material}\n\n" if material else ""
+        "THE LEARNER'S OWN STUDY MATERIAL (use only if truly relevant; when you do, suggest they re-read passage [number] "
+        f"accordingly, do NOT copy it verbatim):\n{material}\n\n" if material else ""
     )
     return (
         f"{LEVEL_INSTRUCTIONS[level]}\n\n"
-        f"ĐỀ BÀI: {problem_title}\n{statement[:1500]}\n\n"
-        f"CODE CỦA HỌC VIÊN (có số dòng):\n{numbered(code)}\n\n"
-        f"BẰNG CHỨNG TỪ HỆ THỐNG CHẤM:\n{json.dumps(evidence_for_level(diagnosis, level), ensure_ascii=False)}\n\n"
+        f"PROBLEM: {problem_title}\n{statement[:1500]}\n\n"
+        f"LEARNER'S CODE (with line numbers):\n{numbered(code)}\n\n"
+        f"EVIDENCE FROM THE JUDGE:\n{json.dumps(evidence_for_level(diagnosis, level), ensure_ascii=False)}\n\n"
         f"{material_part}"
-        f"CÁC GỢI Ý ĐÃ ĐƯA TRƯỚC ĐÓ (đừng lặp lại):\n{previous}\n\n"
-        "Viết gợi ý:"
+        f"HINTS ALREADY GIVEN (do not repeat them):\n{previous}\n\n"
+        "Write the hint:"
     )
 
 
@@ -253,9 +253,9 @@ def produce_hint(
     llm: Optional[LLMCall],
     materials: Optional[List[Dict]] = None,
 ) -> HintResult:
-    """LLM viết -> guard; bị từ chối thì thử lại MỘT lần với lý do, rồi rơi về template.
+    """LLM writes -> guard; if rejected, retry ONCE with the reason, then fall back to the template.
 
-    ``materials``: đoạn tài liệu của chính người học (đã lọc độ liên quan) — đưa vào prompt và trích dẫn ở cuối.
+    ``materials``: passages from the learner's own documents (filtered for relevance) — put in the prompt and cited at the end.
     """
     level = max(1, min(MAX_LEVEL, level))
     materials = materials if level <= 2 else []
@@ -276,6 +276,6 @@ def produce_hint(
                 return HintResult(text + tail, "llm")
             reason = verdict.reason
             logger.info("Hint rejected by guard (%s), attempt %d", reason, attempt + 1)
-            prompt += (f"\n\nGợi ý trước bị từ chối vì: {reason}. Viết lại NGẮN HƠN, tuyệt đối không có code, "
-                       "không tiết lộ cách giải.")
+            prompt += (f"\n\nThe previous hint was rejected because: {reason}. Rewrite it SHORTER, with absolutely no code, "
+                       "and without revealing how to solve it.")
     return HintResult(template_hint(diagnosis, level) + tail, "template", reason)

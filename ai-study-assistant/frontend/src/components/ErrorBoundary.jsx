@@ -31,16 +31,16 @@ export default class ErrorBoundary extends Component {
     };
     return (
       <div role="alert" style={{ maxWidth: 560, margin: "12vh auto", padding: "0 20px", fontFamily: "system-ui, sans-serif" }}>
-        <h1 style={{ fontSize: 22, fontWeight: 600, margin: "0 0 8px" }}>Trang gặp lỗi khi hiển thị</h1>
+        <h1 style={{ fontSize: 22, fontWeight: 600, margin: "0 0 8px" }}>The page failed to render</h1>
         <p style={{ margin: "0 0 12px", color: "#6f6e68" }}>
-          Hãy tải lại trang. Nếu lỗi lặp lại, thử đăng xuất rồi đăng nhập lại; chi tiết lỗi bên dưới giúp sửa nhanh hơn.
+          Reload the page. If the error keeps happening, try logging out and back in; the error details below help fix it faster.
         </p>
         <pre style={{ whiteSpace: "pre-wrap", background: "#f4f2ea", color: "#b3261e", padding: 12, borderRadius: 10, fontSize: 13 }}>
           {String(error?.message || error)}
         </pre>
         <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-          <button type="button" onClick={() => window.location.reload()}>Tải lại trang</button>
-          <button type="button" onClick={resetSession}>Đăng xuất và tải lại</button>
+          <button type="button" onClick={() => window.location.reload()}>Reload page</button>
+          <button type="button" onClick={resetSession}>Log out and reload</button>
         </div>
       </div>
     );

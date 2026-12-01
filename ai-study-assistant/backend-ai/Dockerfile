@@ -39,7 +39,7 @@ COPY requirements.txt .
 # Safety check: TORCH_VERSION above must match requirements.txt; otherwise,
 # the step below may silently reinstall the CUDA build of torch from PyPI.
 RUN grep -qE "^torch==${TORCH_VERSION}[[:space:]]*$" requirements.txt \
-    || { echo "ERROR: TORCH_VERSION=${TORCH_VERSION} không khớp dòng torch== trong requirements.txt" >&2; exit 1; }
+    || { echo "ERROR: TORCH_VERSION=${TORCH_VERSION} does not match the torch== line in requirements.txt" >&2; exit 1; }
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install -r requirements.txt

@@ -1,7 +1,7 @@
-"""Fixture cho test tích hợp phòng luyện code.
+"""Fixtures for the practice-room integration tests.
 
-API (async, aiosqlite) và "worker" (sync, pysqlite) dùng CHUNG một file SQLite để mô phỏng đúng luồng thật:
-API ghi bài nộp -> worker chấm & cộng thưởng -> API đọc kết quả. Judge = ``LocalJudgeClient`` (chạy code thật).
+The API (async, aiosqlite) and the "worker" (sync, pysqlite) SHARE one SQLite file to mimic the real flow:
+the API writes the submission -> the worker judges & awards rewards -> the API reads the result. Judge = ``LocalJudgeClient`` (runs real code).
 """
 import json
 import types
@@ -67,7 +67,7 @@ async def practice(tmp_path, monkeypatch):
     ns = types.SimpleNamespace(enqueued=enqueued, published=published, sync_engine=sync_engine, judge=judge)
 
     def run_worker():
-        """Chấm mọi bài đang chờ, như practice-worker."""
+        """Judge every pending submission, like practice-worker."""
         from app.practice import judging
 
         results = []

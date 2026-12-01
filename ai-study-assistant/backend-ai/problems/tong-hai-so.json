@@ -1,17 +1,17 @@
 {
   "slug": "tong-hai-so",
-  "title": "Tổng hai số",
+  "title": "Sum of two numbers",
   "difficulty": "easy",
   "topics": [
-    "nhap-xuat",
-    "so-hoc"
+    "io",
+    "math"
   ],
   "time_limit_ms": 1000,
   "memory_mb": 256,
   "checker": "tokens",
-  "statement_md": "Bài khởi động của CLB: cho hai số nguyên $a$ và $b$, hãy in ra tổng của chúng.\n\nĐừng quên rằng số có thể **âm** và rất **lớn**.",
-  "input_format": "Một dòng gồm hai số nguyên a và b, cách nhau bởi dấu cách.",
-  "output_format": "In ra một số nguyên duy nhất là a + b.",
+  "statement_md": "The club's warm-up problem: given two integers $a$ and $b$, print their sum.\n\nDon't forget that numbers can be **negative** and very **large**.",
+  "input_format": "One line with two integers a and b, separated by a space.",
+  "output_format": "Print a single integer: a + b.",
   "constraints_md": "- -10^18 ≤ a, b ≤ 10^18",
   "reference_solution": "import sys\na, b = map(int, sys.stdin.read().split())\nprint(a + b)\n",
   "generator": "def generate(rng, size):\n    bound = min(10 ** 18, 10 ** min(18, size))\n    return f\"{rng.randint(-bound, bound)} {rng.randint(-bound, bound)}\\n\"\n",

@@ -1,13 +1,13 @@
-"""Phòng luyện code — API cho thành viên.
+"""Practice room — API for members.
 
-    GET  /problems                         danh sách bài đã xuất bản + trạng thái của tôi
-    GET  /problems/{slug}                  đề, ví dụ mẫu, trạng thái, code lần nộp gần nhất
-    POST /problems/{slug}/submissions      nộp bài -> 202 (chấm nền trên queue `practice`)
-    GET  /problems/{slug}/submissions      lịch sử nộp bài này
-    GET  /submissions/{id}                 kết quả, chẩn đoán miễn phí, gợi ý đã mở, thưởng
-    POST /submissions/{id}/hints           mở gợi ý bậc N (SSE: các bước -> kết quả)
-    GET  /me/stats · /me/level · /badges   streak, trình độ (RL) + bài nên làm tiếp, huy hiệu
-    WS   /ws                               sự kiện realtime (gửi {"token": ...} làm message đầu tiên)
+    GET  /problems                         published problems + my status
+    GET  /problems/{slug}                  problem, sample cases, status, last submitted code
+    POST /problems/{slug}/submissions      submit -> 202 (judged in the background on the `practice` queue)
+    GET  /problems/{slug}/submissions      submission history for this problem
+    GET  /submissions/{id}                 result, free diagnosis, opened hints, reward
+    POST /submissions/{id}/hints           open hint level N (SSE: steps -> result)
+    GET  /me/stats · /me/level · /badges   streak, level (RL) + suggested next problem, badges
+    WS   /ws                               realtime events (send {"token": ...} as the first message)
 """
 
 import asyncio
@@ -97,7 +97,7 @@ async def _max_hint_level(db: AsyncSession, user_id, problem_id) -> int:
 
 
 def enqueue_judge(submission_id: str) -> None:
-    """Đẩy việc chấm sang queue `practice`. Tách hàm để test thay thế."""
+    """Push the judging job onto the `practice` queue. Split out as a function so tests can replace it."""
     from app.worker.practice_tasks import task_judge_submission
 
     task_judge_submission.apply_async(args=[submission_id], queue=settings.practice_queue)
@@ -223,7 +223,7 @@ async def submit(request: Request, slug: str, payload: SubmitRequest, db: AsyncS
                Submission.created_at >= since))).scalar() or 0
     if pending >= settings.practice_max_pending_submissions:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, headers={"Retry-After": "3"},
-                            detail="Bạn đang có bài chờ chấm. Đợi kết quả rồi nộp tiếp nhé.")
+                            detail="You already have a submission waiting to be judged. Wait for the result before submitting again.")
 
     sub = Submission(user_id=current_user.id, problem_id=problem.id, language=payload.language, code=payload.code)
     db.add(sub)
@@ -235,7 +235,7 @@ async def submit(request: Request, slug: str, payload: SubmitRequest, db: AsyncS
         sub.status, sub.verdict = "error", "SE"
         await db.commit()
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            detail="Hệ thống chấm tạm thời không nhận bài. Vui lòng thử lại sau.") from exc
+                            detail="The judging system is temporarily not accepting submissions. Please try again later.") from exc
     return SubmitResponse(submission_id=str(sub.id), status=sub.status)
 
 
@@ -262,7 +262,7 @@ async def my_submissions(slug: str, db: AsyncSession = Depends(get_db),
 
 
 def _free_diagnosis(diagnosis: Optional[Dict]) -> Optional[Dict]:
-    """Phần chẩn đoán xem miễn phí: tóm tắt + loại test sai. Dòng lỗi / phản ví dụ nằm sau các bậc gợi ý."""
+    """The free-to-view part of the diagnosis: summary + type of failing test. The error line / counterexample sits behind the hint levels."""
     if not diagnosis:
         return None
     return {"category": diagnosis.get("category"), "headline": diagnosis.get("headline"),
@@ -342,7 +342,7 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
         allowed = max(await _max_hint_level(db, current_user.id, sub.problem_id), int(sub_level)) + 1
         if level > allowed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                                detail=f"Mở gợi ý bậc {allowed} trước nhé.")
+                                detail=f"Open hint level {allowed} first.")
 
     diagnosis = _loads(sub.diagnosis_json, {}) or {}
     previous = list((await db.execute(
@@ -362,13 +362,13 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
         if existing is not None:
             yield result(existing)
             return
-        yield step("diagnose", "Đọc kết quả chấm", "done", diagnosis.get("headline"), 0)
+        yield step("diagnose", "Read the judging result", "done", diagnosis.get("headline"), 0)
 
         # RAG: passages of the learner's own course documents about the concept behind the mistake (levels 1-2).
         found: List[Dict] = []
         if level <= 2 and settings.practice_material_hints:
             started_m = time.perf_counter()
-            yield step("material", "Tìm trong tài liệu của bạn", "running")
+            yield step("material", "Search your documents", "running")
             try:
                 query = materials.build_query(problem.title, problem.topics, diagnosis)
                 raw = await run_in_threadpool(materials.find_materials, str(user_id), query)
@@ -377,13 +377,13 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
                         found = await materials.attach_filenames(session, user_id, raw)
             except Exception:  # noqa: BLE001 - a hint never fails because of the material search
                 logger.warning("Material lookup failed", exc_info=True)
-            yield step("material", "Tìm trong tài liệu của bạn", "done",
-                       f"{len(found)} đoạn liên quan" if found else "Không có đoạn đủ liên quan",
+            yield step("material", "Search your documents", "done",
+                       f"{len(found)} relevant passages" if found else "No sufficiently relevant passages",
                        round((time.perf_counter() - started_m) * 1000))
 
         lease = gate.try_acquire_llm() if settings.practice_llm_hints else None
         started = time.perf_counter()
-        yield step("write", "Viết gợi ý", "running")
+        yield step("write", "Write the hint", "running")
         try:
             produced = None
             async for item in run_with_heartbeat(
@@ -399,18 +399,18 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
                     produced = item.value
         except Exception as exc:  # noqa: BLE001
             logger.exception("Hint generation failed")
-            yield _sse({"type": "error", "detail": f"Không tạo được gợi ý: {exc}"})
+            yield _sse({"type": "error", "detail": f"Couldn't create the hint: {exc}"})
             return
         finally:
             if lease is not None:
                 lease.release()
         ms = round((time.perf_counter() - started) * 1000)
-        source_label = "AI diễn đạt từ kết quả chấm" if produced.source == "llm" else "Gợi ý soạn sẵn theo loại lỗi"
-        yield step("write", "Viết gợi ý", "done", source_label, ms)
-        guard_detail = "Không lộ lời giải" if produced.source == "llm" else (
-            f"Bản AI bị chặn ({produced.guard_reason}), dùng gợi ý soạn sẵn" if produced.guard_reason
-            else "Dùng gợi ý soạn sẵn")
-        yield step("check", "Kiểm tra gợi ý", "done", guard_detail, 0)
+        source_label = "AI-phrased from the judging result" if produced.source == "llm" else "Pre-written hint for this error type"
+        yield step("write", "Write the hint", "done", source_label, ms)
+        guard_detail = "Does not reveal the solution" if produced.source == "llm" else (
+            f"AI version blocked ({produced.guard_reason}), using a pre-written hint" if produced.guard_reason
+            else "Using a pre-written hint")
+        yield step("check", "Check the hint", "done", guard_detail, 0)
 
         async with coredb.async_session() as session:
             hint = HintRequest(submission_id=sub.id, user_id=user_id, problem_id=problem_id, level=level,
@@ -440,7 +440,7 @@ async def my_stats(db: AsyncSession = Depends(get_db), current_user: User = Depe
 
 @router.get("/me/level")
 async def my_level(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
-    """Trình độ luyện code do RL điều chỉnh + bài nên làm tiếp theo cho trình độ đó."""
+    """Coding level adjusted by RL + the next problem to try for that level."""
     info = await practice_level.current_level(db, current_user.id)
     return {**info, "recommended": await practice_level.recommend(db, current_user.id, info["level"])}
 
@@ -463,7 +463,7 @@ WS_AUTH_TIMEOUT_S = 10
 
 @router.websocket("/ws")
 async def practice_ws(websocket: WebSocket):
-    """Xác thực bằng message đầu tiên ``{"token": "<JWT>"}`` (không đặt token trên URL => không lọt vào log)."""
+    """Authenticate with the first message ``{"token": "<JWT>"}`` (the token is not put in the URL => it doesn't leak into logs)."""
     await websocket.accept()
     try:
         first = await asyncio.wait_for(websocket.receive_json(), timeout=WS_AUTH_TIMEOUT_S)

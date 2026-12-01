@@ -1,8 +1,8 @@
-"""Client gọi judge. Backend KHÔNG BAO GIỜ tự chạy code lạ trong tiến trình của mình ở production.
+"""Client that calls the judge. In production the backend NEVER runs untrusted code in its own process.
 
-* ``HttpJudgeClient`` — gọi container ``judge`` (nsjail) qua mạng nội bộ ``judge_net``.
-* ``LocalJudgeClient`` — chạy bằng ``judge.runner.SubprocessRunner`` (chỉ rlimit, KHÔNG cô lập). Dùng cho test
-  và thử nhanh trên máy dev; bị từ chối khi ``APP_ENV=production``.
+* ``HttpJudgeClient`` — calls the ``judge`` container (nsjail) over the internal ``judge_net`` network.
+* ``LocalJudgeClient`` — runs with ``judge.runner.SubprocessRunner`` (rlimit only, NO isolation). Used for tests
+  and quick tries on a dev machine; refused when ``APP_ENV=production``.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class JudgeUnavailable(RuntimeError):
-    """Judge không trả lời / lỗi hệ thống — KHÔNG phải lỗi của bài nộp."""
+    """The judge did not respond / system error — NOT the submission's fault."""
 
 
 class JudgeClient(Protocol):
@@ -101,6 +101,6 @@ def get_judge_client() -> JudgeClient:
 
 
 def set_judge_client(client: Optional[JudgeClient]) -> None:
-    """Cho test thay client (hoặc reset về mặc định với ``None``)."""
+    """Lets tests replace the client (or reset to the default with ``None``)."""
     global _client
     _client = client

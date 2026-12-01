@@ -1,4 +1,4 @@
-"""Judge runner: phân loại kết quả chạy thật (subprocess) + nsjail khi có (đặt JUDGE_TEST_NSJAIL=/path/to/nsjail)."""
+"""Judge runner: classifies real execution results (subprocess) + nsjail when available (set JUDGE_TEST_NSJAIL=/path/to/nsjail)."""
 import os
 import signal
 

@@ -69,6 +69,8 @@ services:
     build: ./backend-ai
     image: asa_backend:latest
     container_name: asa_backend
+    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
+    init: true
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     env_file: .env
     environment:
@@ -105,7 +107,12 @@ services:
     build: ./backend-ai
     image: asa_backend:latest
     container_name: asa_worker
-    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=1
+    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
+    init: true
+    # Parallel document-ingestion processes. Each process loads its own embedding model (~0.3-1 GB RAM), so raise
+    # INGEST_WORKER_CONCURRENCY with the available RAM. --max-tasks-per-child recycles processes to release memory
+    # held by large PDFs/OCR.
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=${INGEST_WORKER_CONCURRENCY:-2} --max-tasks-per-child=20
     env_file: .env
     depends_on:
       redis:
@@ -123,6 +130,8 @@ services:
     build: ./backend-ai
     image: asa_backend:latest
     container_name: asa_practice_worker
+    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
+    init: true
     command: celery -A app.worker.celery_app worker -Q practice -n practice@%h --loglevel=info --concurrency=${PRACTICE_WORKER_CONCURRENCY:-4}
     env_file: .env
     networks: [default, judge_net]

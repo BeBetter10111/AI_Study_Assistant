@@ -1,7 +1,7 @@
-"""Task Celery của phòng luyện code — chạy trên queue riêng ``practice`` (service ``practice-worker``).
+"""Celery tasks of the practice room — run on the dedicated ``practice`` queue (service ``practice-worker``).
 
-Chỉ có việc CHẤM BÀI ở đây: nó cần mạng tới judge nhưng không cần LLM. (Pipeline soạn đề chạy trong tiến trình API
-vì backend vLLM nhúng model ngay trong tiến trình đó — xem ``app.practice.authoring.jobs``.)
+Only JUDGING lives here: it needs network access to the judge but no LLM. (The authoring pipeline runs in the API process
+because the vLLM backend embeds the model in that process — see ``app.practice.authoring.jobs``.)
 """
 import logging
 import uuid

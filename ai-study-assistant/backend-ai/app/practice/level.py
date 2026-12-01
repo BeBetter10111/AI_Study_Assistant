@@ -1,14 +1,14 @@
-"""Trình độ luyện code — RL của trợ lý học tập (``app.rl``) áp dụng cho kỹ năng lập trình.
+"""Coding level — the study assistant's RL (``app.rl``) applied to programming skill.
 
-Cùng chính sách với quiz (``agent.next_index``: reward cao lên bậc, thấp xuống bậc), khác nguồn tín hiệu:
-* Giải được một bài (lần AC đầu): reward = ``compute_practice_reward(True, số lần sai, số bậc gợi ý)``.
-* Bế tắc: lần nộp sai thứ ``STUCK_AFTER`` cho một bài chưa giải => reward 0 (mỗi bài tính một lần).
+Same policy as the quiz (``agent.next_index``: high reward moves up a level, low reward moves down), different signal source:
+* Solving a problem (first AC): reward = ``compute_practice_reward(True, wrong attempts, hint levels used)``.
+* Stuck: the ``STUCK_AFTER``-th wrong submission on an unsolved problem => reward 0 (counted once per problem).
 
-Một tín hiệu chỉ được làm ĐỔI bậc khi nó là bằng chứng đúng chiều:
-* thăng bậc chỉ khi bài đó ở mức >= trình độ hiện tại (giải bài dễ hơn không chứng minh gì);
-* hạ bậc chỉ khi bài đó ở mức <= trình độ hiện tại (kẹt ở bài khó hơn là chuyện bình thường).
+A signal may CHANGE the level only when it is evidence in the right direction:
+* promotion only when the problem is at a level >= the current level (solving an easier problem proves nothing);
+* demotion only when the problem is at a level <= the current level (getting stuck on a harder problem is normal).
 
-Trình độ dùng để gợi ý "bài tiếp theo": ưu tiên bài đang làm dở đúng trình độ, rồi bài mới đúng trình độ, rồi mức gần nhất.
+The level is used to suggest the "next problem": prefer an in-progress problem at the level, then a new problem at the level, then the nearest level.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 STUCK_AFTER = 3
 FAILED_VERDICTS = ("WA", "TLE", "MLE", "RE", "OLE")  # CE / SE say nothing about the algorithm
-LEVEL_LABELS = {"easy": "Cơ bản", "medium": "Trung bình", "hard": "Nâng cao"}
+LEVEL_LABELS = {"easy": "Basic", "medium": "Intermediate", "hard": "Advanced"}
 MAX_HISTORY = 100
 
 
@@ -37,7 +37,7 @@ def difficulty_index(difficulty: str) -> int:
 
 
 def decide(level_idx: int, problem_idx: int, reward: float) -> int:
-    """Bậc mới sau một tín hiệu (xem quy tắc "đúng chiều" ở đầu module)."""
+    """New level after a signal (see the "right direction" rule at the top of the module)."""
     proposed = next_index(level_idx, reward)
     if proposed > level_idx and problem_idx < level_idx:
         return level_idx
@@ -59,7 +59,7 @@ def _wrong_attempts(session: Session, sub: Submission) -> int:
 
 
 def update_after_verdict(session: Session, sub: Submission, problem: Problem, *, first_solve: bool) -> Optional[Dict]:
-    """Gọi trong transaction của worker sau khi chấm một bài luyện tập. Trả về thay đổi (để báo người học) hoặc None."""
+    """Called inside the worker's transaction after judging a practice problem. Returns the change (to notify the learner) or None."""
     if sub.flagged or problem.status != "published":
         return None
     state = session.get(UserPracticeLevel, sub.user_id)
@@ -114,7 +114,7 @@ async def current_level(db: AsyncSession, user_id) -> Dict:
 
 
 async def recommend(db: AsyncSession, user_id, level: str, exclude: Optional[set] = None) -> Optional[Dict]:
-    """Bài nên làm tiếp theo cho trình độ ``level`` (None nếu đã giải hết)."""
+    """The next problem to do for ``level`` (None if all are solved)."""
     exclude = exclude or set()
     problems = (await db.execute(
         select(Problem).where(Problem.status == "published").order_by(Problem.published_at, Problem.title)

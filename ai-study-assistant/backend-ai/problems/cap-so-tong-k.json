@@ -1,17 +1,17 @@
 {
   "slug": "cap-so-tong-k",
-  "title": "Ghép cặp thi đấu",
+  "title": "Tournament pairing",
   "difficulty": "medium",
   "topics": [
-    "bam",
-    "dem"
+    "hashing",
+    "counting"
   ],
   "time_limit_ms": 1000,
   "memory_mb": 256,
   "checker": "tokens",
-  "statement_md": "Giải cờ vua của CLB ghép cặp theo điểm rating: hai kỳ thủ $i < j$ được ghép nếu $a_i + a_j = k$.\n\nHãy đếm số cặp $(i, j)$ với $i < j$ thoả mãn.",
-  "input_format": "Dòng 1: hai số nguyên n và k.\nDòng 2: n số nguyên a1, ..., an.",
-  "output_format": "Một số nguyên: số cặp thoả mãn.",
+  "statement_md": "The club's chess tournament pairs players by rating: two players $i < j$ are paired if $a_i + a_j = k$.\n\nCount the number of pairs $(i, j)$ with $i < j$ that satisfy this.",
+  "input_format": "Line 1: two integers n and k.\nLine 2: n integers a1, ..., an.",
+  "output_format": "One integer: the number of pairs that satisfy the condition.",
   "constraints_md": "- 1 ≤ n ≤ 2·10^5\n- -10^9 ≤ ai, k ≤ 10^9",
   "reference_solution": "import sys\nfrom collections import Counter\ndata = sys.stdin.buffer.read().split()\nn, k = int(data[0]), int(data[1])\nseen = Counter()\nans = 0\nfor x in map(int, data[2:n + 2]):\n    ans += seen[k - x]\n    seen[x] += 1\nprint(ans)\n",
   "generator": "def generate(rng, size):\n    n = max(1, min(size, 200000))\n    span = 5 if size < 50 else 1000\n    vals = [rng.randint(-span, span) for _ in range(n)]\n    k = rng.randint(-span, span)\n    return f\"{n} {k}\\n{' '.join(map(str, vals))}\\n\"\n",

@@ -1,10 +1,10 @@
-"""Lưu / đọc lịch sử hội thoại hỏi đáp (bảng conversations, chat_messages).
+"""Save / read the Q&A conversation history (tables conversations, chat_messages).
 
-Dùng phiên DB RIÊNG, ngắn hạn (``coredb.async_session()``) thay vì phiên của request: endpoint
-``/query/stream`` ghi tin nhắn từ bên trong generator đang stream, lúc đó phiên của request có thể đã
-được dependency đóng. Mọi hàm đều lọc theo ``owner_id`` nên không đọc/ghi được hội thoại của người khác.
+Uses a SEPARATE, short-lived DB session (``coredb.async_session()``) instead of the request's session: the
+``/query/stream`` endpoint writes messages from inside the streaming generator, by which time the request's session may already
+have been closed by the dependency. Every function filters by ``owner_id``, so one user cannot read/write another's conversations.
 
-Việc lưu lịch sử KHÔNG được làm hỏng chat: các hàm ghi bắt lỗi, ghi log và trả False.
+Saving history must NOT break the chat: the write functions catch errors, log them and return False.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from app.models.models import ChatMessage, Conversation
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TITLE = "Cuộc trò chuyện mới"
+DEFAULT_TITLE = "New conversation"
 TITLE_MAX = 60
 
 
@@ -44,7 +44,7 @@ def _now() -> datetime:
 
 
 async def get_owned(conversation_id: str, owner_id: str) -> Optional[Dict[str, Any]]:
-    """Trả về {id, title, document_id, message_count} nếu hội thoại thuộc về user, ngược lại None."""
+    """Return {id, title, document_id, message_count} if the conversation belongs to the user, otherwise None."""
     cid, oid = parse_uuid(conversation_id), parse_uuid(owner_id)
     if cid is None or oid is None:
         return None
@@ -62,7 +62,7 @@ async def get_owned(conversation_id: str, owner_id: str) -> Optional[Dict[str, A
 
 
 async def recent_history(conversation_id: str, owner_id: str, limit: int = 6) -> List[Dict[str, str]]:
-    """``limit`` tin gần nhất (cũ -> mới) dạng {role, content}; dùng để viết lại câu hỏi nối tiếp."""
+    """The ``limit`` most recent messages (old -> new) as {role, content}; used to rewrite follow-up questions."""
     cid, oid = parse_uuid(conversation_id), parse_uuid(owner_id)
     if cid is None or oid is None:
         return []
@@ -92,7 +92,7 @@ async def append_message(
     cached: bool = False,
     title_from: Optional[str] = None,
 ) -> bool:
-    """Thêm một tin nhắn; cập nhật ``updated_at`` và (nếu còn trống) đặt tiêu đề từ ``title_from``."""
+    """Add a message; update ``updated_at`` and (if still empty) set the title from ``title_from``."""
     cid, oid = parse_uuid(conversation_id), parse_uuid(owner_id)
     if cid is None or oid is None:
         return False
@@ -120,10 +120,10 @@ async def append_message(
 
 
 async def purge_stale_empty(session, ttl_s: int, owner_id=None) -> int:
-    """Xóa hội thoại RỖNG (chưa từng có tin nhắn) tạo cách đây quá ``ttl_s`` giây. Trả về số dòng đã xóa.
+    """Delete EMPTY conversations (never had a message) created more than ``ttl_s`` seconds ago. Returns the number of rows deleted.
 
-    Hội thoại rỗng sinh ra khi người dùng mở trò chuyện mới nhưng chưa gửi gì (hoặc gửi lỗi trước khi lưu). Chúng
-    bị ẩn khỏi danh sách nên không ai dọn; nếu không xóa thì chỉ là rác tích lũy. Không tự commit: caller commit.
+    Empty conversations appear when a user opens a new chat but sends nothing (or the send fails before saving). They
+    are hidden from the list so nobody cleans them up; if not deleted they just pile up as garbage. Does not commit: the caller commits.
     """
     cutoff = _now() - timedelta(seconds=max(0, ttl_s))
     stmt = delete(Conversation).where(

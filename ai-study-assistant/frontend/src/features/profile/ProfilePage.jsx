@@ -1,7 +1,13 @@
 import { useState } from "react";
 import Icon from "../../components/Icons";
 import { getErrorMessage, updateProfile } from "../../services/api";
+import { SCHOOL_SERIES } from "../../utils/library";
 import { displayName, initials, roleLabel } from "../../utils/user";
+
+// School grade (1–12). Empty = adult learner. Any grade turns on child mode in chat: simpler, age-appropriate
+// answers and safety checks.
+const GRADE_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
+const gradeLabel = (g) => (g <= 5 ? `Grade ${g} (primary)` : g <= 9 ? `Grade ${g} (lower secondary)` : `Grade ${g}`);
 
 const joinedText = (iso) => {
   const date = iso ? new Date(iso) : null;
@@ -11,7 +17,9 @@ const joinedText = (iso) => {
 
 export default function ProfilePage({ profile, onUpdated }) {
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ username: "", full_name: "", phone: "" });
+  const [form, setForm] = useState({
+    username: "", full_name: "", phone: "", grade_level: "", textbook_series: "",
+  });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [saved, setSaved] = useState(false);
@@ -32,6 +40,8 @@ export default function ProfilePage({ profile, onUpdated }) {
       username: profile.username || "",
       full_name: profile.full_name || "",
       phone: profile.phone || "",
+      grade_level: profile.grade_level ? String(profile.grade_level) : "",
+      textbook_series: profile.textbook_series || "",
     });
     setError(null);
     setSaved(false);
@@ -59,6 +69,9 @@ export default function ProfilePage({ profile, onUpdated }) {
         username: form.username.trim(),
         full_name: form.full_name.trim(),
         phone: form.phone.trim(),
+        grade_level: form.grade_level ? Number(form.grade_level) : null,
+        // A series only means something for a school student.
+        textbook_series: form.grade_level && form.textbook_series ? form.textbook_series : null,
       });
       onUpdated(res.data);
       setEditing(false);
@@ -166,6 +179,50 @@ export default function ProfilePage({ profile, onUpdated }) {
               maxLength={30}
             />
           </div>
+          <div className="field">
+            <label className="label" htmlFor="pf-grade">
+              School grade
+            </label>
+            <select
+              id="pf-grade"
+              className="input"
+              value={editing ? form.grade_level : profile.grade_level ? String(profile.grade_level) : ""}
+              onChange={setField("grade_level")}
+              disabled={!editing}
+            >
+              <option value="">Not a school student</option>
+              {GRADE_OPTIONS.map((g) => (
+                <option key={g} value={String(g)}>
+                  {gradeLabel(g)}
+                </option>
+              ))}
+            </select>
+            <span className="field-hint">
+              Setting a grade turns on child mode: simpler answers for that age and safety checks.
+            </span>
+          </div>
+          {(editing ? form.grade_level : profile.grade_level) && (
+            <div className="field">
+              <label className="label" htmlFor="pf-series">
+                Textbook series
+              </label>
+              <select
+                id="pf-series"
+                className="input"
+                value={editing ? form.textbook_series : profile.textbook_series || ""}
+                onChange={setField("textbook_series")}
+                disabled={!editing}
+              >
+                <option value="">Any series of my grade</option>
+                {SCHOOL_SERIES.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <span className="field-hint">The textbooks your school uses. Answers will come from those books.</span>
+            </div>
+          )}
         </div>
 
         {error && (

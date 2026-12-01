@@ -258,7 +258,7 @@ def build_paper(title: str, items: Sequence[Dict[str, Any]], mcq_points: float =
     return {"title": title, "questions": questions, "total_points": round(sum(q["points"] for q in questions), 2)}
 
 
-_SECTION_TITLES = {"mcq": "Phần I. Trắc nghiệm", "short_answer": "Phần II. Câu hỏi ngắn", "essay": "Phần III. Tự luận"}
+_SECTION_TITLES = {"mcq": "Part I. Multiple choice", "short_answer": "Part II. Short answer", "essay": "Part III. Essay"}
 
 
 def _fmt_points(v: float) -> str:
@@ -266,27 +266,27 @@ def _fmt_points(v: float) -> str:
 
 
 def paper_markdown(paper: Dict[str, Any], include_answers: bool = False) -> str:
-    lines = [f"# {paper['title']}", "", f"Tổng điểm: {_fmt_points(paper['total_points'])}", ""]
+    lines = [f"# {paper['title']}", "", f"Total points: {_fmt_points(paper['total_points'])}", ""]
     current = None
     for q in paper["questions"]:
         if q["qtype"] != current:
             current = q["qtype"]
             lines += [f"## {_SECTION_TITLES.get(current, current)}", ""]
-        lines.append(f"**Câu {q['number']}** ({_fmt_points(q['points'])} điểm). {q['question']}")
+        lines.append(f"**Question {q['number']}** ({_fmt_points(q['points'])} points). {q['question']}")
         for i, opt in enumerate(q.get("options") or []):
             lines.append(f"- {OPTION_LETTERS[i]}. {opt}")
         lines.append("")
     if include_answers:
-        lines += ["---", "", "## Đáp án và thang điểm", ""]
+        lines += ["---", "", "## Answer key and marking scheme", ""]
         for q in paper["questions"]:
             if q["qtype"] == "mcq":
                 ci = q.get("correct_index")
                 ans = OPTION_LETTERS[ci] if isinstance(ci, int) and 0 <= ci < len(OPTION_LETTERS) else "?"
-                lines.append(f"- Câu {q['number']}: {ans}")
+                lines.append(f"- Question {q['number']}: {ans}")
             else:
-                lines.append(f"- Câu {q['number']}: {q.get('answer_key', '')}")
+                lines.append(f"- Question {q['number']}: {q.get('answer_key', '')}")
                 for c in q.get("rubric") or []:
-                    lines.append(f"  - {c['criterion']} ({_fmt_points(c['max_points'])} điểm)")
+                    lines.append(f"  - {c['criterion']} ({_fmt_points(c['max_points'])} points)")
         lines.append("")
     return "\n".join(lines)
 
@@ -300,15 +300,15 @@ def paper_docx(paper: Dict[str, Any], include_answers: bool = False) -> bytes:
     doc.styles["Normal"].font.name = "Times New Roman"
     doc.styles["Normal"].font.size = Pt(12)
     doc.add_heading(paper["title"], level=1)
-    doc.add_paragraph("Họ và tên: ................................    Mã số: ....................")
-    doc.add_paragraph(f"Tổng điểm: {_fmt_points(paper['total_points'])}")
+    doc.add_paragraph("Full name: ................................    ID: ....................")
+    doc.add_paragraph(f"Total points: {_fmt_points(paper['total_points'])}")
     current = None
     for q in paper["questions"]:
         if q["qtype"] != current:
             current = q["qtype"]
             doc.add_heading(_SECTION_TITLES.get(current, current), level=2)
         p = doc.add_paragraph()
-        p.add_run(f"Câu {q['number']} ({_fmt_points(q['points'])} điểm). ").bold = True
+        p.add_run(f"Question {q['number']} ({_fmt_points(q['points'])} points). ").bold = True
         p.add_run(q["question"])
         for i, opt in enumerate(q.get("options") or []):
             doc.add_paragraph(f"{OPTION_LETTERS[i]}. {opt}")
@@ -316,19 +316,19 @@ def paper_docx(paper: Dict[str, Any], include_answers: bool = False) -> bytes:
             doc.add_paragraph("")
     if include_answers:
         doc.add_page_break()
-        doc.add_heading("Đáp án và thang điểm", level=1)
+        doc.add_heading("Answer key and marking scheme", level=1)
         for q in paper["questions"]:
             if q["qtype"] == "mcq":
                 ci = q.get("correct_index")
                 ans = OPTION_LETTERS[ci] if isinstance(ci, int) and 0 <= ci < len(OPTION_LETTERS) else "?"
-                doc.add_paragraph(f"Câu {q['number']}: {ans}")
+                doc.add_paragraph(f"Question {q['number']}: {ans}")
                 continue
-            doc.add_paragraph(f"Câu {q['number']}: {q.get('answer_key', '')}")
+            doc.add_paragraph(f"Question {q['number']}: {q.get('answer_key', '')}")
             rubric = q.get("rubric") or []
             if rubric:
                 table = doc.add_table(rows=1, cols=4)
                 table.style = "Table Grid"
-                for cell, text in zip(table.rows[0].cells, ("Tiêu chí", "Điểm", "Đạt tối đa", "Một phần")):
+                for cell, text in zip(table.rows[0].cells, ("Criterion", "Points", "Full marks", "Partial")):
                     cell.text = text
                 for c in rubric:
                     row = table.add_row().cells

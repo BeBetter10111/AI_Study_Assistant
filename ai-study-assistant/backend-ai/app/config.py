@@ -42,8 +42,40 @@ class Settings(BaseSettings):
     ollama_model_name: str = "qwen2.5:7b"
     ollama_num_ctx: int = 8192
     ollama_timeout_s: float = 300.0
+    # Passages sent to the LLM when generating quiz questions. Fewer = faster on CPU-only machines.
+    quiz_context_chunks: int = 4
 
-    max_response_latency_ms: int = 800
+    max_response_latency_ms: int = 800  # Kept for compatibility; total latency is only logged (info) now.
+    max_ttft_ms: int = 2000  # Time-to-first-token target on /query/stream; a warning is logged above it.
+
+    # --- Post-generation verification (groundedness check + confidence badge), see app/rag/verification.py ---
+    verification_enabled: bool = True
+    verification_use_embeddings: bool = True      # False -> lexical evidence only (fastest)
+    verification_threshold: float = 0.5           # tau when embeddings are used (0.5*cos + 0.5*lexical)
+    verification_lexical_threshold: float = 0.4   # tau in lexical-only mode
+    verification_max_claims: int = 20
+
+    # --- Child mode: homework coach (app/kids/homework.py) ---
+    kid_homework_enabled: bool = True     # False -> school learners get direct answers to exercises
+    kid_homework_hints: int = 3           # hint levels before the worked solution is shown
+
+    # --- Exam-prep mode and lecturer mode ---
+    max_exams_per_user: int = 100
+    max_bank_items_per_user: int = 2000
+    exam_max_questions: int = 40
+    exam_max_topics: int = 12
+    exam_weak_threshold: float = 0.6        # smoothed topic accuracy below this => "weak"
+    exam_weak_min_questions: int = 3        # need at least this many answered questions before judging a topic
+
+    # --- Speaking practice (Whisper speech-to-text) ---
+    stt_enabled: bool = True
+    stt_backend: str = "faster-whisper"     # only faster-whisper (CTranslate2) is implemented
+    whisper_model: str = "small"            # tiny | base | small | medium | large-v3
+    whisper_device: str = "auto"            # auto | cpu | cuda
+    whisper_compute_type: str = "int8"
+    stt_max_audio_mb: int = 10
+    stt_max_audio_seconds: int = 120
+
     jwt_secret: str = "change-me"
     app_env: str = "production"
     jwt_algorithm: str = "HS256"
@@ -124,6 +156,47 @@ class Settings(BaseSettings):
     empty_conversation_ttl_s: int = 24 * 3600
 
     allowed_origins: str = "http://localhost:5173"
+
+    # ===================== Multi-domain extensions (all optional) =====================
+    # --- STEM: formula-aware PDF extraction (Markdown + LaTeX) ---
+    # "none" (PyMuPDF text, current behaviour) | "marker" | "nougat" | "vlm".
+    stem_extraction_backend: str = "none"
+    # Pages whose math score is >= this threshold are sent to the extractor (0..1).
+    stem_math_score_threshold: float = 0.15
+    # Send EVERY page to the extractor (slow); otherwise only math-looking pages.
+    stem_extract_all_pages: bool = False
+    # Vision-language model used by the "vlm" backend.
+    vlm_provider: str = "ollama"            # "ollama" | "openai" (any OpenAI-compatible server, e.g. vLLM)
+    vlm_base_url: str = ""                  # empty -> OLLAMA_BASE_URL (ollama) / https://api.openai.com (openai)
+    vlm_model: str = "qwen2.5vl:7b"
+    vlm_api_key: str = "not-needed"
+    vlm_timeout_s: float = 180.0
+    vlm_max_pages: int = 60                 # cap per document (cost / latency guard)
+    vlm_dpi: int = 150
+    nougat_cmd: str = "nougat"
+    nougat_timeout_s: float = 900.0
+
+    # --- Law / administration: hierarchical chunking (Part > Chapter > Section > Article > Clause) ---
+    legal_chunking_mode: str = "auto"       # "auto" (detect) | "on" | "off"
+    legal_min_articles: int = 3             # auto-detect: minimum number of "Điều N." (Article N.) headings
+    # At query time, pull sibling clauses of every retrieved article (keeps exceptions/conditions).
+    rag_legal_expand_article: bool = True
+    rag_legal_expand_max_chunks: int = 6    # extra chunks added per answer (token budget guard)
+
+    # --- Medicine / life sciences: entity linking & query expansion ---
+    query_expansion_enabled: bool = True
+    query_expansion_max_terms: int = 8
+    medical_lexicon_paths: str = ""         # comma-separated extra JSON/CSV lexicons (e.g. converted MeSH)
+    umls_api_key: str = ""                  # optional UMLS UTS key; empty = lexicon only
+    umls_timeout_s: float = 2.0
+
+    # --- Agentic router & tools ---
+    router_enabled: bool = True
+    router_llm_enabled: bool = False        # one extra structured-output LLM call for ambiguous questions
+    math_tool_enabled: bool = True
+    math_tool_timeout_s: float = 3.0
+    language_tool_enabled: bool = True
+    languagetool_url: str = ""              # e.g. http://languagetool:8010 ; empty -> LLM-based correction
 
     # RAGAS evaluation 
     # Judge LLM: "ollama" (default, reuses OLLAMA_BASE_URL) or "openai" (any

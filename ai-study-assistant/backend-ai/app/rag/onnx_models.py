@@ -1,20 +1,20 @@
-"""ONNX Runtime (INT8) thay thế cho SentenceTransformer / CrossEncoder.
+"""ONNX Runtime (INT8) as a replacement for SentenceTransformer / CrossEncoder.
 
-Hai lớp ``OnnxEmbedder`` và ``OnnxCrossEncoder`` có đúng giao diện mà ``vector_store.py`` đang gọi:
+The two classes ``OnnxEmbedder`` and ``OnnxCrossEncoder`` have exactly the interface that ``vector_store.py`` calls:
 
 * ``OnnxEmbedder.encode(texts, show_progress_bar=False)`` — matches ``SentenceTransformer.encode``:
-  nhận ``str`` -> mảng 1-D, nhận ``list[str]`` -> mảng 2-D. Mean pooling, KHÔNG chuẩn hóa
-  (đúng như paraphrase-multilingual-mpnet-base-v2; Qdrant tự chuẩn hóa khi dùng cosine).
+  takes ``str`` -> 1-D array, takes ``list[str]`` -> 2-D array. Mean pooling, NO normalisation
+  (exactly like paraphrase-multilingual-mpnet-base-v2; Qdrant normalises by itself when using cosine).
 * ``OnnxCrossEncoder.predict(pairs)`` — matches ``CrossEncoder.predict``: one-label model => sigmoid.
 
-Thư mục model do ``scripts/quantize_models.py`` tạo:
+Model directory created by ``scripts/quantize_models.py``:
 
-    <rag_onnx_dir>/<tên-model-an-toàn>/
-        model.int8.onnx   (và/hoặc model.fp32.onnx)
-        tokenizer.json, ... (file tokenizer, để chạy offline)
-        meta.json         (loại model, max_length, kết quả so khớp với bản gốc)
+    <rag_onnx_dir>/<safe-model-name>/
+        model.int8.onnx   (and/or model.fp32.onnx)
+        tokenizer.json, ... (tokenizer files, for running offline)
+        meta.json         (model type, max_length, comparison result against the original)
 
-Không import torch ở đây — chạy được trong image chỉ có onnxruntime + tokenizers.
+Does not import torch here — it can run in an image that only has onnxruntime + tokenizers.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ META_FILE = "meta.json"
 
 
 def safe_model_dirname(model_name: str) -> str:
-    """'org/name' -> 'org__name' (dùng chung cho script xuất model và lúc chạy)."""
+    """'org/name' -> 'org__name' (shared by the model-export script and at runtime)."""
     return re.sub(r"[^A-Za-z0-9._-]+", "__", model_name.strip())
 
 
@@ -43,7 +43,7 @@ def model_file(model_dir: Union[str, Path], precision: str) -> Path:
 
 
 def find_model_dir(root: Union[str, Path], model_name: str, precision: str) -> Optional[Path]:
-    """Trả về thư mục model nếu đủ file cần dùng, ngược lại None (=> caller dùng PyTorch)."""
+    """Return the model directory if all required files are present, otherwise None (=> the caller uses PyTorch)."""
     directory = Path(root) / safe_model_dirname(model_name)
     if model_file(directory, precision).is_file() and (directory / META_FILE).is_file():
         return directory
@@ -100,7 +100,7 @@ class _OnnxBase:
 
 
 class OnnxEmbedder(_OnnxBase):
-    """Tương đương ``SentenceTransformer(...).encode`` cho model Transformer + mean pooling."""
+    """Equivalent to ``SentenceTransformer(...).encode`` for a Transformer model + mean pooling."""
 
     def __init__(self, model_dir, precision: str = "int8", threads: int = 0, batch_size: int = 32):
         super().__init__(model_dir, precision, threads)
@@ -137,7 +137,7 @@ class OnnxEmbedder(_OnnxBase):
 
 
 class OnnxCrossEncoder(_OnnxBase):
-    """Tương đương ``CrossEncoder(...).predict`` (model 1 nhãn => sigmoid, như sentence-transformers)."""
+    """Equivalent to ``CrossEncoder(...).predict`` (single-label model => sigmoid, like sentence-transformers)."""
 
     def __init__(self, model_dir, precision: str = "int8", threads: int = 0, batch_size: int = 16):
         super().__init__(model_dir, precision, threads)

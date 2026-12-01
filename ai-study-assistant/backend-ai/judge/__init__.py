@@ -1,9 +1,9 @@
-"""Judge service: chạy code KHÔNG tin cậy (bài nộp, lời giải/generator do AI viết) trong sandbox.
+"""Judge service: runs UNTRUSTED code (submissions, AI-written solutions/generators) in a sandbox.
 
-Gói này cố ý TỰ CHỨA — không import gì từ ``app`` — để image ``Dockerfile.judge`` chỉ cần copy thư mục
-``judge/`` (không có secret DB, không có model AI). Backend gọi nó qua HTTP (``app.practice.judge_client``);
-trong test/dev không có nsjail, backend import thẳng ``judge.runner`` với runner ``subprocess``.
+This package is deliberately SELF-CONTAINED — it imports nothing from ``app`` — so the ``Dockerfile.judge`` image only needs to copy the
+``judge/`` directory (no DB secrets, no AI models). The backend calls it over HTTP (``app.practice.judge_client``);
+in test/dev without nsjail, the backend imports ``judge.runner`` directly with the ``subprocess`` runner.
 
-Judge CHỈ chạy code và báo kết quả thô (OK/TLE/MLE/RE/OLE + stdout). Việc so đáp án, ra verdict và chẩn đoán
-nằm ở backend (``app.practice.checker`` / ``app.practice.diagnosis``) để judge giữ đơn giản và dễ kiểm chứng.
+The judge ONLY runs code and reports raw results (OK/TLE/MLE/RE/OLE + stdout). Comparing answers, producing the verdict and diagnosis
+live in the backend (``app.practice.checker`` / ``app.practice.diagnosis``) so the judge stays simple and easy to verify.
 """

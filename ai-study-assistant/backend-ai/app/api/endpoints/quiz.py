@@ -10,9 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.api.security.rate_limiter import limiter
+from app.config import settings
 from app.core.concurrency import llm_slot, user_request
 from app.core.llm_engine import llm_engine
 from app.core.quiz_tokens import issue_quiz_id, verify_quiz_id
+from app.kids import grade_of
+from app.kids.library import readable_document_clause, scope_for
 from app.models.models import Document, QuizAttempt, User
 from app.rag.vector_store import vector_store
 from app.rl import agent as rl_agent
@@ -89,7 +92,7 @@ async def generate_quiz(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Sinh bộ câu hỏi theo độ khó phù hợp với trình độ hiện tại của user."""
+    """Generate a question set at a difficulty that fits the user's current level."""
     # Limit the number of concurrent resource-intensive requests per user (see app/core/concurrency.py).
     with user_request(str(current_user.id)):
         return await _generate_quiz(payload, db, current_user)
@@ -103,21 +106,25 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
     # If the client suggests a difficulty and the user has no history (index=0, default easy),
     # prioritize the RL state — do not let the client override it and game the difficulty.
     difficulty = rl_difficulty
+    # Nothing below touches the DB, and the LLM call can take minutes on a CPU-only machine: return the connection
+    # to the pool now instead of holding an open transaction (a Postgres restart meanwhile would turn into a 500).
+    await db.close()
 
     # 2) Get context from the vector store — scoped to the authenticated user's documents
     #    Use a thread pool to avoid blocking the event loop with embedding/Qdrant/re-ranker work (see chat.py).
     hits = await run_in_threadpool(
         vector_store.search_similar_chunks,
-        query=payload.topic, limit=8,
+        query=payload.topic, limit=max(1, settings.quiz_context_chunks),
         document_id=payload.document_id,
         owner_id=str(current_user.id),
+        library=scope_for(current_user),   # school learners also quiz on the textbooks of their grade
     )
     if not hits:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
-                "Không tìm thấy nội dung liên quan đến chủ đề này. "
-                "Hãy upload tài liệu liên quan trước khi tạo quiz."
+                "No content related to this topic was found. "
+                "Please upload relevant documents before creating a quiz."
             ),
         )
 
@@ -142,18 +149,26 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
             )
     except HTTPException:
         raise
+    except (RuntimeError, ValueError) as exc:
+        # llm_engine raises these with a user-facing reason (Ollama down, timeout, missing model, bad JSON).
+        logger.error("Error generating quiz: %s", exc)
+        timed_out = "too slowly" in str(exc)
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT if timed_out else status.HTTP_502_BAD_GATEWAY,
+            detail=f"Could not generate questions: {exc}",
+        ) from exc
     except Exception as exc:
         logger.error("Error generating quiz: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Không thể tạo quiz từ mô hình ngôn ngữ.",
+            detail="Could not generate questions from the language model.",
         ) from exc
 
     questions = result.get("questions") or []
     if not questions:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Mô hình ngôn ngữ không trả về câu hỏi hợp lệ.",
+            detail="The language model did not return valid questions.",
         )
 
     valid_questions = [
@@ -162,7 +177,7 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
     if not valid_questions:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Không có câu hỏi nào hợp lệ được tạo ra.",
+            detail="No valid questions were generated.",
         )
 
     return GenerateQuizResponse(
@@ -182,33 +197,33 @@ async def submit_quiz_result(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Nộp kết quả một câu, cập nhật RL state và trả về difficulty tiếp theo."""
+    """Submit the result for one question, update the RL state and return the next difficulty."""
     try:
         quiz_uuid = uuid.UUID(quiz_id)
         document_uuid = uuid.UUID(payload.document_id) if payload.document_id else None
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="quiz_id hoặc document_id không hợp lệ.",
+            detail="Invalid quiz_id or document_id.",
         ) from exc
 
     allowed = verify_quiz_id(str(current_user.id), quiz_uuid)
     if allowed is None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="quiz_id không hợp lệ.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid quiz_id.")
     submitted = (await db.execute(
         select(func.count(QuizAttempt.id)).where(
             QuizAttempt.user_id == current_user.id, QuizAttempt.quiz_id == quiz_uuid
         )
     )).scalar_one()
     if submitted >= allowed:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Quiz này đã nộp đủ kết quả.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="All results for this quiz have already been submitted.")
 
     # document_id must refer to this user's document. Previously, an unknown ID violated the Postgres foreign key
     # -> HTTP 500, and could associate an attempt with another user's document.
     if document_uuid is not None:
         owned = await db.execute(
             select(Document.id).where(
-                Document.id == document_uuid, Document.owner_id == current_user.id
+                Document.id == document_uuid, readable_document_clause(current_user)
             )
         )
         if owned.scalar_one_or_none() is None:
@@ -238,6 +253,7 @@ async def submit_quiz_result(
             "hints_used": payload.hints_used,
         },
         db=db,
+        grade=grade_of(current_user),   # school learners: no speed term, level moves on a window of answers
     )
 
     return SubmitQuizResponse(

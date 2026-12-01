@@ -19,6 +19,8 @@ from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.email import send_password_reset_email
 from app.core.login_throttle import login_throttle
+from app.kids.library import SERIES as LIBRARY_SERIES
+from app.kids.library import SHARED_SERIES
 from app.models.models import PasswordResetToken, User
 
 logger = logging.getLogger(__name__)
@@ -150,6 +152,8 @@ class UserProfile(BaseModel):
     email: str
     phone: Optional[str] = None
     role: str
+    grade_level: Optional[int] = None
+    textbook_series: Optional[str] = None
     created_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
@@ -162,6 +166,10 @@ class UpdateProfileRequest(BaseModel):
     username: Optional[str] = Field(default=None, max_length=150)
     full_name: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=30)
+    # School grade 1–12; null = adult learner. Any grade turns on child mode in chat (app/kids).
+    grade_level: Optional[int] = Field(default=None, ge=1, le=12)
+    # Textbook series of the learner's school (app.kids.library.SERIES); null = any series of their grade.
+    textbook_series: Optional[str] = Field(default=None, max_length=32)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -206,6 +214,17 @@ async def update_me(
         changes["full_name"] = (payload.full_name or "").strip() or None
     if "phone" in sent:
         changes["phone"] = (payload.phone or "").strip() or None
+    if "grade_level" in sent:
+        changes["grade_level"] = payload.grade_level
+    if "textbook_series" in sent:
+        series = (payload.textbook_series or "").strip() or None
+        if series is not None and (series not in LIBRARY_SERIES or series == SHARED_SERIES):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unknown textbook series. Choose one of: "
+                       f"{', '.join(s for s in LIBRARY_SERIES if s != SHARED_SERIES)}.",
+            )
+        changes["textbook_series"] = series
 
     if changes.get("username") and changes["username"] != current_user.username:
         taken = await db.execute(

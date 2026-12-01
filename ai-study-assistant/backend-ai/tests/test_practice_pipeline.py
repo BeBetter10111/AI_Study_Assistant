@@ -1,6 +1,6 @@
-"""Pipeline multi-agent soạn đề với agent GIẢ (kịch bản cố định) và sandbox THẬT (LocalJudgeClient).
+"""Multi-agent authoring pipeline with FAKE agents (fixed script) and a REAL sandbox (LocalJudgeClient).
 
-Kiểm tra bộ điều phối: lời giải mẫu sai bị bắt bởi sandbox/đối chứng, Arbiter sửa, đề cuối luôn được kiểm chứng.
+Checks the orchestrator: a wrong reference solution is caught by the sandbox/cross-check, the Arbiter fixes it, and the final problem is always verified.
 """
 import json
 
@@ -44,7 +44,7 @@ REVIEW = {"clarity": 4, "difficulty_ok": True, "suggested_difficulty": "easy", "
 
 
 class ScriptedLLM:
-    """Trả lời theo schema được hỏi; ``script[schema_name]`` là danh sách câu trả lời lần lượt."""
+    """Answer according to the schema asked; ``script[schema_name]`` is the list of answers, in order."""
 
     def __init__(self, **script):
         self.script = {k: list(v) for k, v in script.items()}

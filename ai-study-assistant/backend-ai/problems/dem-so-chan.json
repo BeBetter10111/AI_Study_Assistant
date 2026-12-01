@@ -1,17 +1,17 @@
 {
   "slug": "dem-so-chan",
-  "title": "Đếm số chẵn",
+  "title": "Count even numbers",
   "difficulty": "easy",
   "topics": [
-    "vong-lap",
-    "mang"
+    "loops",
+    "arrays"
   ],
   "time_limit_ms": 1000,
   "memory_mb": 256,
   "checker": "tokens",
-  "statement_md": "Thủ quỹ CLB ghi lại số tiền (đơn vị nghìn đồng, có thể âm khi chi) của $n$ giao dịch. Một giao dịch được coi là *tròn* nếu số tiền là số **chẵn**.\n\nHãy đếm số giao dịch tròn.",
-  "input_format": "Dòng 1: số nguyên n.\nDòng 2: n số nguyên a1, a2, ..., an.",
-  "output_format": "Một số nguyên: số lượng giá trị chẵn.",
+  "statement_md": "The club treasurer records the amounts (in thousands of dong, negative for expenses) of $n$ transactions. A transaction is considered *round* if its amount is an **even** number.\n\nCount the round transactions.",
+  "input_format": "Line 1: the integer n.\nLine 2: n integers a1, a2, ..., an.",
+  "output_format": "One integer: the number of even values.",
   "constraints_md": "- 1 ≤ n ≤ 2·10^5\n- -10^9 ≤ ai ≤ 10^9",
   "reference_solution": "import sys\ndata = sys.stdin.buffer.read().split()\nn = int(data[0])\nprint(sum(1 for x in data[1:n + 1] if int(x) % 2 == 0))\n",
   "generator": "def generate(rng, size):\n    n = max(1, min(size, 200000))\n    vals = [rng.randint(-10 ** 9, 10 ** 9) for _ in range(n)]\n    return f\"{n}\\n{' '.join(map(str, vals))}\\n\"\n",

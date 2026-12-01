@@ -1,4 +1,4 @@
-"""Test thuần logic — không cần DB/API, chạy cực nhanh trong CI."""
+"""Pure-logic tests — no DB/API needed, run extremely fast in CI."""
 import pytest
 
 from app.rl import agent

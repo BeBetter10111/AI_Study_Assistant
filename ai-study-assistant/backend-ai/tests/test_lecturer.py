@@ -178,13 +178,13 @@ async def test_export_markdown_and_docx_with_and_without_answers(app_client, mon
     paper = (await app_client.post("/api/lecturer/papers", headers=h, json={"title": "Đề 1", "item_ids": ids})).json()
     url = f"/api/lecturer/papers/{paper['id']}/export"
     md = await app_client.get(url + "?format=md", headers=h)
-    assert md.status_code == 200 and "Đáp án" not in md.text and "Phần I. Trắc nghiệm" in md.text
+    assert md.status_code == 200 and "Answer key" not in md.text and "Part I. Multiple choice" in md.text
     md_ans = await app_client.get(url + "?format=md&include_answers=true", headers=h)
-    assert "Đáp án và thang điểm" in md_ans.text and "Nội dung" in md_ans.text      # rubric criteria listed
+    assert "Answer key and marking scheme" in md_ans.text and "Nội dung" in md_ans.text      # rubric criteria listed
     docx = await app_client.get(url + "?include_answers=true", headers=h)
     assert docx.status_code == 200 and docx.content[:2] == b"PK" and "attachment" in docx.headers["content-disposition"]
     text = "\n".join(p.text for p in Document(io.BytesIO(docx.content)).paragraphs)
-    assert "Đề 1" in text and "Đáp án và thang điểm" in text
+    assert "Đề 1" in text and "Answer key and marking scheme" in text
     other = await _user(app_client, "lec10")
     assert (await app_client.get(url, headers=other)).status_code == 404
     assert (await app_client.delete(f"/api/lecturer/papers/{paper['id']}", headers=h)).status_code == 204

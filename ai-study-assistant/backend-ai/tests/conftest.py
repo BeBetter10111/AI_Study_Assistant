@@ -1,13 +1,13 @@
-"""Fixture dùng chung cho test suite.
+"""Shared fixtures for the test suite.
 
-Các thư viện AI nặng (torch, vllm, outlines, qdrant-client,
+The heavy AI libraries (torch, vllm, outlines, qdrant-client,
 sentence-transformers, langchain-text-splitters, PyMuPDF, python-docx,
-python-pptx) được "giả" (stub) trước khi bất kỳ module nào trong `app`
-được import, vì CI không có GPU và không đủ thời gian/dung lượng để cài
-các gói này (xem requirements-ci.txt). Test suite vẫn kiểm tra được toàn
-bộ logic thật của API (auth, upload, chat, quiz, RL) vì các module đó chỉ
-GỌI đến những thư viện này qua các hàm mỏng — hành vi thật được test riêng
-thủ công / kiểm thử tích hợp trên môi trường có GPU thật trước khi release.
+python-pptx) are stubbed out before any module in `app`
+is imported, because CI has no GPU and not enough time/disk space to install
+these packages (see requirements-ci.txt). The test suite can still check all
+of the API's real logic (auth, upload, chat, quiz, RL) because those modules only
+CALL these libraries through thin functions — the real behaviour is tested separately
+manually / by integration tests on an environment with a real GPU before release.
 """
 import sys
 import types
@@ -57,7 +57,7 @@ def _install_heavy_stubs() -> None:
         @staticmethod
         def json(model, schema_class):
             def _gen(prompt, temperature=0.1):
-                raise RuntimeError("stub generator — không dùng trong test")
+                raise RuntimeError("stub generator — not used in tests")
 
             return _gen
 
@@ -92,6 +92,7 @@ def _install_heavy_stubs() -> None:
         Filter=lambda *a, **k: None,
         FieldCondition=lambda *a, **k: None,
         MatchValue=lambda *a, **k: None,
+        MatchAny=lambda *a, **k: None,
     )
     qdrant_client.http = qdrant_http
 
@@ -128,8 +129,8 @@ _install_heavy_stubs()
 
 @pytest.fixture
 async def app_client():
-    """AsyncClient gắn thẳng vào FastAPI app, dùng SQLite trong bộ nhớ thay
-    cho Postgres thật — đủ để kiểm tra logic route/DB mà không cần Docker.
+    """AsyncClient attached directly to the FastAPI app, using in-memory SQLite instead
+    of real Postgres — enough to check the route/DB logic without Docker.
     """
     from httpx import ASGITransport, AsyncClient
 

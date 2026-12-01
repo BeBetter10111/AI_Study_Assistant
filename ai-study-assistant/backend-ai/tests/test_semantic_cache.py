@@ -1,6 +1,6 @@
-"""Semantic cache: tính đúng đắn (hit/miss), cô lập giữa user, vô hiệu hóa, giới hạn, chịu lỗi.
+"""Semantic cache: correctness (hit/miss), isolation between users, invalidation, limits, fault tolerance.
 
-Chạy trên fakeredis. Muốn chạy trên Redis thật: ``TEST_REDIS_URL=redis://localhost:6379/15 pytest ...``.
+Runs on fakeredis. To run on real Redis: ``TEST_REDIS_URL=redis://localhost:6379/15 pytest ...``.
 """
 import os
 

@@ -55,7 +55,7 @@ function BankItem({ item, selected, onToggle, onChanged, onError }) {
         <span className={`badge badge--${item.status === "approved" ? "ok" : "warn"}`}>
           {item.status === "approved" ? "Approved" : "Draft"}
         </span>
-        {item.source_ref && <span className="field-hint">Nguồn: {item.source_ref}</span>}
+        {item.source_ref && <span className="field-hint">Source: {item.source_ref}</span>}
       </div>
       {open && (
         <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
@@ -107,7 +107,7 @@ function BankItem({ item, selected, onToggle, onChanged, onError }) {
               }, "Could not update.")}>
               {item.status === "approved" ? "Unapprove" : "Approve"}
             </button>
-            {!editing && <button type="button" className="btn" onClick={() => setEditing(true)}>Sửa</button>}
+            {!editing && <button type="button" className="btn" onClick={() => setEditing(true)}>Edit</button>}
             <button type="button" className="btn" disabled={busy}
               onClick={() => run(async () => { await deleteBankItem(item.id); onChanged(); }, "Could not delete.")}>Delete</button>
           </div>

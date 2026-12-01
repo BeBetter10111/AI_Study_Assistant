@@ -7,6 +7,7 @@ import {
   uploadDocument,
   getDocumentStatus,
   listDocuments,
+  listLibrary,
   deleteDocument,
   listConversations,
   getConversation,
@@ -14,7 +15,6 @@ import {
 } from "./services/api";
 import ChatWindow from "./features/chatbot/ChatWindow";
 import QuizPlayer from "./features/quiz/QuizPlayer";
-import FlashcardDeck from "./features/flashcard/FlashcardDeck";
 import LoginPage from "./features/auth/LoginPage";
 import SignupPage from "./features/auth/SignupPage";
 import ForgotPasswordPage from "./features/auth/ForgotPasswordPage";
@@ -25,7 +25,11 @@ import SettingsPage from "./features/settings/SettingsPage";
 import PracticePage from "./features/practice/PracticePage";
 import ProblemPage from "./features/practice/ProblemPage";
 import AchievementsPage from "./features/practice/AchievementsPage";
+import ExamView from "./features/exam/ExamView";
+import LecturerView from "./features/lecturer/LecturerView";
+import SpeakingView from "./features/speaking/SpeakingView";
 import ProblemAdminPage from "./features/admin/ProblemAdminPage";
+import LibraryAdminPage from "./features/admin/LibraryAdminPage";
 import { getStats, startPracticeSocket, stopPracticeSocket } from "./services/practice";
 import Sidebar from "./components/Sidebar";
 import ConfirmDialog from "./components/ConfirmDialog";
@@ -37,7 +41,9 @@ const DONE_STATUSES = ["embedded", "failed"];
 
 // Screens available after login. Store the route in the URL hash (#/profile, #/practice/<slug>) so reloads stay
 // on the same screen.
-const VIEWS = ["chat", "quiz", "flashcard", "profile", "settings", "practice", "achievements", "admin"];
+const VIEWS = [
+  "chat", "quiz", "exam", "speaking", "lecturer", "profile", "settings", "practice", "achievements", "admin", "library",
+];
 const PRACTICE_VIEWS = ["practice", "achievements"];
 const readRoute = () => {
   const [name, ...rest] = window.location.hash.replace(/^#\/?/, "").split("/");
@@ -109,7 +115,9 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0); // Changing this remounts ChatWindow with a different conversation.
   const [profile, setProfile] = useState(null);
   const [documentId, setDocumentId] = useState(null);
-  const [uploads, setUploads] = useState([]); 
+  const [uploads, setUploads] = useState([]);
+  const [library, setLibrary] = useState([]); // textbooks of the learner's grade (shared library)
+  const [quizTopic, setQuizTopic] = useState(""); // weak topic sent from exam mode to the quiz screen
 
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
@@ -278,6 +286,35 @@ export default function App() {
     };
   }, [userEmail, refreshConversations]);
 
+  // Shared textbook library: learners (profile has a grade) see the books of their grade and series. Reload when
+  // the grade or series changes in the profile.
+  const learnerGrade = profile?.grade_level ?? null;
+  const learnerSeries = profile?.textbook_series ?? null;
+  useEffect(() => {
+    if (!userEmail || !learnerGrade) {
+      setLibrary([]);
+      return undefined;
+    }
+    let cancelled = false;
+    listLibrary()
+      .then((res) => {
+        if (!cancelled) setLibrary(res.data);
+      })
+      .catch(() => {
+        /* The library is optional: keep the current list. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userEmail, learnerGrade, learnerSeries]);
+
+  // A selected textbook that is no longer visible (grade/series changed) must not stay as the chat scope.
+  useEffect(() => {
+    if (documentId && !uploads.some((u) => u.id === documentId) && !library.some((b) => b.id === documentId)) {
+      setDocumentId(null);
+    }
+  }, [documentId, uploads, library]);
+
   // Practice room: live verdict socket for the whole session + streak/level stats for the header and sidebar.
   const refreshStats = useCallback(() => {
     getStats()
@@ -321,7 +358,7 @@ export default function App() {
       setDocumentId(res.data.document_id || null);
       setChatKey((k) => k + 1);
     } catch (err) {
-      setNotice(getErrorMessage(err, "Không mở được cuộc trò chuyện này."));
+      setNotice(getErrorMessage(err, "Couldn't open this conversation."));
       refreshConversations();
     }
   };
@@ -353,7 +390,7 @@ export default function App() {
         if (conversationId === target.id) startNewChat();
       }
     } catch (err) {
-      setNotice(getErrorMessage(err, "Không xóa được. Vui lòng thử lại."));
+      setNotice(getErrorMessage(err, "Couldn't delete. Please try again."));
     }
   };
 
@@ -446,10 +483,12 @@ export default function App() {
     }
   }
 
-  const scopeName = documentId ? uploads.find((u) => u.id === documentId)?.name : null;
+  const scopeName = documentId
+    ? uploads.find((u) => u.id === documentId)?.name || library.find((b) => b.id === documentId)?.filename
+    : null;
   const isAdmin = (profile?.role || "").toLowerCase() === "admin";
   const openProblem = (slug) => navigate(`practice/${encodeURIComponent(slug)}`);
-  const scopeLabel = scopeName || "Tất cả tài liệu";
+  const scopeLabel = scopeName || "All documents";
 
   return (
     <div className="app" data-nav={navOpen ? "open" : "closed"}>
@@ -481,6 +520,7 @@ export default function App() {
         onClose={() => setNavOpen(false)}
         isAdmin={isAdmin}
         streak={practiceStats?.streak}
+        library={library}
       />
       <div className="scrim" onClick={() => setNavOpen(false)} />
 
@@ -489,7 +529,7 @@ export default function App() {
           <button
             type="button"
             className="icon-btn"
-            aria-label="Mở thanh bên"
+            aria-label="Open sidebar"
             onClick={() => setNavOpen(true)}
           >
             <Icon name="menu" size={20} />
@@ -497,13 +537,13 @@ export default function App() {
           <span className="brand">AI Study Assistant</span>
         </div>
 
-        {/* Keep Q&A / Quiz / Flashcards in memory so their content is preserved when navigating between pages. */}
+        {/* Keep Q&A / Quiz in memory so their content is preserved when navigating between pages. */}
         <main className="view view--chat" hidden={view !== "chat"}>
           <ChatWindow
             key={chatKey}
             documentId={documentId}
             scopeLabel={scopeLabel}
-            hasDocuments={uploads.length > 0}
+            hasDocuments={uploads.length > 0 || library.length > 0}
             conversationId={conversationId}
             initialMessages={initialMessages}
             onConversationCreated={setConversationId}
@@ -511,10 +551,25 @@ export default function App() {
           />
         </main>
         <main className="view" hidden={view !== "quiz"}>
-          <QuizPlayer documentId={documentId} scopeLabel={scopeLabel} />
+          <QuizPlayer documentId={documentId} scopeLabel={scopeLabel} prefillTopic={quizTopic} />
         </main>
-        <main className="view" hidden={view !== "flashcard"}>
-          <FlashcardDeck documentId={documentId} scopeLabel={scopeLabel} />
+        <main className="view" hidden={view !== "exam"}>
+          <ExamView
+            documentId={documentId}
+            scopeLabel={scopeLabel}
+            onPracticeTopic={(topic) => {
+              setQuizTopic(topic);
+              navigate("quiz");
+            }}
+          />
+        </main>
+        {view === "speaking" && (
+          <main className="view">
+            <SpeakingView />
+          </main>
+        )}
+        <main className="view" hidden={view !== "lecturer"}>
+          <LecturerView documentId={documentId} scopeLabel={scopeLabel} />
         </main>
         {view === "practice" && (
           <main className="view">
@@ -541,7 +596,18 @@ export default function App() {
               <ProblemAdminPage onTryProblem={openProblem} />
             ) : (
               <div className="page">
-                <p className="page-sub">{profile ? "Trang này chỉ dành cho quản trị viên." : "Đang tải…"}</p>
+                <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>
+              </div>
+            )}
+          </main>
+        )}
+        {view === "library" && (
+          <main className="view">
+            {isAdmin ? (
+              <LibraryAdminPage />
+            ) : (
+              <div className="page">
+                <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>
               </div>
             )}
           </main>
@@ -564,9 +630,9 @@ export default function App() {
 
       {confirmingLogout && (
         <ConfirmDialog
-          title="Đăng xuất?"
-          message="Bạn sẽ cần đăng nhập lại để tiếp tục sử dụng. Tài liệu và các cuộc trò chuyện của bạn vẫn được lưu."
-          confirmLabel="Đăng xuất"
+          title="Log out?"
+          message="You'll need to log in again to continue. Your documents and conversations are saved."
+          confirmLabel="Log out"
           danger
           onConfirm={handleLogout}
           onCancel={() => setConfirmingLogout(false)}
@@ -575,13 +641,13 @@ export default function App() {
 
       {pendingDelete && (
         <ConfirmDialog
-          title={pendingDelete.type === "document" ? "Xóa tài liệu?" : "Xóa cuộc trò chuyện?"}
+          title={pendingDelete.type === "document" ? "Delete document?" : "Delete conversation?"}
           message={
             pendingDelete.type === "document"
-              ? `“${pendingDelete.name}” sẽ bị xóa cùng toàn bộ dữ liệu đã xử lý. Không thể hoàn tác. Lịch sử trò chuyện và quiz vẫn được giữ.`
-              : `Toàn bộ tin nhắn trong “${pendingDelete.name}” sẽ bị xóa. Không thể hoàn tác.`
+              ? `“${pendingDelete.name}” will be deleted along with all of its processed data. This can't be undone. Your chat history and quizzes are kept.`
+              : `All messages in “${pendingDelete.name}” will be deleted. This can't be undone.`
           }
-          confirmLabel="Xóa"
+          confirmLabel="Delete"
           danger
           onConfirm={confirmDelete}
           onCancel={() => setPendingDelete(null)}

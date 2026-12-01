@@ -1,11 +1,11 @@
-"""Tự nâng cấp schema Postgres (chỉ THÊM, không bao giờ xoá dữ liệu) khi backend khởi động.
+"""Auto-upgrade the Postgres schema (only ADDS, never deletes data) when the backend starts.
 
-Vì sao cần: ``scripts/init_db.sql`` chỉ chạy khi volume Postgres còn TRỐNG. Mỗi lần code thêm cột
-(``full_name``, ``phone``, ``password_changed_at``...) hoặc bảng mới, database đã tồn tại từ trước
-không có chúng, và MỌI truy vấn ``users`` nổ ``UndefinedColumnError`` -> HTTP 500 ở đăng ký lẫn
-đăng nhập. Tất cả câu lệnh ở đây đều idempotent (``IF NOT EXISTS``) nên chạy nhiều lần vẫn an toàn.
+Why it is needed: ``scripts/init_db.sql`` only runs when the Postgres volume is still EMPTY. Every time the code adds a column
+(``full_name``, ``phone``, ``password_changed_at``...) or a new table, a database that already existed
+does not have them, and EVERY ``users`` query blows up with ``UndefinedColumnError`` -> HTTP 500 on both sign-up and
+login. Every statement here is idempotent (``IF NOT EXISTS``), so running it repeatedly is safe.
 
-Tắt bằng biến môi trường ``AUTO_MIGRATE_SCHEMA=false`` nếu bạn muốn tự quản lý migration.
+Disable with the environment variable ``AUTO_MIGRATE_SCHEMA=false`` if you want to manage migrations yourself.
 """
 import logging
 from pathlib import Path
@@ -29,7 +29,9 @@ _CREATE_TABLES: list[tuple[str, str]] = [
             hashed_password VARCHAR(255) NOT NULL,
             role          VARCHAR(50)  NOT NULL DEFAULT 'Staff',
             created_at    TIMESTAMPTZ  DEFAULT now(),
-            password_changed_at TIMESTAMPTZ
+            password_changed_at TIMESTAMPTZ,
+            grade_level   SMALLINT     CHECK (grade_level BETWEEN 1 AND 12),
+            textbook_series VARCHAR(32)
         )"""),
     ("documents", """
         CREATE TABLE IF NOT EXISTS documents (
@@ -57,6 +59,7 @@ _CREATE_TABLES: list[tuple[str, str]] = [
             user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             difficulty_index INT NOT NULL DEFAULT 0,
             reward_history_json TEXT NOT NULL DEFAULT '[]',
+            answers_at_level INT NOT NULL DEFAULT 0,
             updated_at TIMESTAMPTZ DEFAULT now()
         )"""),
     ("conversations", """
@@ -104,6 +107,13 @@ _ADD_COLUMNS: list[tuple[str, str, str]] = [
     ("users", "role", "VARCHAR(50) NOT NULL DEFAULT 'Staff'"),
     ("users", "created_at", "TIMESTAMPTZ DEFAULT now()"),
     ("users", "password_changed_at", "TIMESTAMPTZ"),
+    ("users", "grade_level", "SMALLINT CHECK (grade_level BETWEEN 1 AND 12)"),
+    ("users", "textbook_series", "VARCHAR(32)"),
+    ("user_rl_states", "answers_at_level", "INT NOT NULL DEFAULT 0"),
+    ("documents", "is_library", "BOOLEAN NOT NULL DEFAULT false"),
+    ("documents", "grade_level", "SMALLINT"),
+    ("documents", "subject", "VARCHAR(32)"),
+    ("documents", "textbook_series", "VARCHAR(32)"),
     ("documents", "owner_id", "UUID REFERENCES users(id)"),
     ("documents", "mime_type", "VARCHAR(128)"),
     ("documents", "status", "VARCHAR(32) DEFAULT 'pending'"),
@@ -124,17 +134,23 @@ _INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_prt_user_id ON password_reset_tokens(user_id)",
     "CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_id, updated_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_documents_library ON documents(grade_level, textbook_series) WHERE is_library",
 ]
 
 
-# Practice room tables: the migration files are the single source of DDL (init_db.sql / manual migration /
-# auto-migrate). Listed in order; every statement is idempotent.
+# Knowledge-graph, practice-room and exam/lecturer tables: the migration files are the single source of DDL
+# (init_db.sql / manual migration / auto-migrate). Listed in order; every statement is idempotent.
 _MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "scripts" / "migrations"
-_PRACTICE_SQL_FILES = ("004_knowledge_graph.sql", "004_practice.sql", "005_practice_ai.sql")
+_PRACTICE_SQL_FILES = (
+    "004_knowledge_graph.sql",
+    "004_practice.sql",
+    "005_practice_ai.sql",
+    "005_exam_lecturer.sql",
+)
 
 
 def _practice_statements() -> list[str]:
-    """Đọc DDL phòng luyện code từ các file migration."""
+    """Read the practice-room DDL from the migration files."""
     statements: list[str] = []
     for name in _PRACTICE_SQL_FILES:
         try:
@@ -156,7 +172,7 @@ async def _snapshot(conn) -> dict[str, set[str]]:
 
 
 async def _run(conn, sql: str, what: str) -> None:
-    """Mỗi câu lệnh chạy độc lập: một câu lỗi chỉ ghi cảnh báo, không chặn các câu còn lại."""
+    """Each statement runs independently: a failing one only logs a warning and does not block the rest."""
     try:
         await conn.execute(text(sql))
     except Exception as exc:  # noqa: BLE001
@@ -164,7 +180,7 @@ async def _run(conn, sql: str, what: str) -> None:
 
 
 async def ensure_schema(engine: AsyncEngine) -> list[str]:
-    """Đưa database về đúng schema mà code mong đợi. Trả về danh sách thay đổi đã áp dụng."""
+    """Bring the database to the schema the code expects. Returns the list of changes that were applied."""
     if engine.dialect.name != "postgresql":
         return []
 
