@@ -34,6 +34,8 @@ import { getStats, startPracticeSocket, stopPracticeSocket } from "./services/pr
 import Sidebar from "./components/Sidebar";
 import ConfirmDialog from "./components/ConfirmDialog";
 import Icon from "./components/Icons";
+import KidApp from "./features/kids/KidApp";
+import { isPrimaryGrade } from "./features/kids/stars";
 
 const UPLOAD_CONCURRENCY = 3;
 const ALLOWED_EXT = /\.(pdf|docx|pptx|md)$/i;
@@ -114,6 +116,9 @@ export default function App() {
   const [initialMessages, setInitialMessages] = useState([]);
   const [chatKey, setChatKey] = useState(0); // Changing this remounts ChatWindow with a different conversation.
   const [profile, setProfile] = useState(null);
+  const [profileChecked, setProfileChecked] = useState(false); // true once /auth/me answered (or failed)
+  // A grown-up passed the gate in the kids screen and opened the full app (for this session only).
+  const [kidOverride, setKidOverride] = useState(false);
   const [documentId, setDocumentId] = useState(null);
   const [uploads, setUploads] = useState([]);
   const [library, setLibrary] = useState([]); // textbooks of the learner's grade (shared library)
@@ -159,12 +164,16 @@ export default function App() {
   useEffect(() => {
     if (!userEmail) return undefined;
     let cancelled = false;
+    setProfileChecked(false);
     getMe()
       .then((res) => {
         if (!cancelled) setProfile(res.data);
       })
       .catch((err) => {
         if (!cancelled && err?.response?.status === 401) expireSession();
+      })
+      .finally(() => {
+        if (!cancelled) setProfileChecked(true);
       });
     return () => {
       cancelled = true;
@@ -216,6 +225,7 @@ export default function App() {
     setNavOpen(false);
     setConfirmingLogout(false);
     setPendingDelete(null);
+    setKidOverride(false);
     goLogin();
   };
 
@@ -483,6 +493,35 @@ export default function App() {
     }
   }
 
+  // Wait for the profile before choosing a layout, so a child never sees the adult screen flash by.
+  if (!profileChecked && !profile) {
+    return <div className="boot" aria-busy="true" />;
+  }
+
+  // Primary-school learners (grade 1–5) get the kids screen: big buttons, Vietnamese, hints instead of answers.
+  const kidMode = isPrimaryGrade(profile?.grade_level);
+  if (kidMode && !kidOverride) {
+    return (
+      <>
+        <KidApp
+          profile={profile}
+          owner={profile?.id || userEmail}
+          library={library}
+          onLogout={handleLogout}
+          onOpenFullApp={() => {
+            setKidOverride(true);
+            navigate("profile");
+          }}
+        />
+        {notice && (
+          <div className="toast" role="alert">
+            {notice}
+          </div>
+        )}
+      </>
+    );
+  }
+
   const scopeName = documentId
     ? uploads.find((u) => u.id === documentId)?.name || library.find((b) => b.id === documentId)?.filename
     : null;
@@ -523,6 +562,12 @@ export default function App() {
         library={library}
       />
       <div className="scrim" onClick={() => setNavOpen(false)} />
+      {kidMode && (
+        // A grown-up opened the full app from the kids screen: one tap goes back before handing the device over.
+        <button type="button" className="kid-return" onClick={() => setKidOverride(false)}>
+          🧒 Back to kids screen
+        </button>
+      )}
 
       <div className="main">
         <div className="topbar">

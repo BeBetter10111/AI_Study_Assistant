@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { api, registerUser } from "../../services/api";
 import { authStyles as styles } from "./authStyles";
+import { GRADES, SCHOOL_SERIES } from "../../utils/library";
+
+// Grade 1–5 opens the kids screen after login; 6–12 keeps the full app with child-safe answers.
+const gradeLabel = (g) =>
+  g <= 5 ? `Grade ${g} (primary school)` : g <= 9 ? `Grade ${g} (lower secondary)` : `Grade ${g} (upper secondary)`;
 
 const extractErrorMessage = (err) => {
   if (!err.response) {
@@ -33,6 +38,8 @@ export default function SignupPage({ onGoLogin }) {
     phone: "",
     password: "",
     confirmPassword: "",
+    grade: "",
+    series: "",
   });
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -65,7 +72,8 @@ export default function SignupPage({ onGoLogin }) {
         email: form.email.trim(),
         phone: form.phone.trim() || null,
         password: form.password,
-        role: "Staff",
+        grade_level: form.grade ? Number(form.grade) : null,
+        textbook_series: form.grade && form.series ? form.series : null,
       });
       onGoLogin("Sign up succeed! Please login.", form.email.trim());
     } catch (err) {
@@ -152,6 +160,54 @@ export default function SignupPage({ onGoLogin }) {
               disabled={isLoading}
             />
           </div>
+
+          <div style={styles.fieldGroup}>
+            <label style={styles.label} htmlFor="su-grade">
+              Who will use this account?
+            </label>
+            <select
+              id="su-grade"
+              style={styles.select}
+              value={form.grade}
+              onChange={handleChange("grade")}
+              disabled={isLoading}
+            >
+              <option value="">Adult / university student</option>
+              {GRADES.map((g) => (
+                <option key={g} value={g}>
+                  {gradeLabel(g)}
+                </option>
+              ))}
+            </select>
+            {form.grade && Number(form.grade) <= 5 && (
+              <p style={styles.hint}>
+                A primary-school child gets a simple screen in Vietnamese with big buttons, voice input and step-by-step
+                hints. A parent can change this later in Profile.
+              </p>
+            )}
+          </div>
+
+          {form.grade && (
+            <div style={styles.fieldGroup}>
+              <label style={styles.label} htmlFor="su-series">
+                Textbook series at school
+              </label>
+              <select
+                id="su-series"
+                style={styles.select}
+                value={form.series}
+                onChange={handleChange("series")}
+                disabled={isLoading}
+              >
+                <option value="">Not sure / any series</option>
+                {SCHOOL_SERIES.map(([code, name]) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {error && <p style={styles.error}>{error}</p>}
 

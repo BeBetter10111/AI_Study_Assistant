@@ -192,6 +192,13 @@ export const downloadPaper = (id, format, includeAnswers) =>
 
 // Speaking practice (Whisper)
 export const getSpeechStatus = () => api.get("/speech/status");
+// Speech to text only (child mode: a learner says the question instead of typing it).
+export const transcribeSpeech = (blob, filename, language = "vi") => {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  form.append("language", language);
+  return api.post("/speech/transcribe", form, { timeout: 120000 });
+};
 export const practiceSpeech = (blob, filename, language, referenceText) => {
   const form = new FormData();
   form.append("file", blob, filename);

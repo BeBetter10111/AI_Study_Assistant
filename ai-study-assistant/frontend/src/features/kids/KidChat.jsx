@@ -1,0 +1,403 @@
+import { useEffect, useRef, useState } from "react";
+import Markdown from "../../components/Markdown";
+import { celebrate } from "../practice/celebrate";
+import { askQuestionStream, createConversation } from "../../services/api";
+import useVoiceInput from "./useVoiceInput";
+
+// Example questions a child can tap instead of typing, per screen and grade band.
+const EXAMPLES = {
+  ask: {
+    low: ["Cây cần gì để sống?", "Vì sao phải đánh răng?", "Con mèo ăn gì?"],
+    high: ["Vì sao có ngày và đêm?", "Vì sao phải rửa tay trước khi ăn?", "Nước có ở những đâu?"],
+  },
+  homework: {
+    1: ["5 + 3 bằng mấy?", "10 - 4 bằng mấy?"],
+    2: ["Lan có 15 cái kẹo, cho Hoa 7 cái. Hỏi Lan còn mấy cái kẹo?", "36 + 27 = ?"],
+    3: ["8 x 7 = ?", "Viết đoạn văn tả con mèo nhà em"],
+    4: ["125 x 4 = ?", "Một hình chữ nhật dài 8 cm, rộng 5 cm. Tính chu vi."],
+    5: ["3/4 + 1/4 = ?", "Một ô tô đi 45 km mỗi giờ. Hỏi 3 giờ đi được bao nhiêu km?"],
+  },
+  book: ["Bài này nói về điều gì?", "Tóm tắt bài học cho em", "Trong bài có những từ khó nào?"],
+};
+
+const HERO = {
+  ask: { emoji: "🦉", title: "Em muốn hỏi gì nào?", sub: "Hỏi mình bất cứ điều gì trong sách học của em nhé!" },
+  homework: {
+    emoji: "✏️",
+    title: "Cùng làm bài tập nào!",
+    sub: "Gõ hoặc nói đề bài. Mình sẽ gợi ý từng bước để em tự làm được.",
+  },
+  book: { emoji: "📖", title: "Hỏi về cuốn sách này", sub: "Mình sẽ tìm câu trả lời trong sách cho em." },
+};
+
+const examplesFor = (mode, grade) => {
+  if (mode === "homework") return EXAMPLES.homework[grade] || EXAMPLES.homework[1];
+  if (mode === "book") return EXAMPLES.book;
+  return grade <= 2 ? EXAMPLES.ask.low : EXAMPLES.ask.high;
+};
+
+// Text for the speech engine: no emoji, no Markdown symbols.
+const speakable = (text) =>
+  (text || "")
+    .replace(/\p{Extended_Pictographic}|‍|️/gu, "")
+    .replace(/[*#`_>|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
+
+// The browser's Vietnamese voice, best first. Without one, Chrome reads Vietnamese with an English voice, which a
+// child cannot understand, so we never speak without it. Edge's online voices (HoaiMy, NamMinh) sound the best.
+const pickVietnameseVoice = () => {
+  if (!canSpeak) return null;
+  const vi = window.speechSynthesis.getVoices().filter((v) => /^vi([-_]|$)/i.test(v.lang));
+  const score = (v) => (/natural|online|hoaimy|namminh/i.test(v.name) ? 3 : /google/i.test(v.name) ? 2 : 1);
+  return vi.sort((a, b) => score(b) - score(a))[0] || null;
+};
+
+// Shown while waiting, so a long answer (slow model) does not look stuck.
+const waitingText = (seconds, homework) =>
+  seconds < 8
+    ? "Mình đang suy nghĩ"
+    : seconds < 25
+      ? homework
+        ? "Mình đang xem kĩ bài của em"
+        : "Mình đang tìm trong sách"
+      : "Sắp xong rồi, em đợi mình chút nhé ⏳";
+
+export default function KidChat({ mode, grade, documentId = null, onStar }) {
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [lastQuestion, setLastQuestion] = useState(null);
+  const [speakingIndex, setSpeakingIndex] = useState(null);
+  const [voiceVi, setVoiceVi] = useState(pickVietnameseVoice);
+  const [ttsNote, setTtsNote] = useState(null);
+  const [waited, setWaited] = useState(0);
+  const conversationRef = useRef(null);
+  const abortRef = useRef(null);
+  const scrollRef = useRef(null);
+  const inputRef = useRef(null);
+  const voice = useVoiceInput((text) => setInput((prev) => (prev ? `${prev} ${text}` : text)));
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages, isLoading, error]);
+
+  // Voices load asynchronously in Chrome/Edge.
+  useEffect(() => {
+    if (!canSpeak) return undefined;
+    const synth = window.speechSynthesis;
+    const update = () => setVoiceVi(pickVietnameseVoice());
+    update();
+    synth.addEventListener?.("voiceschanged", update);
+    return () => synth.removeEventListener?.("voiceschanged", update);
+  }, []);
+
+  useEffect(() => {
+    if (!isLoading) {
+      setWaited(0);
+      return undefined;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => setWaited(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [isLoading]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    if (canSpeak) window.speechSynthesis.cancel();
+  }, []);
+
+  const speak = (text, index) => {
+    if (!canSpeak) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    if (speakingIndex === index) {
+      setSpeakingIndex(null);
+      return;
+    }
+    const voice = voiceVi || pickVietnameseVoice();
+    if (!voice) {
+      setTtsNote(
+        "Máy này chưa có giọng đọc tiếng Việt nên mình chưa đọc được. Nhờ bố mẹ bấm nút 👨‍👩‍👧 ở góc trên để xem cách cài nhé!"
+      );
+      return;
+    }
+    setTtsNote(null);
+    const utter = new SpeechSynthesisUtterance(speakable(text));
+    utter.voice = voice;
+    utter.lang = voice.lang;
+    utter.rate = 0.9; // a little slower for young listeners
+    utter.onend = () => setSpeakingIndex(null);
+    utter.onerror = () => setSpeakingIndex(null);
+    setSpeakingIndex(index);
+    synth.speak(utter);
+  };
+
+  const buildHistory = () =>
+    messages
+      .filter((m) => m.content && !m.partial)
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+  const send = async (preset) => {
+    const question = (typeof preset === "string" ? preset : input).trim();
+    if (!question || isLoading) return;
+    voice.clearError();
+
+    const history = buildHistory();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    // Save the conversation on the server: the homework coach reads earlier hints from it.
+    let conversationId = conversationRef.current;
+    if (!conversationId) {
+      try {
+        const created = await createConversation(documentId);
+        conversationId = created.data.id;
+        conversationRef.current = conversationId;
+      } catch {
+        conversationId = null; // chat still works, it is just not saved
+      }
+    }
+
+    setMessages((prev) => [...prev, { role: "user", content: question }]);
+    if (typeof preset !== "string") setInput("");
+    setLastQuestion(question);
+    setIsLoading(true);
+    setError(null);
+
+    let streaming = false;
+    let answered = false;
+    try {
+      await askQuestionStream(
+        question,
+        documentId,
+        (event) => {
+          if (event.type === "token") {
+            if (!streaming) {
+              streaming = true;
+              setMessages((prev) => [...prev, { role: "assistant", content: event.text, partial: true }]);
+            } else {
+              setMessages((prev) => {
+                const last = prev[prev.length - 1];
+                return [...prev.slice(0, -1), { ...last, content: last.content + event.text }];
+              });
+            }
+          } else if (event.type === "result") {
+            answered = true;
+            const { answer, intent } = event.data;
+            const final = { role: "assistant", content: answer, intent };
+            const wasStreaming = streaming;
+            setMessages((prev) => (wasStreaming ? [...prev.slice(0, -1), final] : [...prev, final]));
+            if (intent === "homework_correct") {
+              celebrate(true);
+              onStar?.();
+            }
+          } else if (event.type === "error") {
+            answered = true;
+            setError("Ôi, mình đang hơi bận. Bạn đợi một chút rồi thử lại nhé!");
+          }
+        },
+        { history, signal: controller.signal, conversationId }
+      );
+      if (!answered) setError("Mình chưa trả lời được. Bạn thử lại nhé!");
+    } catch (err) {
+      if (err?.name !== "AbortError") setError("Ôi, có lỗi kết nối rồi. Bạn thử lại nhé!");
+    } finally {
+      abortRef.current = null;
+      setIsLoading(false);
+    }
+  };
+
+  const retry = () => {
+    if (!lastQuestion) return;
+    // Drop the unanswered question so it is not shown twice.
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      return last?.role === "user" ? prev.slice(0, -1) : prev.filter((m) => !m.partial);
+    });
+    send(lastQuestion);
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  const hero = HERO[mode] || HERO.ask;
+  const isEmpty = messages.length === 0 && !isLoading && !error;
+  const lastIndex = messages.length - 1;
+
+  return (
+    <div className="kid-chat">
+      <div className="kid-chat-scroll" ref={scrollRef}>
+        {isEmpty ? (
+          <div className="kid-hero">
+            <div className="kid-hero-emoji" aria-hidden="true">
+              {hero.emoji}
+            </div>
+            <h1 className="kid-hero-title">{hero.title}</h1>
+            <p className="kid-hero-sub">{hero.sub}</p>
+            <p className="kid-try">Thử bấm một câu nhé:</p>
+            <div className="kid-chips">
+              {examplesFor(mode, grade).map((q) => (
+                <button key={q} type="button" className="kid-chip" onClick={() => send(q)}>
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="kid-col">
+            {messages.map((m, i) =>
+              m.role === "user" ? (
+                <div key={i} className="kid-msg kid-msg--user">
+                  {m.content}
+                </div>
+              ) : (
+                <AssistantMessage
+                  key={i}
+                  message={m}
+                  isLast={i === lastIndex && !isLoading}
+                  speaking={speakingIndex === i}
+                  onSpeak={() => speak(m.content, i)}
+                  onMoreHint={() => send("Gợi ý tiếp")}
+                  onAnswer={() => inputRef.current?.focus()}
+                />
+              )
+            )}
+            {isLoading && !messages[lastIndex]?.partial && (
+              <div className="kid-thinking" role="status">
+                <span aria-hidden="true">🤔</span> {waitingText(waited, mode === "homework")}
+                <span className="kid-dots" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              </div>
+            )}
+            {ttsNote && (
+              <div className="kid-error" role="status">
+                <span>🔇 {ttsNote}</span>
+                <button type="button" className="kid-btn kid-btn--ghost" onClick={() => setTtsNote(null)}>
+                  Đã hiểu
+                </button>
+              </div>
+            )}
+            {error && (
+              <div className="kid-error" role="alert">
+                <span>{error}</span>
+                {lastQuestion && !isLoading && (
+                  <button type="button" className="kid-btn kid-btn--ghost" onClick={retry}>
+                    🔄 Thử lại
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="kid-composer-wrap">
+        {(voice.state === "recording" || voice.state === "working" || voice.error) && (
+          <p className={`kid-voice-note${voice.error ? " is-err" : ""}`} role="status">
+            {voice.error ||
+              (voice.state === "recording"
+                ? "🎙️ Mình đang nghe… Nói xong thì bấm lại nút micro nhé!"
+                : "✨ Đang chuyển giọng nói thành chữ…")}
+          </p>
+        )}
+        <div className="kid-composer">
+          {voice.available && (
+            <button
+              type="button"
+              className={`kid-mic${voice.state === "recording" ? " is-on" : ""}`}
+              onClick={voice.toggle}
+              disabled={isLoading || voice.state === "working"}
+              aria-label={voice.state === "recording" ? "Dừng nói" : "Bấm để nói"}
+              title={voice.state === "recording" ? "Dừng nói" : "Bấm để nói"}
+            >
+              {voice.state === "recording" ? "⏹️" : "🎤"}
+            </button>
+          )}
+          <textarea
+            ref={inputRef}
+            className="kid-input"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={mode === "homework" ? "Gõ đề bài hoặc câu trả lời của em…" : "Em muốn hỏi gì nào?"}
+            aria-label="Câu hỏi của em"
+            rows={1}
+            disabled={isLoading}
+          />
+          <button
+            type="button"
+            className="kid-send"
+            onClick={() => send()}
+            disabled={isLoading || !input.trim()}
+            aria-label="Gửi"
+          >
+            Gửi ➤
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// One assistant reply. Homework replies ("💡 Gợi ý 1/3", "✅ Lời giải") become cards with big buttons, so a child
+// never has to type "gợi ý tiếp".
+function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAnswer }) {
+  const { content, intent } = message;
+  const lines = (content || "").split("\n");
+  const isCard = intent === "homework_hint" || intent === "homework_solution";
+  const heading = isCard ? lines[0].replace(/:$/, "") : null;
+  const body = isCard ? lines.slice(1).join("\n").trim() : content;
+
+  const variant =
+    intent === "homework_hint"
+      ? "hint"
+      : intent === "homework_solution"
+        ? "solution"
+        : intent === "homework_correct"
+          ? "correct"
+          : intent === "safety"
+            ? "care"
+            : "plain";
+
+  return (
+    <div className={`kid-msg kid-msg--ai kid-msg--${variant}`}>
+      {intent === "homework_correct" && (
+        <div className="kid-star-pop" aria-hidden="true">
+          ⭐ +1
+        </div>
+      )}
+      {heading && <div className="kid-card-head">{heading}</div>}
+      <Markdown text={body || ""} className="kid-md" />
+      <div className="kid-msg-actions">
+        {canSpeak && !message.partial && (
+          <button type="button" className="kid-btn kid-btn--ghost" onClick={onSpeak} aria-pressed={speaking}>
+            {speaking ? "⏹️ Dừng đọc" : "🔊 Nghe"}
+          </button>
+        )}
+        {intent === "homework_hint" && isLast && (
+          <>
+            <button type="button" className="kid-btn kid-btn--hint" onClick={onMoreHint}>
+              💡 Gợi ý tiếp
+            </button>
+            <button type="button" className="kid-btn kid-btn--answer" onClick={onAnswer}>
+              ✏️ Em trả lời
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

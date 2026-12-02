@@ -72,6 +72,7 @@ export const authStyles = {
     marginTop: "4px",
   },
   error: { fontSize: "13.5px", color: "var(--danger)", margin: 0 },
+  hint: { fontSize: "12.5px", color: "var(--muted)", margin: 0, lineHeight: "1.45" },
   info: { fontSize: "13.5px", color: "var(--ok)", margin: 0 },
   notice: {
     fontSize: "13.5px",

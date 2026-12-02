@@ -295,3 +295,57 @@ async def test_non_stream_query_also_coaches(app_client, calculator, llm):
     headers = await _login(app_client)
     res = await app_client.post("/api/chat/query", headers=headers, json={"question": "45 + 27 = ?"})
     assert res.json()["intent"] == "homework_hint"
+
+
+# --- Speed on a slow (CPU) model: fewer calls, shorter prompts, capped output -------------------------------------
+@pytest.fixture
+def counted(monkeypatch):
+    """Counts textbook searches and records the keyword arguments of every LLM call."""
+    state = {"searches": 0, "kwargs": [], "replies": []}
+
+    def search(**k):
+        state["searches"] += 1
+        return []
+
+    def strict(prompt, system_prompt, *a, **k):
+        state["kwargs"].append(k)
+        return state["replies"].pop(0) if state["replies"] else "Đề bài cho biết gì, và hỏi gì nhỉ?"
+
+    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response_strict", strict)
+    return state
+
+
+async def test_math_hint_and_answer_check_skip_textbook_search(app_client, calculator, counted):
+    headers = await _login(app_client)
+    await _ask(app_client, headers, "15 - 7 bằng mấy?")
+    history = [{"role": "user", "content": "Lan có 15 cái kẹo, cho Hoa 7 cái. Lan còn mấy cái?"},
+               {"role": "assistant", "content": "💡 Gợi ý 1/3:\nĐề cho gì?"}]
+    counted["replies"] = ["CHƯA ĐÚNG\nBạn đếm lại nhé."]
+    await _ask(app_client, headers, "6", history)
+    assert counted["searches"] == 0
+
+
+async def test_writing_hint_still_uses_textbook(app_client, calculator, counted):
+    headers = await _login(app_client, grade=3)
+    await _ask(app_client, headers, "Viết giúp con đoạn văn tả con mèo nhà em")
+    assert counted["searches"] >= 1
+
+
+async def test_homework_llm_output_is_capped(app_client, calculator, counted, monkeypatch):
+    monkeypatch.setattr(settings, "kid_hint_max_tokens", 123)
+    monkeypatch.setattr(settings, "kid_solution_max_tokens", 321)
+    headers = await _login(app_client)
+    await _ask(app_client, headers, "15 - 7 bằng mấy?")
+    history = [{"role": "user", "content": "15 - 7 bằng mấy?"},
+               {"role": "assistant", "content": "💡 Gợi ý 3/3:\n15 - 7 = ?"}]
+    await _ask(app_client, headers, "gợi ý tiếp", history)
+    assert [k.get("max_tokens") for k in counted["kwargs"]] == [123, 321]
+
+
+async def test_homework_cjk_is_stripped_without_second_llm_call(app_client, calculator, counted):
+    headers = await _login(app_client)
+    counted["replies"] = ["Bạn thử 加法 đếm từng cái kẹo nhé?"]
+    data = await _ask(app_client, headers, "15 - 7 bằng mấy?")
+    assert len(counted["kwargs"]) == 1
+    assert "加" not in data["answer"] and "đếm từng cái kẹo" in data["answer"]

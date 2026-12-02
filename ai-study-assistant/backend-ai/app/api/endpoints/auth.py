@@ -41,6 +41,22 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     phone: Optional[str] = Field(default=None, max_length=30)
     password: str = Field(min_length=8, max_length=MAX_PASSWORD_LENGTH)
+    # School grade 1–12 (child mode in chat; grade 1–5 also gets the kids screen); null = adult learner.
+    grade_level: Optional[int] = Field(default=None, ge=1, le=12)
+    # Textbook series of the learner's school (app.kids.library.SERIES); only kept when a grade is given.
+    textbook_series: Optional[str] = Field(default=None, max_length=32)
+
+
+def _check_series(series: Optional[str]) -> Optional[str]:
+    """A school series code, or None. The shared "every series" tag is for books only, not for a learner."""
+    series = (series or "").strip() or None
+    if series is not None and (series not in LIBRARY_SERIES or series == SHARED_SERIES):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown textbook series. Choose one of: "
+                   f"{', '.join(s for s in LIBRARY_SERIES if s != SHARED_SERIES)}.",
+        )
+    return series
 
 
 class LoginRequest(BaseModel):
@@ -78,6 +94,7 @@ async def register(request: Request, payload: RegisterRequest, db: AsyncSession 
 
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=REGISTER_CONFLICT_MESSAGE)
+    series = _check_series(payload.textbook_series) if payload.grade_level else None
 
     # Security: role is ALWAYS forced to the default unprivileged role at public
     # registration — never read from the client payload.  An Admin must use the
@@ -91,6 +108,8 @@ async def register(request: Request, payload: RegisterRequest, db: AsyncSession 
         phone=payload.phone or None,
         hashed_password=hashed_password,
         role=PUBLIC_SELF_REGISTER_ROLE,
+        grade_level=payload.grade_level,
+        textbook_series=series,
     )
     db.add(user)
     try:
@@ -217,14 +236,7 @@ async def update_me(
     if "grade_level" in sent:
         changes["grade_level"] = payload.grade_level
     if "textbook_series" in sent:
-        series = (payload.textbook_series or "").strip() or None
-        if series is not None and (series not in LIBRARY_SERIES or series == SHARED_SERIES):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Unknown textbook series. Choose one of: "
-                       f"{', '.join(s for s in LIBRARY_SERIES if s != SHARED_SERIES)}.",
-            )
-        changes["textbook_series"] = series
+        changes["textbook_series"] = _check_series(payload.textbook_series)
 
     if changes.get("username") and changes["username"] != current_user.username:
         taken = await db.execute(

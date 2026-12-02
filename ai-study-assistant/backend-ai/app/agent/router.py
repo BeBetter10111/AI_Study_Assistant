@@ -8,6 +8,7 @@ call disambiguates.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -86,9 +87,27 @@ class RouteDecision:
         return ""
 
 
+# Paraphrases the fixed list misses ("Tell me about your abilities", "what can you help me with", ...).
+# Every pattern is anchored on the assistant ("you"/"your"/"bạn"), so questions about the document
+# ("What are the abilities of a white blood cell?") are NOT caught.
+_IDENTITY_RE = re.compile(
+    r"\btell me (?:a bit |more )?about (?:yourself|you\b|your (?:abilities|capabilities|skills|features))"
+    r"|\byour (?:abilities|ability|capabilities|capability|skills|features|functions|limitations|limits|purpose|name)\b"
+    r"|\b(?:what|how) (?:can|could) you (?:do|help|assist|offer)\b"
+    r"|\bwhat (?:do you do|are you (?:able to do|good at|for))\b"
+    r"|\bhow (?:do you|does this (?:app|assistant|tool)) work\b"
+    r"|\bare you (?:an? )?(?:ai|bot|robot|chatbot|human|real person)\b"
+    r"|khả năng của bạn|chức năng của bạn|giới thiệu (?:bản thân|về mình)|bạn biết làm gì"
+    r"|bạn (?:có thể )?(?:giúp|hỗ trợ) (?:(?:tôi|mình|em|tớ) )?(?:được )?(?:những )?(?:gì|việc gì)",
+    re.IGNORECASE,
+)
+
+
 def _is_identity_question(question: str) -> bool:
-    lowered = question.lower().strip()
-    return len(lowered) <= 80 and any(kw in lowered for kw in IDENTITY_KEYWORDS)
+    lowered = (question or "").lower().strip()
+    if len(lowered) > 80:
+        return False
+    return any(kw in lowered for kw in IDENTITY_KEYWORDS) or bool(_IDENTITY_RE.search(lowered))
 
 
 def classify_intent_keywords(question: str) -> str:

@@ -127,3 +127,31 @@ async def test_change_password_flow(app_client):
     assert (
         await app_client.post("/api/auth/login", json={"identifier": "alice", "password": "secondpassword2"})
     ).status_code == 200
+
+
+async def test_register_can_set_grade_and_series(app_client):
+    body = {"username": "be_an", "email": "an@example.com", "password": PW, "grade_level": 2, "textbook_series": "ket_noi"}
+    res = await app_client.post("/api/auth/register", json=body)
+    assert res.status_code == 201, res.text
+    headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
+    data = (await app_client.get("/api/auth/me", headers=headers)).json()
+    assert data["grade_level"] == 2
+    assert data["textbook_series"] == "ket_noi"
+
+
+async def test_register_without_grade_is_adult_and_ignores_series(app_client):
+    body = {"username": "adult", "email": "adult@example.com", "password": PW, "textbook_series": "ket_noi"}
+    res = await app_client.post("/api/auth/register", json=body)
+    assert res.status_code == 201, res.text
+    headers = {"Authorization": f"Bearer {res.json()['access_token']}"}
+    data = (await app_client.get("/api/auth/me", headers=headers)).json()
+    assert data["grade_level"] is None
+    assert data["textbook_series"] is None
+
+
+@pytest.mark.parametrize("extra", [{"grade_level": 0}, {"grade_level": 13}, {"grade_level": 3, "textbook_series": "chung"},
+                                   {"grade_level": 3, "textbook_series": "nope"}])
+async def test_register_rejects_bad_grade_or_series(app_client, extra):
+    body = {"username": "kid", "email": "kid@example.com", "password": PW, **extra}
+    res = await app_client.post("/api/auth/register", json=body)
+    assert res.status_code == 422, res.text

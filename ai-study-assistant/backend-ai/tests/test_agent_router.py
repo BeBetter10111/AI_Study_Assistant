@@ -22,6 +22,30 @@ def test_classify_legacy_intents():
     assert classify_intent_keywords("Generate a quiz") == "quiz_generation"
 
 
+@pytest.mark.parametrize("q", [
+    "Tell me about your abilities.",
+    "Tell me about yourself",
+    "What can you help me with?",
+    "How can you help?",
+    "What are you good at?",
+    "Are you an AI?",
+    "Khả năng của bạn là gì?",
+    "Bạn có thể giúp tôi những gì?",
+    "Giới thiệu bản thân đi",
+])
+def test_identity_paraphrases(q):
+    assert classify_intent_keywords(q) == "identity"
+
+
+@pytest.mark.parametrize("q", [
+    "What are the abilities of a white blood cell?",
+    "Tell me about photosynthesis",
+    "What can a data frame do in R?",
+])
+def test_document_questions_not_identity(q):
+    assert classify_intent_keywords(q) != "identity"
+
+
 def test_math_evaluate_simple(monkeypatch):
     monkeypatch.setattr(math_tool.settings, "math_tool_enabled", True)
     result = math_tool.evaluate("2 + 2")

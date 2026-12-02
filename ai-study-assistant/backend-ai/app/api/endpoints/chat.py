@@ -350,7 +350,10 @@ def _fixed_reply(kind: str, grade: Optional[int], question: str = "") -> str:
     }[kind]
 
 
-def _child_safe_answer(answer: str, question: str, user_prompt: str, system_prompt: str, owner_id: str) -> str:
+def _child_safe_answer(
+    answer: str, question: str, user_prompt: str, system_prompt: str, owner_id: str,
+    allow_retry: bool = True, max_tokens: int = 512,
+) -> str:
     """Output check for child mode (blocking; run in a thread, inside the LLM slot).
 
     Unsafe content -> fixed safe reply. CJK letters in a Vietnamese answer -> one deterministic retry with an
@@ -362,10 +365,12 @@ def _child_safe_answer(answer: str, question: str, user_prompt: str, system_prom
         return kid_prompts.UNSAFE_OUTPUT_REPLY
     if not check.has_cjk:
         return check.answer
+    if not allow_retry:  # short homework replies: a second LLM call costs more than stripping a stray word
+        return kid_moderation.strip_cjk(check.answer) or kid_prompts.NO_CONTENT_REPLY
     logger.info("Child mode: answer contained CJK characters; regenerating once.")
     try:
         retry = llm_engine.generate_rag_response_strict(
-            user_prompt + kid_prompts.VIETNAMESE_ONLY_RETRY, system_prompt, temperature=0.0,
+            user_prompt + kid_prompts.VIETNAMESE_ONLY_RETRY, system_prompt, temperature=0.0, max_tokens=max_tokens,
         )
     except Exception:  # noqa: BLE001 - keep the first answer, cleaned
         retry = ""
@@ -404,22 +409,28 @@ def _homework_reply(
             next_level = min(next_level, turn.hints)
         turn = dataclasses.replace(turn, level=next_level)
 
-    try:
-        hits = _search_hits(turn.problem, 2, document_id, owner_id, library_scope)
-    except Exception:  # noqa: BLE001 - hints do not need the textbook to work
-        hits = []
+    # Textbook passages help explain an idea, but not to check an answer or to hint at a sum; skipping the search
+    # there also keeps the prompt short, which matters most when the LLM runs on a CPU.
+    hits: List[Dict[str, Any]] = []
+    if turn.attempt is None and turn.kind != "math":
+        try:
+            hits = _search_hits(turn.problem, 2, document_id, owner_id, library_scope)
+        except Exception:  # noqa: BLE001 - hints do not need the textbook to work
+            hits = []
     system = kid_homework.system_prompt(turn, grade, _UNTRUSTED_CONTEXT_RULE, attempt_feedback=feedback)
     user = kid_homework.user_prompt(turn, _context_block(hits) if hits else "", expected)
+    # Hints are at most 4 short sentences, a solution at most 6 steps: cap the length so a slow model stops early.
+    max_tokens = settings.kid_solution_max_tokens if turn.is_solution else settings.kid_hint_max_tokens
 
     try:
-        text = llm_engine.generate_rag_response_strict(user, system, temperature=0.3)
+        text = llm_engine.generate_rag_response_strict(user, system, temperature=0.3, max_tokens=max_tokens)
     except Exception:  # noqa: BLE001 - LLM down: fixed hints still help
         text = ""
     verdict = None
     if feedback == kid_homework.JUDGE_INSTRUCTION:
         verdict, text = kid_homework.split_judgement(text)
     if text:
-        text = _child_safe_answer(text, turn.problem, user, system, owner_id)
+        text = _child_safe_answer(text, turn.problem, user, system, owner_id, allow_retry=False)
         if verdict is None and feedback == kid_homework.JUDGE_INSTRUCTION:
             verdict, text = kid_homework.split_judgement(text)  # the label survived a regeneration
 
@@ -950,7 +961,9 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                           if verification.get("confidence") is not None else (shown or "Not applicable"))
                 yield done("verify", verify_label, detail)
 
-            if cache_session is not None:  # only complete, grounded answers are cached
+            # Only complete, grounded answers are cached. An abstention ("the context does not mention…")
+            # is not cached: otherwise one mis-routed question keeps serving the same non-answer.
+            if cache_session is not None and verification.get("confidence_label") != "abstain":
                 await cache_session.store({
                     "answer": answer,
                     "citations": [c.model_dump() for c in citations],

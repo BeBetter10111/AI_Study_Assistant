@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     # --- Child mode: homework coach (app/kids/homework.py) ---
     kid_homework_enabled: bool = True     # False -> school learners get direct answers to exercises
     kid_homework_hints: int = 3           # hint levels before the worked solution is shown
+    kid_hint_max_tokens: int = 200        # LLM output cap for a homework hint / answer check (4 short sentences)
+    kid_solution_max_tokens: int = 400    # LLM output cap for the worked solution (up to 6 steps)
 
     # --- Exam-prep mode and lecturer mode ---
     max_exams_per_user: int = 100
