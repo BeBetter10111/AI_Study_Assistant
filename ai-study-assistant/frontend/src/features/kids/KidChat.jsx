@@ -368,7 +368,11 @@ function Worksheet({ items, onAllCorrect }) {
   const [values, setValues] = useState(() => items.map(() => ""));
   const [checked, setChecked] = useState(false);
   const rewarded = useRef(false);
-  const ok = (i) => Number(String(values[i]).replace(",", ".")) === items[i].a && String(values[i]).trim() !== "";
+  // Answers are whole numbers; accept "12.345", "12,345" or "12 345" (thousands separators).
+  const ok = (i) => {
+    const typed = String(values[i]).replace(/[\s.,]/g, "");
+    return typed !== "" && Number(typed) === items[i].a;
+  };
   const right = items.filter((_, i) => ok(i)).length;
 
   const check = () => {
@@ -453,7 +457,12 @@ function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAn
         {heading && <div className="kid-card-head">{heading}</div>}
         {worksheet ? (
           <>
-            <p>{content.split("\n")[0]}</p>
+            {content
+              .split("\n")
+              .filter((line) => line.trim() && !/^\d+\.\s/.test(line))
+              .map((line, i) => (
+                <p key={i}>{line}</p>
+              ))}
             <Worksheet items={worksheet} onAllCorrect={onStar} />
           </>
         ) : (
