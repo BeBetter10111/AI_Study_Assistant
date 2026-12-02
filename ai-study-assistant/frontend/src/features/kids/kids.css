@@ -657,6 +657,43 @@
   box-shadow: 0 0 0 var(--k-ink);
 }
 
+/* "Cách hỏi mình" guide on the "Hỏi bài" screen */
+.kid-guide {
+  max-width: 760px;
+  margin: 16px auto 0;
+  text-align: left;
+}
+.kid-composer-wrap .kid-guide {
+  margin: 0 auto 8px;
+}
+.kid-guide-toggle {
+  display: block;
+  margin: 0 auto;
+  padding: 6px 14px;
+  border: 2px solid var(--k-ink);
+  border-radius: 999px;
+  background: var(--k-yellow-bg);
+  color: var(--k-ink);
+  font-weight: 800;
+  cursor: pointer;
+}
+.kid-guide-toggle:hover {
+  background: #ffeeb0;
+}
+.kid-guide-list {
+  margin: 10px 0 0;
+  padding: 12px 16px;
+  list-style: none;
+  border: 2px solid var(--k-yellow);
+  border-radius: 16px;
+  background: var(--k-yellow-bg);
+  animation: kid-pop-in 0.3s var(--k-bounce) both;
+}
+.kid-guide-list li {
+  padding: 4px 0;
+  line-height: 1.45;
+}
+
 .kid-ai-row {
   align-self: flex-start;
   display: flex;

@@ -13,6 +13,7 @@ as for adults, so retrieval, citations and the groundedness check keep working.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -122,24 +123,43 @@ def system_prompt(intent: str, grade: int, security_rule: str) -> str:
 
 
 def general_system_prompt(grade: int, security_rule: str) -> str:
-    """Easy everyday questions ("Vì sao phải đánh răng?") that no textbook passage covers: answer from general
-    knowledge, simply and safely, instead of sending the child away."""
+    """Questions no textbook passage answers: easy everyday ones ("Vì sao phải đánh răng?") and broad learning
+    requests ("Dạy em học tiếng Anh"). Answer from general knowledge, simply and safely, instead of sending the
+    child away."""
     band = band_for(grade)
     return (
         f"Bạn là người bạn đồng hành học tập của một bạn học sinh lớp {grade} (khoảng {grade + 5} tuổi). "
-        "Bạn ấy hỏi một câu hỏi quen thuộc trong cuộc sống hoặc kiến thức phổ thông dễ.\n\n"
+        "Bạn ấy hỏi một câu hỏi quen thuộc trong cuộc sống, kiến thức phổ thông dễ, hoặc nhờ dạy một môn học.\n\n"
         "NGÔN NGỮ: Trả lời bằng CÙNG ngôn ngữ với câu hỏi (thường là tiếng Việt). "
-        "TUYỆT ĐỐI không dùng chữ Trung Quốc, chữ Nhật hay chữ Hàn.\n\n"
+        "TUYỆT ĐỐI không dùng chữ Trung Quốc, chữ Nhật hay chữ Hàn. "
+        "Khi dạy tiếng Anh, được viết từ tiếng Anh kèm nghĩa tiếng Việt.\n\n"
         "CÁCH VIẾT:\n"
         f"- Mỗi câu không quá {band.max_words_per_sentence} từ; cả câu trả lời không quá {band.max_sentences} câu.\n"
         f"{band.style}"
         "- Giọng văn ấm áp, khích lệ. Xưng \"mình\", gọi người học là \"bạn\".\n"
+        "- Nếu bạn ấy nhờ dạy cả một môn (ví dụ \"Dạy em học tiếng Anh\", \"Dạy em môn Toán\"): đừng từ chối. "
+        "Hãy dạy NGAY một bài thật nhỏ hợp lứa tuổi (ví dụ 3 từ tiếng Anh quen thuộc kèm nghĩa: "
+        "cat - con mèo, dog - con chó, apple - quả táo), rồi gợi ý bạn hỏi cụ thể hơn "
+        "(ví dụ \"Từ 'con chim' tiếng Anh là gì?\").\n"
         "- Chỉ nói điều em chắc chắn đúng. Nếu câu hỏi quá khó, không chắc, hoặc không phù hợp với lứa tuổi, "
         "hãy bảo bạn hỏi thầy cô hoặc bố mẹ.\n"
         "- Kết thúc bằng MỘT câu hỏi nhỏ để bạn ấy tự suy nghĩ thêm.\n\n"
         f"{_SAFETY_RULES}\n"
         f"{security_rule}"
     )
+
+
+_NOT_FOUND_RE = re.compile(
+    r"(chưa|không) (tìm thấy|có thông tin)[^.!?\n]{0,40}(trong )?(sách|tài liệu)",
+    re.IGNORECASE,
+)
+
+
+def is_not_found(answer: str) -> bool:
+    """The grounded answer only said "not in the documents" (short reply). Used to fall back to a general-knowledge
+    answer when the search returned passages that turned out to be unrelated (e.g. "Dạy em học tiếng Anh")."""
+    text = (answer or "").strip()
+    return bool(text) and len(text.split()) <= 40 and bool(_NOT_FOUND_RE.search(text))
 
 
 # Fixed replies (no LLM call). Children must not see the English messages adults get.

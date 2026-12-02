@@ -9,6 +9,7 @@ from app.config import settings
 from app.core.database import minio_client
 from app.models.models import Document
 from app.rag import ingestion
+from app.rag.file_check import UnreadableDocument
 from app.rag.semantic_cache import invalidate_owner_sync
 from app.rag.vector_store import vector_store
 from app.worker.celery_app import celery_app
@@ -35,14 +36,36 @@ def _document_status(document_id: str) -> str | None:
         return None if document is None else (document.status or "pending")
 
 
-def _update_document_status(document_id: str, status: str) -> None:
+def _update_document_status(document_id: str, status: str, error: str | None = None) -> None:
+    """Set the status; ``error`` is kept only with "failed" (a retry or success clears the old reason)."""
     with Session(_get_sync_engine()) as session:
         document = session.get(Document, document_id)
         if document is None:
             logger.warning(f"Document {document_id} not found to update status.")
             return
         document.status = status
+        document.error_message = (error[:500] if error else None) if status == "failed" else None
         session.commit()
+
+
+def failure_reason(exc: BaseException) -> str:
+    """Why processing failed, in words for the uploader (shown on the document list and the admin library page)."""
+    if isinstance(exc, UnreadableDocument):
+        return str(exc)
+    name = type(exc).__name__
+    text = str(exc)
+    if isinstance(exc, ValueError) and "No valid chunks" in text:
+        return ("No text could be extracted: the file is empty, damaged, or only has images that OCR could not "
+                "read.")
+    if "Unsupported file format" in text:
+        return "This file format is not supported."
+    if "timed out" in text.lower() or "Timeout" in name:
+        return "A service timed out while indexing the document (the server was busy). Please upload it again."
+    if name == "OperationalError":
+        return "The database connection dropped while processing. Please upload the document again."
+    if name in ("S3Error", "NoSuchKey") or "NoSuchKey" in text:
+        return "The stored file could not be found. Please upload the document again."
+    return f"Processing failed ({name}). Please upload the document again; if it keeps failing, contact support."
 
 
 @celery_app.task(name="task_process_document", bind=True, max_retries=3)
@@ -118,7 +141,7 @@ def task_process_document(
 
     except Exception as exc:
         logger.exception(f"Error processing document {document_id}: {exc}")
-        _update_document_status(document_id, "failed")
+        _update_document_status(document_id, "failed", failure_reason(exc))
         raise
     finally:
         if tmp_path and os.path.exists(tmp_path):

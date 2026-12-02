@@ -163,7 +163,9 @@ export default function LibraryAdminPage() {
                   <td>{b.grade_level}</td>
                   <td>{b.subject_name}</td>
                   <td>{b.series_name || "—"}</td>
-                  <td>{STATUS_TEXT[b.status] || b.status}</td>
+                  <td>
+                    <StatusCell doc={b} />
+                  </td>
                   <td>
                     <button type="button" className="btn btn--danger" onClick={() => handleDelete(b)}>
                       Remove
@@ -201,7 +203,9 @@ export default function LibraryAdminPage() {
                 <tr key={d.id}>
                   <td>{d.filename}</td>
                   <td>{d.owner_name}</td>
-                  <td>{STATUS_TEXT[d.status] || d.status}</td>
+                  <td>
+                    <StatusCell doc={d} />
+                  </td>
                   <td>
                     <button type="button" className="btn btn--danger" onClick={() => handleDeleteUserDoc(d)}>
                       Delete
@@ -214,5 +218,18 @@ export default function LibraryAdminPage() {
         )}
       </section>
     </div>
+  );
+}
+
+// "Failed" plus the reason the worker stored (damaged PDF, nothing to extract, a timeout...), so the admin knows
+// whether to re-download the file or simply upload it again.
+function StatusCell({ doc }) {
+  const text = STATUS_TEXT[doc.status] || doc.status;
+  if (doc.status !== "failed" || !doc.error) return text;
+  return (
+    <>
+      <span className="lib-status-failed">{text}</span>
+      <small className="lib-status-reason">{doc.error}</small>
+    </>
   );
 }

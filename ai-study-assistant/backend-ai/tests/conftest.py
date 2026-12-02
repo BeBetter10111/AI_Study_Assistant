@@ -127,6 +127,15 @@ def _install_heavy_stubs() -> None:
 _install_heavy_stubs()
 
 
+@pytest.fixture(autouse=True)
+def _skip_upload_readability_check(monkeypatch):
+    """Most upload tests send tiny fake files (b"%PDF-1.4 ..."); the real readability check (app/rag/file_check.py,
+    real PyMuPDF) is switched back on and tested in tests/test_file_check.py."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "upload_check_readable", False)
+
+
 @pytest.fixture
 async def app_client():
     """AsyncClient attached directly to the FastAPI app, using in-memory SQLite instead

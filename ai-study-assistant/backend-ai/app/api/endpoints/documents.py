@@ -20,6 +20,7 @@ from app.core.database import minio_client
 from app.kids import library
 from app.kids.family import family_member_ids
 from app.models.models import Conversation, Document, QuizAttempt, User
+from app.rag import file_check
 from app.rag.semantic_cache import semantic_cache
 from app.rag.vector_store import vector_store
 from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
@@ -182,6 +183,13 @@ async def upload_document(
             ),
         )
 
+    # Open the file the way ingestion will: a cut-off download passes the magic-byte check but has no pages.
+    if settings.upload_check_readable:
+        try:
+            await run_in_threadpool(file_check.check_readable, file.file, extension)
+        except file_check.UnreadableDocument as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
     owner_id = current_user.id
     if library_meta is None:  # textbooks are shared infrastructure, not the admin's personal storage
         await _enforce_quota(db, owner_id, size)
@@ -278,6 +286,7 @@ async def get_document_status(
         "document_id": str(document.id),
         "filename": document.filename,
         "status": document.status,
+        "error": _error_of(document),
     }
 
 
@@ -356,10 +365,16 @@ LIST_LIMIT = 200
 STUCK_PENDING_AFTER = timedelta(minutes=30)
 
 
+def _error_of(document: Document) -> Optional[str]:
+    """Why processing failed (only for failed documents; older failures have no stored reason)."""
+    return (document.error_message or None) if document.status == "failed" else None
+
+
 class DocumentOut(BaseModel):
     id: str
     filename: str
     status: str
+    error: Optional[str] = None        # why processing failed, for status "failed"
     created_at: Optional[datetime] = None
     owner_name: Optional[str] = None   # set for documents of another family member / (admin view) any user
     shared: bool = False               # True = belongs to another member of my family (read-only for me)
@@ -397,6 +412,7 @@ async def list_library(
     return [
         LibraryDocumentOut(
             id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            error=_error_of(d),
             grade_level=d.grade_level or 0, subject=d.subject or "khac",
             subject_name=library.SUBJECTS.get(d.subject or "", d.subject or ""),
             textbook_series=d.textbook_series, series_name=library.SERIES.get(d.textbook_series or ""),
@@ -428,6 +444,7 @@ async def list_documents(
     return [
         DocumentOut(
             id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            error=_error_of(d),
             owner_name=None if d.owner_id == current_user.id else name, shared=d.owner_id != current_user.id,
         )
         for d, name in rows
@@ -454,6 +471,7 @@ async def list_all_documents(
     return [
         DocumentOut(
             id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            error=_error_of(d),
             owner_name=name, shared=d.owner_id != current_user.id,
         )
         for d, name in rows

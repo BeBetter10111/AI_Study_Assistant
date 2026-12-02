@@ -9,7 +9,7 @@ import { KidMascot } from "./KidScenery";
 const EXAMPLES = {
   ask: {
     low: ["Cây cần gì để sống?", "Vì sao phải đánh răng?", "Con mèo ăn gì?"],
-    high: ["Vì sao có ngày và đêm?", "Vì sao phải rửa tay trước khi ăn?", "Nước có ở những đâu?"],
+    high: ["Vì sao có ngày và đêm?", "Vì sao phải rửa tay trước khi ăn?", "Từ \"con chó\" tiếng Anh là gì?"],
   },
   homework: {
     1: ["Cho em 5 bài tính cộng", "5 + 3 bằng mấy?", "Cho em 5 bài tính trừ"],
@@ -30,6 +30,35 @@ const HERO = {
   },
   book: { emoji: "📖", title: "Hỏi về cuốn sách này", sub: "Mình sẽ tìm câu trả lời trong sách cho em." },
 };
+
+// Short "how to ask" guide for the "Hỏi bài" screen: one line per tip, read easily by a 6-year-old.
+const ASK_GUIDE = [
+  { icon: "🎯", text: "Hỏi thật cụ thể: \"Từ 'con mèo' tiếng Anh là gì?\" dễ hơn \"Dạy em tiếng Anh\"." },
+  { icon: "📚", text: "Mình trả lời theo sách học của em. Hỏi về bài học là mình giúp tốt nhất." },
+  { icon: "🎤", text: "Lười gõ? Bấm nút micro 🎤 rồi nói câu hỏi." },
+  { icon: "🔊", text: "Bấm \"Nghe\" để mình đọc câu trả lời cho em." },
+  { icon: "✏️", text: "Có bài tập? Vào mục \"Làm bài tập\" để mình gợi ý từng bước." },
+  { icon: "🙋", text: "Chưa hiểu thì hỏi tiếp: \"Giải thích dễ hơn được không?\"" },
+];
+
+function AskGuide({ open, onToggle }) {
+  return (
+    <div className={`kid-guide${open ? " is-open" : ""}`}>
+      <button type="button" className="kid-guide-toggle" onClick={onToggle} aria-expanded={open}>
+        💡 Cách hỏi mình {open ? "▲" : "▼"}
+      </button>
+      {open && (
+        <ul className="kid-guide-list">
+          {ASK_GUIDE.map((tip) => (
+            <li key={tip.icon}>
+              <span aria-hidden="true">{tip.icon}</span> {tip.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 const examplesFor = (mode, grade) => {
   if (mode === "homework") return EXAMPLES.homework[grade] || EXAMPLES.homework[1];
@@ -76,6 +105,7 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
   const [voiceVi, setVoiceVi] = useState(pickVietnameseVoice);
   const [ttsNote, setTtsNote] = useState(null);
   const [waited, setWaited] = useState(0);
+  const [guideOpen, setGuideOpen] = useState(false);
   const conversationRef = useRef(null);
   const abortRef = useRef(null);
   const scrollRef = useRef(null);
@@ -255,6 +285,7 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
                 </button>
               ))}
             </div>
+            {mode === "ask" && <AskGuide open={guideOpen} onToggle={() => setGuideOpen((v) => !v)} />}
           </div>
         ) : (
           <div className="kid-col">
@@ -312,6 +343,9 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
       </div>
 
       <div className="kid-composer-wrap">
+        {mode === "ask" && !isEmpty && (
+          <AskGuide open={guideOpen} onToggle={() => setGuideOpen((v) => !v)} />
+        )}
         {(voice.state === "recording" || voice.state === "working" || voice.error) && (
           <p className={`kid-voice-note${voice.error ? " is-err" : ""}`} role="status">
             {voice.error ||

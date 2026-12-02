@@ -70,7 +70,7 @@ const mergeServerDocs = (prev, docs) => {
   const known = new Set(docs.map((d) => d.id));
   const local = prev.filter((u) => !u.id || !known.has(u.id));
   const server = docs.map((d) => ({
-    key: d.id, id: d.id, name: d.filename, status: d.status, error: null,
+    key: d.id, id: d.id, name: d.filename, status: d.status, error: d.error || null,
     shared: !!d.shared, ownerName: d.owner_name || null,   // shared = a family member's document (read-only)
   }));
   return [...local, ...server];
@@ -451,7 +451,9 @@ export default function App() {
       pending.forEach(async (u) => {
         try {
           const res = await getDocumentStatus(u.id);
-          if (res.data.status !== u.status) updateUpload(u.key, { status: res.data.status });
+          if (res.data.status !== u.status) {
+            updateUpload(u.key, { status: res.data.status, error: res.data.error || null });
+          }
         } catch {
           /* try again on the next tick */
         }

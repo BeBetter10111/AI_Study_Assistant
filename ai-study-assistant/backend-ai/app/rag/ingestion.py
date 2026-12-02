@@ -14,6 +14,7 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from app.config import settings
 from app.rag import formula_extraction, legal_parser
+from app.rag.file_check import PDF_DAMAGED, PDF_PASSWORD, UnreadableDocument
 from app.rag.chunking import (
     ChunkData,
     chunk_docx_sections,
@@ -48,7 +49,15 @@ def _ocr_image_bytes(image_bytes: bytes) -> str:
 def _extract_pdf_pages(file_path: str) -> List[str]:
     """Return one text string per page (may be OCR-derived for scanned pages)."""
     pages: List[str] = []
-    with fitz.open(file_path) as doc:
+    try:
+        doc = fitz.open(file_path)
+    except Exception as exc:  # noqa: BLE001 - not a PDF MuPDF can parse
+        raise UnreadableDocument(PDF_DAMAGED) from exc
+    with doc:
+        if doc.needs_pass:
+            raise UnreadableDocument(PDF_PASSWORD)
+        if doc.page_count <= 0:  # e.g. a cut-off download: no page tree left to read
+            raise UnreadableDocument(PDF_DAMAGED)
         for page in doc:
             text = page.get_text("text")
             if text and len(text.strip()) >= OCR_FALLBACK_THRESHOLD_CHARS:

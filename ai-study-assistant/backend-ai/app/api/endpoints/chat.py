@@ -652,6 +652,10 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
             answer = await run_in_threadpool(
                 _child_safe_answer, answer, question, user_prompt, system_prompt, owner_id,
             )
+        if grade is not None and not payload.document_id and kid_prompts.is_not_found(answer):
+            # The passages found were unrelated ("Dạy em học tiếng Anh"): answer simply instead of sending the child away.
+            answer = await run_in_threadpool(_kid_general_answer, question, grade, owner_id)
+            hits = []
 
     latency_ms = (time.perf_counter() - start_time) * 1000
     if latency_ms > settings.max_response_latency_ms:
@@ -1013,6 +1017,21 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                     elif isinstance(tick, Done):
                         answer = tick.value
                 yield done("safety", safety_label)
+                if not payload.document_id and kid_prompts.is_not_found(answer):
+                    # The passages found were unrelated ("Dạy em học tiếng Anh"): answer simply instead of
+                    # sending the child away. Not grounded in the books, so no citations, check or cache.
+                    gen_label = "Thinking of a simple answer"
+                    yield running("generate", gen_label)
+                    async for tick in run_with_heartbeat(
+                        _kid_general_answer, question, grade, owner_id, interval=heartbeat_s,
+                    ):
+                        if tick is HEARTBEAT:
+                            yield SSE_KEEPALIVE
+                        elif isinstance(tick, Done):
+                            answer = tick.value
+                    yield done("generate", gen_label)
+                    yield await finish(intent, answer, [], standalone_query)
+                    return
 
             latency_ms = (time.perf_counter() - start_time) * 1000
             if latency_ms > settings.max_response_latency_ms:

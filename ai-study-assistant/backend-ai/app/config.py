@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     qdrant_upsert_batch_size: int = 64
     # Must exceed the longest time a prefetched ingestion task can wait, or Redis re-delivers it (duplicate runs).
     celery_visibility_timeout_s: int = 12 * 3600
+    # Open uploaded PDF / DOCX / PPTX before accepting them (app/rag/file_check.py): a damaged or cut-off file is
+    # rejected at once instead of failing later in the worker.
+    upload_check_readable: bool = True
 
     minio_endpoint: str = "minio:9000"
     minio_root_user: str = "minioadmin"
