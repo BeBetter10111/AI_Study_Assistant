@@ -60,6 +60,15 @@ class Settings(BaseSettings):
     kid_homework_hints: int = 3           # hint levels before the worked solution is shown
     kid_hint_max_tokens: int = 200        # LLM output cap for a homework hint / answer check (4 short sentences)
     kid_solution_max_tokens: int = 400    # LLM output cap for the worked solution (up to 6 steps)
+    kid_instant_math_hints: bool = True   # "5 + 3"-style sums: hints written by code (instant) instead of the LLM
+    kid_instant_first_hint: bool = True   # word problems: hint 1 is a fixed "read the problem" question (instant)
+    # Family accounts (app/kids/family.py)
+    kid_utc_offset_hours: int = 7         # a child's "day" for the daily limit and reports (Vietnam: UTC+7)
+    kid_heartbeat_s: int = 60             # the kids screen reports "still open" this often; each beat = this much time
+    family_max_children: int = 6
+    family_device_days: int = 365         # how long a family device stays set up (avatar + PIN sign-in)
+    kid_pin_max_failures: int = 5         # wrong PINs in a row before the child profile is locked for a while
+    kid_pin_lock_minutes: int = 10
 
     # --- Exam-prep mode and lecturer mode ---
     max_exams_per_user: int = 100
@@ -175,6 +184,12 @@ class Settings(BaseSettings):
     vlm_timeout_s: float = 180.0
     vlm_max_pages: int = 60                 # cap per document (cost / latency guard)
     vlm_dpi: int = 150
+    vlm_num_ctx: int = 8192                 # Ollama context: a 150-dpi page image alone is ~3k tokens
+    # "vlm" backend only: also send pages with pictures/diagrams (not only math pages) so the model
+    # describes the figures ("[Hình: ...]") — essential for textbooks/worksheets ("Quan sát hình bên...").
+    stem_include_image_pages: bool = True
+    # A page counts as "has a figure" when its images cover at least this share of the page (0..1).
+    stem_image_area_threshold: float = 0.05
     nougat_cmd: str = "nougat"
     nougat_timeout_s: float = 900.0
 

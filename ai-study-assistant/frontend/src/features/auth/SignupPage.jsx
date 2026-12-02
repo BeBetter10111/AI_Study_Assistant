@@ -182,7 +182,8 @@ export default function SignupPage({ onGoLogin }) {
             {form.grade && Number(form.grade) <= 5 && (
               <p style={styles.hint}>
                 A primary-school child gets a simple screen in Vietnamese with big buttons, voice input and step-by-step
-                hints. A parent can change this later in Profile.
+                hints. Tip for parents: choose “Adult” here, then add your child on the Family page. Your child signs
+                in with a picture and a 4-digit PIN, and you get reports, a daily time limit and safety alerts.
               </p>
             )}
           </div>

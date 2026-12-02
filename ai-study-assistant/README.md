@@ -141,9 +141,19 @@ Browser ──POST /api/practice/problems/{slug}/submissions──► backend-ai
    docker compose exec backend-ai python -m scripts.set_role <email-or-username> Admin
    ```
 
-An old database is upgraded automatically when the backend starts (`AUTO_MIGRATE_SCHEMA`); if that is turned off, run
-`backend-ai/scripts/migrations/004_knowledge_graph.sql`, `004_practice.sql`, `005_practice_ai.sql` and then
-`005_exam_lecturer.sql`.
+The database schema has one source: `backend-ai/scripts/migrations/*.sql`, applied in file-name order. An empty
+Postgres volume is initialised from them, and an existing database is upgraded automatically when the backend starts
+(`AUTO_MIGRATE_SCHEMA`). Every file is idempotent and never deletes user data. If auto-migration is turned off, run
+them all in order:
+
+```bash
+for f in backend-ai/scripts/migrations/*.sql; do
+  docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$f"
+done
+```
+
+To change the schema, add a new numbered file (e.g. `008_feature.sql`) and update the SQLAlchemy models. Keep every
+statement idempotent (`IF NOT EXISTS` / `IF EXISTS`): the files run again at every backend start.
 
 ### Authoring problems with AI (multi-agent)
 

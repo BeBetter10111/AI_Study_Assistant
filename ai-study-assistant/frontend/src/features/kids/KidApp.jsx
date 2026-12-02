@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
-import { BADGES, addStar, readStars } from "./stars";
+import { BADGES } from "./stars";
+import { getErrorMessage, getKidStatus, kidHeartbeat, parentUnlock } from "../../services/api";
 import "./kids.css";
 
 // Primary-school learners (profile grade 1–5) get this screen instead of the full app: four big picture buttons,
-// Vietnamese only, no documents / exams / code practice. Grown-ups reach the full app behind a small sum.
+// Vietnamese only, no documents / exams / code practice.
+// * Child account (made by a parent on the Family page): time on screen is counted, a daily limit ends the
+//   session, and the grown-up button asks for the PARENT's password.
+// * Self-registered pupil (older accounts): the grown-up button asks a small sum instead.
 
 const SUBJECT_EMOJI = {
   toan: "🔢",
@@ -40,15 +44,41 @@ const firstName = (profile) => {
 
 const bookTitle = (b) => b.filename.replace(/\.(pdf|docx|pptx|md)$/i, "").replace(/[_-]+/g, " ");
 
-export default function KidApp({ profile, owner, library, onLogout, onOpenFullApp }) {
+export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSwitchToParent, onSwitchChild }) {
   const grade = profile.grade_level;
+  const isChild = Boolean(profile.is_child);
   const [view, setView] = useState("home");
   const [book, setBook] = useState(null);
   const [chatKey, setChatKey] = useState(0);
-  const [stars, setStars] = useState(() => readStars(owner));
+  const [stars, setStars] = useState(profile.kid_stars || 0);
   const [grownUp, setGrownUp] = useState(false);
+  const [time, setTime] = useState(null); // {used_min, limit_min, remaining_min, time_up} for child accounts
 
-  useEffect(() => setStars(readStars(owner)), [owner]);
+  useEffect(() => setStars(profile.kid_stars || 0), [profile.kid_stars]);
+
+  // Time on screen: one heartbeat a minute while the page is visible; the server enforces the parent's limit.
+  const beat = useCallback(() => {
+    if (document.visibilityState !== "visible") return;
+    kidHeartbeat()
+      .then((res) => setTime(res.data))
+      .catch(() => {
+        /* offline for a moment: the next beat retries */
+      });
+  }, []);
+  useEffect(() => {
+    if (!isChild) return undefined;
+    getKidStatus()
+      .then((res) => setTime(res.data))
+      .catch(() => {});
+    beat();
+    const timer = setInterval(beat, 60000);
+    document.addEventListener("visibilitychange", beat);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", beat);
+    };
+  }, [isChild, beat]);
+  const timeUp = Boolean(time?.time_up);
 
   const open = (next, selectedBook = null) => {
     setBook(selectedBook);
@@ -56,7 +86,8 @@ export default function KidApp({ profile, owner, library, onLogout, onOpenFullAp
     setView(next);
   };
   const goBack = () => setView(view === "book" ? "books" : "home");
-  const earnStar = () => setStars(addStar(owner));
+  const earnStar = () => setStars((n) => n + 1); // the server counts the star too (family report)
+  const onTimeUp = () => setTime((t) => ({ ...(t || {}), time_up: true, remaining_min: 0 }));
 
   return (
     <div className="kid">
@@ -64,7 +95,7 @@ export default function KidApp({ profile, owner, library, onLogout, onOpenFullAp
         {view === "home" ? (
           <div className="kid-hello">
             <span className="kid-avatar" aria-hidden="true">
-              🧒
+              {profile.avatar || "🧒"}
             </span>
             <span>
               Chào <b>{firstName(profile)}</b>! <small>Lớp {grade}</small>
@@ -77,6 +108,11 @@ export default function KidApp({ profile, owner, library, onLogout, onOpenFullAp
         )}
         {view !== "home" && <h1 className="kid-top-title">{view === "book" && book ? bookTitle(book) : TITLES[view]}</h1>}
         <div className="kid-top-right">
+          {time?.limit_min && !timeUp && (
+            <span className={`kid-clock${time.remaining_min <= 5 ? " is-low" : ""}`} title="Thời gian học còn lại hôm nay">
+              ⏰ còn {time.remaining_min} phút
+            </span>
+          )}
           <button type="button" className="kid-star-count" onClick={() => setView("stars")} title="Sao của em">
             ⭐ {stars}
           </button>
@@ -93,7 +129,8 @@ export default function KidApp({ profile, owner, library, onLogout, onOpenFullAp
       </header>
 
       <div className="kid-body">
-        {view === "home" && (
+        {timeUp && <TimeUp onSwitchChild={isChild ? onSwitchChild : null} />}
+        {!timeUp && view === "home" && (
           <div className="kid-home">
             <p className="kid-home-ask">Hôm nay em muốn làm gì?</p>
             <div className="kid-tiles">
@@ -115,27 +152,37 @@ export default function KidApp({ profile, owner, library, onLogout, onOpenFullAp
           </div>
         )}
 
-        {(view === "ask" || view === "homework") && (
-          <KidChat key={chatKey} mode={view} grade={grade} onStar={earnStar} />
+        {!timeUp && (view === "ask" || view === "homework") && (
+          <KidChat key={chatKey} mode={view} grade={grade} onStar={earnStar} onTimeUp={onTimeUp} />
         )}
-        {view === "book" && book && (
-          <KidChat key={chatKey} mode="book" grade={grade} documentId={book.id} onStar={earnStar} />
+        {!timeUp && view === "book" && book && (
+          <KidChat key={chatKey} mode="book" grade={grade} documentId={book.id} onStar={earnStar} onTimeUp={onTimeUp} />
         )}
 
-        {view === "books" && <Bookshelf library={library} onPick={(b) => open("book", b)} />}
-        {view === "stars" && <StarsPage stars={stars} onHomework={() => open("homework")} />}
+        {!timeUp && view === "books" && <Bookshelf library={library} onPick={(b) => open("book", b)} />}
+        {!timeUp && view === "stars" && <StarsPage stars={stars} onHomework={() => open("homework")} />}
       </div>
 
-      {grownUp && (
-        <GrownUpGate
-          onClose={() => setGrownUp(false)}
-          onLogout={onLogout}
-          onOpenFullApp={() => {
-            setGrownUp(false);
-            onOpenFullApp();
-          }}
-        />
-      )}
+      {grownUp &&
+        (isChild ? (
+          <ParentGate
+            onClose={() => setGrownUp(false)}
+            onUnlocked={(token) => {
+              setGrownUp(false);
+              onSwitchToParent(token);
+            }}
+            onSwitchChild={onSwitchChild}
+          />
+        ) : (
+          <GrownUpGate
+            onClose={() => setGrownUp(false)}
+            onLogout={onLogout}
+            onOpenFullApp={() => {
+              setGrownUp(false);
+              onOpenFullApp();
+            }}
+          />
+        ))}
     </div>
   );
 }
@@ -221,6 +268,111 @@ function StarsPage({ stars, onHomework }) {
   );
 }
 
+function TimeUp({ onSwitchChild }) {
+  return (
+    <div className="kid-empty kid-timeup">
+      <div className="kid-hero-emoji" aria-hidden="true">
+        🌙
+      </div>
+      <h1 className="kid-hero-title">Hôm nay mình học đủ rồi!</h1>
+      <p className="kid-hero-sub">Bạn giỏi lắm! Nghỉ ngơi, chơi với gia đình nhé. Ngày mai mình lại cùng học tiếp nha. 👋</p>
+      {onSwitchChild && (
+        <button type="button" className="kid-btn kid-btn--ghost" onClick={onSwitchChild}>
+          🔁 Đổi bạn khác
+        </button>
+      )}
+    </div>
+  );
+}
+
+// Child account: back to the parent account needs the PARENT's password; switching child needs nothing.
+function ParentGate({ onClose, onUnlocked, onSwitchChild }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const onKey = (e) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!password || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await parentUnlock(password);
+      onUnlocked(res.data.access_token);
+    } catch (err) {
+      setPassword("");
+      setError(getErrorMessage(err, "Mật khẩu của bố mẹ chưa đúng."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="kid-gate-scrim" onClick={onClose}>
+      <div className="kid-gate" role="dialog" aria-modal="true" aria-labelledby="pgate-title" onClick={(e) => e.stopPropagation()}>
+        <h2 id="pgate-title">👨‍👩‍👧 Dành cho bố mẹ</h2>
+        <form onSubmit={submit}>
+          <p>Nhập mật khẩu tài khoản của bố mẹ để mở trang Gia đình.</p>
+          <input
+            ref={inputRef}
+            className="kid-gate-input kid-gate-input--text"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-label="Mật khẩu của bố mẹ"
+          />
+          {error && <p className="kid-gate-err">{error}</p>}
+          <div className="kid-gate-actions">
+            <button type="button" className="kid-btn kid-btn--ghost" onClick={onClose}>
+              Đóng
+            </button>
+            <button type="submit" className="kid-btn kid-btn--big" disabled={!password || busy}>
+              {busy ? "Đang mở…" : "Mở"}
+            </button>
+          </div>
+        </form>
+        <button type="button" className="kid-btn kid-btn--ghost kid-gate-switch" onClick={onSwitchChild}>
+          🔁 Đổi bạn khác (không cần mật khẩu)
+        </button>
+        <VoiceHelp />
+      </div>
+    </div>
+  );
+}
+
+function VoiceHelp() {
+  return (
+    <details className="kid-gate-help">
+      <summary>🔊 Nút “Nghe” không đọc tiếng Việt?</summary>
+      <p>
+        Máy cần có giọng đọc tiếng Việt. Cách nhanh nhất là mở trang này bằng Microsoft Edge (có sẵn giọng HoaiMy,
+        NamMinh). Hoặc cài thêm:
+      </p>
+      <ul>
+        <li>
+          <b>Windows:</b> Cài đặt → Thời gian và ngôn ngữ → Giọng nói → Thêm giọng nói → Tiếng Việt, rồi mở lại trình
+          duyệt.
+        </li>
+        <li>
+          <b>Android:</b> Cài đặt → Chuyển văn bản thành giọng nói → Công cụ của Google → tải dữ liệu tiếng Việt.
+        </li>
+        <li>
+          <b>iPad / iPhone:</b> Cài đặt → Trợ năng → Nội dung được đọc → Giọng nói → Tiếng Việt.
+        </li>
+      </ul>
+    </details>
+  );
+}
+
 // Grown-ups only: a sum a young child cannot do yet, then log out or open the full app (profile, grade, settings).
 function GrownUpGate({ onClose, onLogout, onOpenFullApp }) {
   const [sum] = useState(() => ({ a: 12 + Math.floor(Math.random() * 8), b: 6 + Math.floor(Math.random() * 4) }));
@@ -283,22 +435,7 @@ function GrownUpGate({ onClose, onLogout, onOpenFullApp }) {
             <button type="button" className="kid-btn kid-btn--danger" onClick={onLogout}>
               🚪 Đăng xuất
             </button>
-            <details className="kid-gate-help">
-              <summary>🔊 Nút “Nghe” không đọc tiếng Việt?</summary>
-              <p>Máy cần có giọng đọc tiếng Việt. Cách nhanh nhất là mở trang này bằng Microsoft Edge (có sẵn giọng HoaiMy, NamMinh). Hoặc cài thêm:</p>
-              <ul>
-                <li>
-                  <b>Windows:</b> Cài đặt → Thời gian và ngôn ngữ → Giọng nói → Thêm giọng nói → Tiếng Việt, rồi mở lại
-                  trình duyệt.
-                </li>
-                <li>
-                  <b>Android:</b> Cài đặt → Chuyển văn bản thành giọng nói → Công cụ của Google → tải dữ liệu tiếng Việt.
-                </li>
-                <li>
-                  <b>iPad / iPhone:</b> Cài đặt → Trợ năng → Nội dung được đọc → Giọng nói → Tiếng Việt.
-                </li>
-              </ul>
-            </details>
+            <VoiceHelp />
             <button type="button" className="kid-btn kid-btn--ghost" onClick={onClose}>
               Quay lại cho bé học
             </button>

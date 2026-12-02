@@ -15,6 +15,7 @@ visible marker ("💡 Gợi ý 2/3") that the next turn reads back.
 """
 from __future__ import annotations
 
+import ast
 import re
 from dataclasses import dataclass
 from fractions import Fraction
@@ -177,6 +178,44 @@ _CANDIDATE_RE = re.compile(r"[\d(][\d\s+\-x×*:/÷().,]*[\d)]")
 _DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d)")     # Vietnamese decimals: 2,5 = 2.5
 
 
+# Primary-school arithmetic is computed right here: whole numbers / decimals, + - * /, brackets. It needs no SymPy
+# sandbox (a subprocess that takes seconds to start when the machine is busy, e.g. while documents are embedded),
+# and it is safe: only these AST nodes are accepted, no names, calls or powers, and numbers / length are capped.
+_QUICK_OPS = {ast.Add: lambda x, y: x + y, ast.Sub: lambda x, y: x - y,
+              ast.Mult: lambda x, y: x * y, ast.Div: lambda x, y: x / y}
+_QUICK_MAX = 10 ** 12
+
+
+def _quick_eval(expression: str) -> Optional[Fraction]:
+    if len(expression) > 80:
+        return None
+    try:
+        tree = ast.parse(expression, mode="eval")
+    except (SyntaxError, ValueError):
+        return None
+
+    def walk(node: ast.AST) -> Fraction:
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            value = Fraction(str(node.value))
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = walk(node.operand)
+            value = -value if isinstance(node.op, ast.USub) else value
+        elif isinstance(node, ast.BinOp) and type(node.op) in _QUICK_OPS:
+            value = _QUICK_OPS[type(node.op)](walk(node.left), walk(node.right))
+        else:
+            raise ValueError("unsupported")
+        if abs(value.numerator) > _QUICK_MAX or value.denominator > _QUICK_MAX:
+            raise ValueError("too big")
+        return value
+
+    try:
+        return walk(tree)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def expected_answer(problem: str) -> Optional[Expected]:
     """Exact answer of an arithmetic exercise via the SymPy sandbox, or None (word problem, writing...).
 
@@ -191,7 +230,10 @@ def expected_answer(problem: str) -> Optional[Expected]:
     expression = " ".join(_DECIMAL_COMMA.sub(".", shown).translate(_KID_OPERATORS).split())
     if "," in expression:   # a list ("3 + 4, 5 + 6"), not one calculation
         return None
-    result = math_tool.evaluate(expression)
+    quick = _quick_eval(expression)
+    if quick is not None:
+        return Expected(expression=shown, values=frozenset({quick}))
+    result = math_tool.evaluate(expression)        # anything beyond plain arithmetic: the SymPy sandbox
     if not result.ok:
         return None
     values = _values(result.result)
@@ -294,6 +336,115 @@ def format_reply(turn: Turn, text: str) -> str:
     if turn.is_solution:
         return f"{SOLUTION_PREFIX}:\n{text}"
     return f"{HINT_PREFIX} {turn.level}/{turn.hints}:\n{text}"
+
+
+# --- Instant hints for a one-step sum (no LLM) -------------------------------------------------------------------
+# "5 + 3", "15 - 7", "8 x 7", "56 : 8": the calculator already knows the answer, and these hints follow the way the
+# sums are taught in primary school (fingers, counting on/back, columns, times tables). Writing them in code makes
+# the reply instant, which matters most when the LLM runs on a CPU. Anything else (fractions, several operations,
+# word problems) still goes to the LLM.
+_SIMPLE_SUM = re.compile(r"^\s*(\d{1,4})\s*([-+x×X*:/÷])\s*(\d{1,4})\s*$")
+_OP_KIND = {"+": "add", "-": "sub", "x": "mul", "×": "mul", "X": "mul", "*": "mul", ":": "div", "/": "div", "÷": "div"}
+_OP_SHOWN = {"add": "+", "sub": "−", "mul": "×", "div": ":"}
+
+
+def _simple_sum(expected: Expected) -> Optional[tuple]:
+    m = _SIMPLE_SUM.match(expected.expression or "")
+    if not m or len(expected.values) != 1:
+        return None
+    a, op, b = int(m.group(1)), _OP_KIND[m.group(2)], int(m.group(3))
+    answer = next(iter(expected.values))
+    if answer.denominator != 1 or answer < 0:       # 7 : 2, 3 - 5: leave those to the LLM
+        return None
+    return a, op, b, int(answer)
+
+
+def _hint_text(a: int, op: str, b: int, level: int) -> str:
+    big, small = max(a, b), min(a, b)
+    s = _OP_SHOWN[op]
+    if level >= 3:
+        return f"Bạn tự tính {a} {s} {b} = ? nhé. Làm xong thì gõ kết quả vào ô bên dưới, mình sẽ kiểm tra giúp! 💪"
+    if op == "add":
+        if a + b <= 10:
+            return (f"Bạn thử giơ {a} ngón tay, rồi giơ thêm {b} ngón nữa nhé. Có tất cả bao nhiêu ngón? ✋"
+                    if level == 1 else
+                    f"Bắt đầu từ số {big}, bạn đếm tiếp thêm {small} số nữa nhé. Số cuối cùng bạn đếm tới chính là "
+                    "kết quả! 🔢")
+        if level == 1:
+            return (f"Đây là phép cộng: mình gộp {a} và {b} lại với nhau. Bạn thử đặt tính thẳng hàng (hàng đơn vị "
+                    "thẳng hàng đơn vị) rồi cộng từ phải sang trái nhé! ✏️")
+        return (f"Cộng hàng đơn vị trước: {a % 10} + {b % 10} = ? Nếu được từ 10 trở lên thì viết chữ số hàng đơn vị "
+                "và nhớ 1 sang hàng chục nhé. 🔢")
+    if op == "sub":
+        if a <= 10:
+            return (f"Bạn thử giơ {a} ngón tay, rồi gập {b} ngón xuống nhé. Còn lại mấy ngón đang giơ? ✋"
+                    if level == 1 else
+                    f"Bắt đầu từ số {a}, bạn đếm lùi {b} bước nhé. Số bạn dừng lại chính là kết quả! 🔢")
+        if level == 1:
+            return (f"Đây là phép trừ: lấy {a} bớt đi {b}. Bạn thử đặt tính thẳng hàng rồi trừ từ hàng đơn vị nhé! ✏️")
+        if a % 10 >= b % 10:
+            return f"Trừ hàng đơn vị trước: {a % 10} − {b % 10} = ? Sau đó trừ tiếp hàng chục nhé. 🔢"
+        return (f"Hàng đơn vị: {a % 10} không trừ được {b % 10}, nên mình mượn 1 chục: {a % 10 + 10} − {b % 10} = ? "
+                "Nhớ trả lại 1 ở hàng chục nhé. 🔢")
+    if op == "mul":
+        if level == 1:
+            return (f"{a} × {b} nghĩa là lấy số {a} cộng lặp lại {b} lần. Bạn thử nghĩ xem nhé! 🤔"
+                    if b <= 5 else f"{a} × {b} nghĩa là {b} nhóm, mỗi nhóm có {a}. Bạn thử nhớ lại bảng nhân {a} nhé! 🤔")
+        if b >= 3:
+            return (f"Bạn đọc lại bảng nhân {a} nhé: {a} × 1 = {a}, {a} × 2 = {a * 2}, … rồi đọc tiếp tới {a} × {b}. 🔢")
+        return f"Bạn thử cộng: {' + '.join([str(a)] * max(b, 1))} = ? nhé. 🔢"
+    # division
+    if level == 1:
+        return f"{a} : {b} nghĩa là chia đều {a} thành {b} phần bằng nhau. Mỗi phần được mấy? 🍬"
+    return f"Bạn nghĩ xem: số nào nhân với {b} thì được {a}? Đọc lại bảng nhân {b} là thấy ngay nhé! 🔢"
+
+
+def _solution_text(a: int, op: str, b: int, answer: int) -> str:
+    s = _OP_SHOWN[op]
+    steps = ""
+    if op == "add" and 0 < min(a, b) <= 5:
+        big, small = max(a, b), min(a, b)
+        counted = ", ".join(str(big + i) for i in range(1, small + 1))
+        steps = f"Bắt đầu từ {big}, đếm thêm {small}: {counted}.\n"
+    elif op == "sub" and 0 < b <= 5:
+        counted = ", ".join(str(a - i) for i in range(1, b + 1))
+        steps = f"Bắt đầu từ {a}, đếm lùi {b}: {counted}.\n"
+    elif op == "mul":
+        steps = f"Theo bảng nhân {a}: {a} × {b} = {answer}.\n"
+    elif op == "div":
+        steps = f"Vì {answer} × {b} = {a}.\n"
+    return f"{steps}Vậy {a} {s} {b} = {answer}. Bạn đã cố gắng rất tốt! 🌟 Mình làm thêm một bài nữa nhé?"
+
+
+# First hint of a word problem / any exercise the calculator cannot check: always the same question, so it is
+# instant. The LLM takes over from the second hint (and judges the learner's answers).
+FIRST_READING_HINT = (
+    "Mình cùng đọc kĩ đề nhé! 📖\n"
+    "• Đề bài cho biết những gì? Có những con số nào?\n"
+    "• Đề bài hỏi gì?\n"
+    "Bạn thử trả lời hai câu đó trước nhé! 🤔"
+)
+
+
+def first_reading_hint(turn: Turn, expected: Optional[Expected]) -> Optional[str]:
+    """The instant first hint of a word problem ("Lan có 15 cái kẹo..."); None for anything else."""
+    if turn.kind != "math" or expected is not None or turn.level != 1 or turn.attempt is not None:
+        return None
+    return FIRST_READING_HINT
+
+
+def template_reply(turn: Turn, expected: Optional[Expected]) -> Optional[str]:
+    """The hint (or worked solution) for a one-step whole-number sum, without the LLM; None for anything else."""
+    if turn.kind != "math" or expected is None:
+        return None
+    parsed = _simple_sum(expected)
+    if parsed is None:
+        return None
+    a, op, b, answer = parsed
+    if turn.is_solution:
+        return _solution_text(a, op, b, answer)
+    text = _hint_text(a, op, b, turn.level)
+    return None if leaks_answer(text, turn.problem, expected) else text
 
 
 def praise(expected: Expected) -> str:

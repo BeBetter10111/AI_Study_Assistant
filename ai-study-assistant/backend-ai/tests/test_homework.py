@@ -206,7 +206,12 @@ async def _login(client, name="kid", grade=2):
 
 @pytest.fixture
 def llm(monkeypatch):
-    """Records the hint prompts; returns the queued replies (default: a harmless hint)."""
+    """Records the hint prompts; returns the queued replies (default: a harmless hint).
+
+    These tests exercise the LLM path, so the instant code-written hints for simple sums are switched off here.
+    """
+    monkeypatch.setattr(settings, "kid_instant_math_hints", False)
+    monkeypatch.setattr(settings, "kid_instant_first_hint", False)
     state = {"calls": [], "replies": []}
 
     def strict(prompt, system_prompt, *a, **k):
@@ -300,7 +305,9 @@ async def test_non_stream_query_also_coaches(app_client, calculator, llm):
 # --- Speed on a slow (CPU) model: fewer calls, shorter prompts, capped output -------------------------------------
 @pytest.fixture
 def counted(monkeypatch):
-    """Counts textbook searches and records the keyword arguments of every LLM call."""
+    """Counts textbook searches and records the keyword arguments of every LLM call (LLM path: no instant hints)."""
+    monkeypatch.setattr(settings, "kid_instant_math_hints", False)
+    monkeypatch.setattr(settings, "kid_instant_first_hint", False)
     state = {"searches": 0, "kwargs": [], "replies": []}
 
     def search(**k):
@@ -349,3 +356,133 @@ async def test_homework_cjk_is_stripped_without_second_llm_call(app_client, calc
     data = await _ask(app_client, headers, "15 - 7 bằng mấy?")
     assert len(counted["kwargs"]) == 1
     assert "加" not in data["answer"] and "đếm từng cái kẹo" in data["answer"]
+
+
+
+# --- Instant hints for one-step sums (no LLM) ---------------------------------------------------------------------
+def _turn(problem, level, hints=3):
+    return hw.Turn("math", problem, level, hints)
+
+
+@pytest.mark.parametrize("op", ["+", "-", "x", ":"])
+def test_instant_hints_never_give_the_answer_away(calculator, op):
+    checked = 0
+    for a in range(0, 41):
+        for b in range(0, 13):
+            problem = f"{a} {op} {b} = ?"
+            expected = hw.expected_answer(problem)
+            if expected is None:
+                continue
+            for level in (1, 2, 3):
+                text = hw.template_reply(_turn(problem, level), expected)
+                if text is None:
+                    continue
+                checked += 1
+                assert not hw.leaks_answer(text, problem, expected), (problem, level, text)
+    assert checked > 300
+
+
+def test_instant_solution_states_the_checked_answer(calculator):
+    expected = hw.expected_answer("5 + 3 bằng mấy?")
+    text = hw.template_reply(_turn("5 + 3 bằng mấy?", 4), expected)
+    assert "5 + 3 = 8" in text and "6, 7, 8" in text
+
+
+@pytest.mark.parametrize("problem", ["3/4 + 1/4 = ?", "2 + 3 x 4 = ?", "7 : 2 = ?", "3 - 5 = ?"])
+def test_instant_hints_leave_harder_sums_to_the_llm(calculator, problem):
+    expected = hw.expected_answer(problem)
+    assert hw.template_reply(_turn(problem, 1), expected) is None
+
+
+async def test_simple_sum_is_coached_without_any_llm_call(app_client, calculator, counted, monkeypatch):
+    monkeypatch.setattr(settings, "kid_instant_math_hints", True)
+    headers = await _login(app_client, grade=1)
+
+    first = await _ask(app_client, headers, "5 + 3 bằng mấy?")
+    assert first["intent"] == "homework_hint" and first["answer"].startswith("💡 Gợi ý 1/3:")
+    assert "ngón tay" in first["answer"] and "8" not in first["answer"].split(":", 1)[1]
+
+    history = [{"role": "user", "content": "5 + 3 bằng mấy?"}, {"role": "assistant", "content": first["answer"]}]
+    wrong = await _ask(app_client, headers, "7", history)
+    assert wrong["answer"].startswith("💡 Gợi ý 2/3:") and hw.WRONG_PREFIX in wrong["answer"]
+
+    history += [{"role": "user", "content": "7"}, {"role": "assistant", "content": wrong["answer"]}]
+    right = await _ask(app_client, headers, "8", history)
+    assert right["intent"] == "homework_correct"
+
+    assert counted["kwargs"] == [] and counted["searches"] == 0      # instant: no LLM, no textbook search
+
+
+async def test_word_problem_first_hint_is_instant_then_the_llm_helps(app_client, calculator, counted, monkeypatch):
+    monkeypatch.setattr(settings, "kid_instant_math_hints", True)
+    monkeypatch.setattr(settings, "kid_instant_first_hint", True)
+    headers = await _login(app_client)
+    problem = "Lan có 15 cái kẹo, cho Hoa 7 cái. Hỏi Lan còn mấy cái kẹo?"
+    first = await _ask(app_client, headers, problem)
+    assert first["intent"] == "homework_hint"
+    assert first["answer"] == f"💡 Gợi ý 1/3:\n{hw.FIRST_READING_HINT}"
+    assert counted["kwargs"] == []                                   # hint 1: no LLM
+
+    history = [{"role": "user", "content": problem}, {"role": "assistant", "content": first["answer"]}]
+    second = await _ask(app_client, headers, "gợi ý tiếp", history)
+    assert second["answer"].startswith("💡 Gợi ý 2/3:")
+    assert len(counted["kwargs"]) == 1                               # hint 2: the LLM
+
+
+async def test_word_problem_attempt_is_still_judged_by_the_llm(app_client, calculator, counted, monkeypatch):
+    monkeypatch.setattr(settings, "kid_instant_math_hints", True)
+    monkeypatch.setattr(settings, "kid_instant_first_hint", True)
+    headers = await _login(app_client)
+    problem = "Lan có 15 cái kẹo, cho Hoa 7 cái. Hỏi Lan còn mấy cái kẹo?"
+    history = [{"role": "user", "content": problem},
+               {"role": "assistant", "content": f"💡 Gợi ý 1/3:\n{hw.FIRST_READING_HINT}"}]
+    counted["replies"] = ["ĐÚNG\nLan còn 8 cái kẹo."]
+    data = await _ask(app_client, headers, "8 cái", history)
+    assert data["intent"] == "homework_correct" and len(counted["kwargs"]) == 1
+
+
+# --- Arithmetic without the SymPy sandbox (it can take seconds to start on a busy machine) -------------------------
+@pytest.fixture
+def broken_sandbox(monkeypatch):
+    calls = []
+
+    def evaluate(expression, timeout_s=None):
+        calls.append(expression)
+        return MathResult(ok=False, expression=expression, error="Timed out after 3.0s")
+
+    monkeypatch.setattr(hw.math_tool, "evaluate", evaluate)
+    return calls
+
+
+@pytest.mark.parametrize("problem, answer", [
+    ("5 + 3 bằng mấy?", Fraction(8)), ("15 - 7 = ?", Fraction(8)), ("8 x 7 = ?", Fraction(56)),
+    ("56 : 8 = ?", Fraction(7)), ("Bài 3: 45 + 27 = ?", Fraction(72)), ("2,5 + 1,5 = ?", Fraction(4)),
+    ("(3 + 4) x 2 = ?", Fraction(14)), ("10 : 4 = ?", Fraction(5, 2)), ("3/4 + 1/4 = ?", Fraction(1)),
+    ("125 × 4 = ?", Fraction(500)), ("3 - 5 = ?", Fraction(-2)),
+])
+def test_plain_arithmetic_needs_no_sandbox(broken_sandbox, problem, answer):
+    expected = hw.expected_answer(problem)
+    assert expected is not None and expected.values == frozenset({answer})
+    assert broken_sandbox == []
+
+
+@pytest.mark.parametrize("problem", ["8 : 0 = ?", "Lan có 15 cái kẹo, cho Hoa 7 cái. Hỏi Lan còn mấy cái?"])
+def test_no_answer_when_it_cannot_be_computed(broken_sandbox, problem):
+    assert hw.expected_answer(problem) is None
+
+
+@pytest.mark.parametrize("expression", ["2 ** 99999", "__import__('os')", "abs(-3)", "9" * 20 + " * 9", "a + 1"])
+def test_quick_eval_refuses_anything_but_plain_arithmetic(expression):
+    assert hw._quick_eval(expression) is None
+
+
+async def test_correct_answer_is_recognised_even_when_the_sandbox_is_down(app_client, broken_sandbox, counted,
+                                                                           monkeypatch):
+    """The bug seen live: SymPy timed out, so "8" for "5 + 3" was judged by the LLM — and judged wrong."""
+    monkeypatch.setattr(settings, "kid_instant_math_hints", True)
+    headers = await _login(app_client, grade=1)
+    first = await _ask(app_client, headers, "5 + 3 bằng mấy?")
+    history = [{"role": "user", "content": "5 + 3 bằng mấy?"}, {"role": "assistant", "content": first["answer"]}]
+    data = await _ask(app_client, headers, "8", history)
+    assert data["intent"] == "homework_correct"
+    assert counted["kwargs"] == []

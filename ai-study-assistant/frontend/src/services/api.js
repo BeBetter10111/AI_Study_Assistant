@@ -51,7 +51,9 @@ api.interceptors.response.use(
   },
   (error) => {
     const url = error?.config?.url || "";
-    if (error?.response?.status === 401 && !url.startsWith("/auth/")) notifyUnauthorized();
+    // A wrong PIN / parent password / stale family device is a 401 too, but not an expired session.
+    const ownsItsErrors = url.startsWith("/auth/") || /^\/family\/(child-login|device\/profiles|kid\/unlock)/.test(url);
+    if (error?.response?.status === 401 && !ownsItsErrors) notifyUnauthorized();
     return Promise.reject(error);
   }
 );
@@ -283,3 +285,25 @@ export const askQuestionStream = async (
   buffer += decoder.decode();
   if (buffer.trim()) flush([buffer]); // The final frame has no trailing blank line.
 };
+
+// --- Family accounts (backend: app/api/endpoints/family.py) -------------------------------------------------------
+export const listChildren = () => api.get("/family/children");
+export const createChild = (data) => api.post("/family/children", data);
+export const updateChild = (id, data) => api.patch(`/family/children/${id}`, data);
+export const deleteChild = (id) => api.delete(`/family/children/${id}`);
+export const getChildReport = (id, days = 7) => api.get(`/family/children/${id}/report`, { params: { days } });
+export const markChildAlertsSeen = (id) => api.post(`/family/children/${id}/alerts/seen`);
+export const startChildSession = (id) => api.post(`/family/children/${id}/session`);
+export const setupFamilyDevice = () => api.post("/family/device");
+export const getDeviceProfiles = (deviceToken) => api.post("/family/device/profiles", { device_token: deviceToken });
+export const childLogin = (deviceToken, childId, pin) =>
+  api.post("/family/child-login", { device_token: deviceToken, child_id: childId, pin });
+export const getKidStatus = () => api.get("/family/kid/status");
+export const kidHeartbeat = () => api.post("/family/kid/heartbeat");
+export const parentUnlock = (password) => api.post("/family/kid/unlock", { password });
+
+// The family device token lives on the shared device so children can sign in with their avatar + PIN.
+const DEVICE_KEY = "family_device";
+export const getFamilyDevice = () => localStorage.getItem(DEVICE_KEY);
+export const setFamilyDevice = (token) =>
+  token ? localStorage.setItem(DEVICE_KEY, token) : localStorage.removeItem(DEVICE_KEY);

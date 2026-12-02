@@ -13,7 +13,9 @@ services:
       - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./backend-ai/scripts/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql
+      # Single source of DDL: an empty volume is initialised by running every migration in file-name order.
+      # Existing databases are upgraded by the backend at start-up (app/core/schema.py) from the same files.
+      - ./backend-ai/scripts/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asa} -d ${POSTGRES_DB:-asa_db}"]
       interval: 5s

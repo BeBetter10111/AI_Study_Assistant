@@ -18,6 +18,7 @@ from app.api.endpoints import (
     conversations,
     documents,
     exams,
+    family,
     lecturer,
     practice,
     practice_admin,
@@ -122,8 +123,8 @@ async def lifespan(_app):
     # Fail fast: with a default/weak JWT_SECRET, anyone can forge tokens. This must run BEFORE anything else.
     enforce_jwt_secret(settings.jwt_secret, settings.app_env)
 
-    # A pre-existing database may lack columns/tables required by the current code (init_db.sql only runs when
-    # the volume is empty) -> user queries raise UndefinedColumnError and registration/login return HTTP 500.
+    # A pre-existing database may lack columns/tables required by the current code (Postgres only runs the
+    # migrations itself when the volume is empty) -> user queries raise UndefinedColumnError and login returns 500.
     if settings.auto_migrate_schema:
         try:
             await ensure_schema(engine)
@@ -230,6 +231,7 @@ app.include_router(quiz.router, prefix="/api/quiz", tags=["quiz"])
 app.include_router(exams.router, prefix="/api/exams", tags=["exams"])
 app.include_router(lecturer.router, prefix="/api/lecturer", tags=["lecturer"])
 app.include_router(speech.router, prefix="/api/speech", tags=["speech"])
+app.include_router(family.router, prefix="/api/family", tags=["family"])
 app.include_router(practice.router, prefix="/api/practice", tags=["practice"])
 app.include_router(practice_admin.router, prefix="/api/practice/admin", tags=["practice-admin"])
 

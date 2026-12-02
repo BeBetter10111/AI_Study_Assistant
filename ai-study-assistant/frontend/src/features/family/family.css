@@ -1,0 +1,226 @@
+/* Parents' Family page (adult app styles: uses the app's tokens, light and dark). */
+.fam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.fam-child {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.fam-child-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.fam-child-head .card-title {
+  margin: 0;
+}
+.fam-child-head .card-sub {
+  margin: 2px 0 0;
+}
+.fam-avatar {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--surface-2);
+  font-size: 30px;
+}
+.fam-alert-badge {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.fam-today {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.fam-today div {
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  text-align: center;
+}
+.fam-today dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fam-today dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  font-size: 16px;
+}
+.fam-today small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.fam-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fam-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 180px;
+  border: 2px dashed var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fam-add span {
+  font-size: 34px;
+  line-height: 1;
+}
+.fam-add:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.fam-device .card-title {
+  margin-top: 0;
+}
+
+.fam-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.fam-form .card-title {
+  margin: 0;
+}
+.fam-avatars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fam-avatar-pick {
+  width: 48px;
+  height: 48px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 26px;
+  cursor: pointer;
+}
+.fam-avatar-pick.is-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.fam-back {
+  margin-bottom: 12px;
+}
+.page > .card + .card,
+.page > .card + .fam-actions {
+  margin-top: 16px;
+}
+.fam-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fam-section-head .card-title {
+  margin: 0;
+}
+.fam-alerts.has-unread {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+.fam-alert-list,
+.fam-questions {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.fam-alert-list li,
+.fam-questions li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.fam-alert-list li.is-serious span {
+  color: var(--danger);
+  font-weight: 600;
+}
+.fam-alert-list li.is-seen {
+  opacity: 0.65;
+}
+.fam-alert-list time,
+.fam-questions time {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.fam-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  height: 170px;
+  margin: 16px 0;
+  padding-top: 18px;
+}
+.fam-bar-col {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.fam-bar {
+  width: 100%;
+  max-width: 44px;
+  min-height: 2px;
+  border-radius: 6px 6px 2px 2px;
+  background: var(--accent);
+}
+.fam-bar-value {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fam-bar-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.fam-bar-label small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.fam-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.fam-table th,
+.fam-table td {
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  text-align: right;
+}
+.fam-table th:first-child,
+.fam-table td:first-child {
+  text-align: left;
+}
+.fam-table th {
+  color: var(--muted);
+  font-weight: 500;
+}

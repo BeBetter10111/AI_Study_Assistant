@@ -759,3 +759,157 @@
   margin: 0;
   padding-left: 20px;
 }
+
+/* --- Family: clock, time-up, parent gate, "who is learning?" picker -------------------------------------- */
+.kid-clock {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--k-blue-bg);
+  color: var(--k-blue);
+  font-weight: 800;
+  font-size: 17px;
+  white-space: nowrap;
+}
+.kid-clock.is-low {
+  background: #ffe4e4;
+  color: var(--k-red);
+}
+.kid-timeup .kid-hero-title {
+  font-size: 30px;
+}
+.kid-timeup .kid-btn {
+  margin-top: 12px;
+}
+.kid-gate-input--text {
+  text-align: left;
+  font-size: 20px;
+}
+.kid-gate-switch {
+  width: 100%;
+  margin-top: 12px;
+}
+.kid-gate .kid-gate-help {
+  margin-top: 12px;
+}
+
+.kid-picker {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 6vh 20px 40px;
+  text-align: center;
+}
+.kid-picker-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 18px;
+}
+.kid-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 150px;
+  padding: 18px 10px;
+  border: 3px solid var(--k-border);
+  border-radius: 28px;
+  background: var(--k-surface);
+  color: var(--k-text);
+  box-shadow: var(--k-shadow);
+}
+.kid-profile:hover {
+  border-color: var(--k-primary);
+  transform: translateY(-3px);
+}
+.kid-profile-avatar {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: var(--k-yellow-bg);
+  font-size: 52px;
+}
+.kid-profile-avatar--big {
+  width: 110px;
+  height: 110px;
+  margin: 0 auto;
+  font-size: 66px;
+}
+.kid-profile-name {
+  font-weight: 800;
+  font-size: 20px;
+}
+.kid-pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  margin: 8px 0 20px;
+}
+.kid-pin-dots span {
+  width: 22px;
+  height: 22px;
+  border: 3px solid var(--k-primary);
+  border-radius: 50%;
+}
+.kid-pin-dots span.is-on {
+  background: var(--k-primary);
+}
+.kid-pinpad {
+  display: grid;
+  grid-template-columns: repeat(3, 84px);
+  justify-content: center;
+  gap: 14px;
+}
+.kid-pin-key {
+  height: 84px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--k-surface);
+  color: var(--k-text);
+  font-size: 32px;
+  font-weight: 800;
+  box-shadow: 0 4px 0 var(--k-border);
+}
+.kid-pin-key:active {
+  transform: translateY(3px);
+  box-shadow: none;
+}
+.kid-pin-key--soft {
+  background: transparent;
+  box-shadow: none;
+  color: var(--k-muted);
+  font-size: 26px;
+}
+.kid-picker-error {
+  justify-content: center;
+  max-width: 460px;
+  margin: 18px auto 0;
+}
+.kid-adult-link {
+  display: inline-block;
+  margin-top: 30px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--k-muted);
+  font-weight: 700;
+  text-decoration: underline;
+}
+@media (max-width: 560px) {
+  .kid-clock {
+    display: none;
+  }
+  .kid-pinpad {
+    grid-template-columns: repeat(3, 72px);
+  }
+  .kid-pin-key {
+    height: 72px;
+  }
+}

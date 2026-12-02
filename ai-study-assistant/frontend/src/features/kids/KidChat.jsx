@@ -65,7 +65,7 @@ const waitingText = (seconds, homework) =>
         : "Mình đang tìm trong sách"
       : "Sắp xong rồi, em đợi mình chút nhé ⏳";
 
-export default function KidChat({ mode, grade, documentId = null, onStar }) {
+export default function KidChat({ mode, grade, documentId = null, onStar, onTimeUp }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -196,6 +196,8 @@ export default function KidChat({ mode, grade, documentId = null, onStar }) {
             if (intent === "homework_correct") {
               celebrate(true);
               onStar?.();
+            } else if (intent === "time_up") {
+              onTimeUp?.(); // the parent's daily limit is reached: KidApp shows the "see you tomorrow" screen
             }
           } else if (event.type === "error") {
             answered = true;

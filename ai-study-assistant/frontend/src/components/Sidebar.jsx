@@ -26,6 +26,7 @@ export default function Sidebar({
   onLogout,
   onClose,
   isAdmin = false,
+  showFamily = false,
   streak = null,
   library = [], // textbooks of the learner's grade (shared library); read-only
 }) {
@@ -138,6 +139,17 @@ export default function Sidebar({
           <Icon name="trophy" />
           Achievements
         </button>
+        {showFamily && (
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={view === "family" ? "page" : undefined}
+            onClick={() => go("family")}
+          >
+            <Icon name="user" />
+            Family
+          </button>
+        )}
         {isAdmin && (
           <button
             type="button"

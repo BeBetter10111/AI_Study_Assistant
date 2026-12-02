@@ -20,6 +20,7 @@ from app.core import conversation_store
 from app.core.concurrency import LLM_BUSY, USER_BUSY, gate, llm_slot, too_busy, user_request
 from app.core.llm_engine import llm_engine
 from app.core.streaming import HEARTBEAT, SSE_KEEPALIVE, Done, aiter_blocking, run_with_heartbeat
+from app.kids import family as kid_family
 from app.kids import homework as kid_homework
 from app.kids import library as kid_library
 from app.kids import moderation as kid_moderation
@@ -409,6 +410,15 @@ def _homework_reply(
             next_level = min(next_level, turn.hints)
         turn = dataclasses.replace(turn, level=next_level)
 
+    # One-step whole-number sum ("5 + 3"): hints written by code, instant (no LLM, no textbook search).
+    if settings.kid_instant_math_hints:
+        quick = kid_homework.template_reply(turn, expected)
+        if quick is None and settings.kid_instant_first_hint:
+            quick = kid_homework.first_reading_hint(turn, expected)   # word problem: hint 1 is instant too
+        if quick is not None:
+            reply = kid_homework.format_reply(turn, f"{prefix}\n{quick}" if prefix else quick)
+            return ("homework_solution" if turn.is_solution else "homework_hint"), reply, []
+
     # Textbook passages help explain an idea, but not to check an answer or to hint at a sum; skipping the search
     # there also keeps the prompt short, which matters most when the LLM runs on a CPU.
     hits: List[Dict[str, Any]] = []
@@ -471,7 +481,10 @@ def _build_citations(hits: List[Dict[str, Any]]) -> List[Citation]:
 async def query(request: Request, payload: QueryRequest, current_user: User = Depends(get_current_user)):
     # Limit the number of concurrent Q&A requests per user (see app/core/concurrency.py).
     with user_request(str(current_user.id)):
-        return await _query(payload, current_user)
+        response = await _query(payload, current_user)
+    if kids.grade_of(current_user) is not None and response.intent not in ("safety", "time_up"):
+        await kid_family.record_turn(current_user.id, response.intent)   # family report + stars
+    return response
 
 
 async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
@@ -489,9 +502,15 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
 
     # Child mode: screen the question before it is routed, retrieved or sent to the LLM.
     if grade is not None:
+        if await kid_family.time_is_up(current_user):   # daily limit set by a parent
+            return QueryResponse(
+                intent="time_up", answer=kid_family.TIME_UP_REPLY, citations=[], standalone_query=question,
+                latency_ms=(time.perf_counter() - start_time) * 1000,
+            )
         flagged = kid_moderation.check_input(question)
         if flagged is not None:
             _log_safety_event(flagged.category, owner_id, "input")
+            await kid_family.record_safety(owner_id, flagged.category)
             return QueryResponse(
                 intent="safety", answer=flagged.reply, citations=[], standalone_query=question,
                 latency_ms=(time.perf_counter() - start_time) * 1000,
@@ -679,6 +698,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
     # (The actual slot is acquired in events(): if the client disconnects before the stream starts, nothing is leaked.)
     if not gate.user_has_room(owner_id):
         raise too_busy(USER_BUSY)
+    time_up = grade is not None and await kid_family.time_is_up(current_user)   # daily limit set by a parent
 
     # Check the conversation BEFORE starting the stream so a proper 404 is returned (also when it belongs to someone else).
     conversation_id: Optional[str] = None
@@ -737,6 +757,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                     conversation_id, owner_id, "assistant", answer,
                     citations=[c.model_dump() for c in citations], intent=intent, cached=cached,
                 )
+            if grade is not None:
+                await kid_family.record_turn(owner_id, intent)   # family report + stars
             return final(intent, answer, citations, standalone_query, cached=cached, verification=verification)
 
         user_lease = gate.try_acquire_user(owner_id)
@@ -748,10 +770,14 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
         try:
             # Child mode: screen the question BEFORE it is stored, routed, retrieved or sent to the LLM.
             # A flagged exchange is not saved to the conversation history (privacy of a child in distress).
+            if time_up:
+                yield final("time_up", kid_family.TIME_UP_REPLY, [], question)
+                return
             if grade is not None:
                 flagged = kid_moderation.check_input(question)
                 if flagged is not None:
                     _log_safety_event(flagged.category, owner_id, "input")
+                    await kid_family.record_safety(owner_id, flagged.category)
                     yield final("safety", flagged.reply, [], question)
                     return
             if conversation_id:

@@ -12,6 +12,7 @@ import {
   listConversations,
   getConversation,
   deleteConversation,
+  getFamilyDevice,
 } from "./services/api";
 import ChatWindow from "./features/chatbot/ChatWindow";
 import QuizPlayer from "./features/quiz/QuizPlayer";
@@ -35,6 +36,8 @@ import Sidebar from "./components/Sidebar";
 import ConfirmDialog from "./components/ConfirmDialog";
 import Icon from "./components/Icons";
 import KidApp from "./features/kids/KidApp";
+import KidPicker from "./features/kids/KidPicker";
+import FamilyPage from "./features/family/FamilyPage";
 import { isPrimaryGrade } from "./features/kids/stars";
 
 const UPLOAD_CONCURRENCY = 3;
@@ -45,6 +48,7 @@ const DONE_STATUSES = ["embedded", "failed"];
 // on the same screen.
 const VIEWS = [
   "chat", "quiz", "exam", "speaking", "lecturer", "profile", "settings", "practice", "achievements", "admin", "library",
+  "family",
 ];
 const PRACTICE_VIEWS = ["practice", "achievements"];
 const readRoute = () => {
@@ -81,7 +85,10 @@ const AUTH_SCREEN = {
   FORGOT: "forgot",
   VERIFY: "verify",
   RESET: "reset",
+  KIDS: "kids", // family device: "Ai đang học?" avatar + PIN sign-in
 };
+// A family device opens on the children's sign-in screen; otherwise the normal login.
+const signInScreen = () => (getFamilyDevice() ? AUTH_SCREEN.KIDS : AUTH_SCREEN.LOGIN);
 
 function Navigate({ to, onNavigate }) {
   useEffect(() => {
@@ -100,7 +107,7 @@ export default function App() {
     }
     return null;
   });
-  const [authScreen, setAuthScreen] = useState(AUTH_SCREEN.LOGIN);
+  const [authScreen, setAuthScreen] = useState(signInScreen);
   const [resetEmail, setResetEmail] = useState("");
   const [resetToken, setResetToken] = useState(null); 
   const [loginNotice, setLoginNotice] = useState(null);
@@ -151,7 +158,7 @@ export default function App() {
     setChatKey((k) => k + 1);
     setResetToken(null);
     setLoginNotice("Your session has expired. Please log in again.");
-    setAuthScreen(AUTH_SCREEN.LOGIN);
+    setAuthScreen(signInScreen());
   }, []);
 
   useEffect(() => {
@@ -209,15 +216,14 @@ export default function App() {
     goLogin("Your password has been updated. Please log in with your new password.");
   };
 
-  const handleLogout = () => {
+  // Forget everything of the signed-in account (logout, or switching between a parent and a child).
+  const clearSession = () => {
     setPracticeStats(null);
-    setAuthToken(null);
-    localStorage.removeItem("auth_token");
-    localStorage.removeItem("auth_email");
-    setUserEmail(null);
     setProfile(null);
+    setProfileChecked(false);
     setDocumentId(null);
     setUploads([]);
+    setLibrary([]);
     setConversations([]);
     setConversationId(null);
     setInitialMessages([]);
@@ -226,7 +232,38 @@ export default function App() {
     setConfirmingLogout(false);
     setPendingDelete(null);
     setKidOverride(false);
-    goLogin();
+  };
+
+  const handleLogout = () => {
+    clearSession();
+    setAuthToken(null);
+    localStorage.removeItem("auth_token");
+    localStorage.removeItem("auth_email");
+    setUserEmail(null);
+    setLoginNotice(null);
+    setResetToken(null);
+    setAuthScreen(signInScreen());
+  };
+
+  // Family accounts. `label` only has to change between accounts (it re-runs the per-account loaders).
+  // persist=true keeps the session after a reload: right for a child on the family device, wrong for a parent who
+  // unlocked from the child's screen (a reload must not leave the child in the parent's account).
+  const switchAccount = (label, token, persist) => {
+    clearSession();
+    setAuthToken(token);
+    if (persist) {
+      localStorage.setItem("auth_token", token);
+      localStorage.setItem("auth_email", label);
+    } else {
+      localStorage.removeItem("auth_token");
+      localStorage.removeItem("auth_email");
+    }
+    setUserEmail(label);
+  };
+  const handToChild = (child, token) => switchAccount(`child:${child.id}`, token, true);
+  const switchToParent = (token) => {
+    switchAccount(`parent:${Date.now()}`, token, false);
+    navigate("family");
   };
 
   const updateUpload = (key, patch) =>
@@ -476,6 +513,14 @@ export default function App() {
           />
         );
 
+      case AUTH_SCREEN.KIDS:
+        return (
+          <KidPicker
+            onChildSignedIn={handleAuthenticated}
+            onAdultLogin={() => setAuthScreen(AUTH_SCREEN.LOGIN)}
+          />
+        );
+
       default:
         return (
           <LoginPage
@@ -500,18 +545,19 @@ export default function App() {
 
   // Primary-school learners (grade 1–5) get the kids screen: big buttons, Vietnamese, hints instead of answers.
   const kidMode = isPrimaryGrade(profile?.grade_level);
-  if (kidMode && !kidOverride) {
+  if (kidMode && (!kidOverride || profile?.is_child)) {
     return (
       <>
         <KidApp
           profile={profile}
-          owner={profile?.id || userEmail}
           library={library}
           onLogout={handleLogout}
           onOpenFullApp={() => {
             setKidOverride(true);
             navigate("profile");
           }}
+          onSwitchToParent={switchToParent}
+          onSwitchChild={handleLogout}
         />
         {notice && (
           <div className="toast" role="alert">
@@ -526,6 +572,8 @@ export default function App() {
     ? uploads.find((u) => u.id === documentId)?.name || library.find((b) => b.id === documentId)?.filename
     : null;
   const isAdmin = (profile?.role || "").toLowerCase() === "admin";
+  // Adults manage children; a school learner or a child account does not.
+  const canManageFamily = Boolean(profile) && profile.grade_level == null && !profile.is_child;
   const openProblem = (slug) => navigate(`practice/${encodeURIComponent(slug)}`);
   const scopeLabel = scopeName || "All documents";
 
@@ -558,11 +606,12 @@ export default function App() {
         onLogout={() => setConfirmingLogout(true)}
         onClose={() => setNavOpen(false)}
         isAdmin={isAdmin}
+        showFamily={canManageFamily}
         streak={practiceStats?.streak}
         library={library}
       />
       <div className="scrim" onClick={() => setNavOpen(false)} />
-      {kidMode && (
+      {kidMode && !profile?.is_child && (
         // A grown-up opened the full app from the kids screen: one tap goes back before handing the device over.
         <button type="button" className="kid-return" onClick={() => setKidOverride(false)}>
           🧒 Back to kids screen
@@ -653,6 +702,17 @@ export default function App() {
             ) : (
               <div className="page">
                 <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>
+              </div>
+            )}
+          </main>
+        )}
+        {view === "family" && (
+          <main className="view">
+            {canManageFamily ? (
+              <FamilyPage onHandToChild={handToChild} />
+            ) : (
+              <div className="page">
+                <p className="page-sub">{profile ? "The Family page is for parent accounts." : "Loading…"}</p>
               </div>
             )}
           </main>

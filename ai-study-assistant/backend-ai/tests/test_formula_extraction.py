@@ -66,3 +66,57 @@ def test_vlm_page_cap(monkeypatch):
     fake = _Fake({0: "a"})
     fx.extract_formula_pages("x.pdf", 10, extractor=fake)
     assert fake.asked == [0, 1, 2]
+
+
+# --- Figure pages (pictures / diagrams described by the VLM) ---
+def _pdf_with_figures(tmp_path):
+    import fitz
+
+    doc = fitz.open()
+    doc.new_page().insert_text((72, 72), "Chỉ có chữ, không có hình.")
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), 0)
+    pix.clear_with(200)
+    big = doc.new_page()
+    big.insert_text((72, 72), "Quan sát hình bên và trả lời câu hỏi.")
+    big.insert_image(fitz.Rect(72, 100, 372, 400), pixmap=pix)
+    icon = doc.new_page()
+    icon.insert_image(fitz.Rect(10, 10, 20, 20), pixmap=pix)  # tiny decorative icon
+    path = tmp_path / "figures.pdf"
+    doc.save(str(path))
+    doc.close()
+    return str(path)
+
+
+def test_detect_figure_pages_ignores_text_only_and_tiny_icons(tmp_path):
+    assert fx.detect_figure_pages(_pdf_with_figures(tmp_path), threshold=0.05) == [1]
+
+
+class _FakeVLM(_Fake):
+    describes_images = True
+
+
+def test_vlm_backend_also_gets_figure_pages(monkeypatch):
+    monkeypatch.setattr(fx.settings, "stem_extract_all_pages", False)
+    monkeypatch.setattr(fx.settings, "stem_include_image_pages", True)
+    monkeypatch.setattr(fx, "detect_math_pages", lambda path, threshold=None: [3])
+    monkeypatch.setattr(fx, "detect_figure_pages", lambda path, threshold=None: [0, 3])
+    vlm = _FakeVLM({0: "[Hình: 3 quả táo đỏ]"})
+    assert fx.extract_formula_pages("x.pdf", 5, extractor=vlm) == {0: "[Hình: 3 quả táo đỏ]"}
+    assert vlm.asked == [0, 3]
+    # Text-only backends (marker/nougat) never receive figure pages.
+    plain = _Fake()
+    fx.extract_formula_pages("x.pdf", 5, extractor=plain)
+    assert plain.asked == [3]
+    # Switch off.
+    monkeypatch.setattr(fx.settings, "stem_include_image_pages", False)
+    vlm = _FakeVLM()
+    fx.extract_formula_pages("x.pdf", 5, extractor=vlm)
+    assert vlm.asked == [3]
+
+
+def test_vlm_prompt_asks_for_figure_descriptions_and_ollama_ctx(monkeypatch):
+    assert "[Hình:" in fx.VLM_PROMPT and "COUNT" in fx.VLM_PROMPT
+    monkeypatch.setattr(fx.settings, "vlm_num_ctx", 8192)
+    _, payload, _ = fx.VLMExtractor(provider="ollama", base_url="http://x").\
+        _request("aGk=")
+    assert payload["options"]["num_ctx"] == 8192

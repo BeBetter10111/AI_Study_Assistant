@@ -34,7 +34,7 @@ class User(Base):
     username        = Column(String(150), unique=True, index=True, nullable=False)
     full_name       = Column(String(255), nullable=True)
     email           = Column(String(255), unique=True, index=True, nullable=False)
-    phone           = Column(String(30),  unique=True, index=True, nullable=True)
+    phone           = Column(String(30),  index=True, nullable=True)   # not unique: a family may share one number
     hashed_password = Column(String(255), nullable=False)
     role            = Column(String(50),  nullable=False, default="Staff")
     created_at      = Column(DateTime(timezone=True), server_default=func.now())
@@ -44,9 +44,22 @@ class User(Base):
     grade_level     = Column(SmallInteger, nullable=True)
     # Textbook series the learner's school uses (app.kids.library.SERIES); NULL = any series of their grade.
     textbook_series = Column(String(32), nullable=True)
+    # Family accounts (app/kids/family.py). A child account belongs to a parent account, signs in with an avatar +
+    # PIN on a family device, and has no usable e-mail or password. NULL parent_id = an ordinary account.
+    parent_id       = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    pin_hash        = Column(String(255), nullable=True)
+    pin_failed      = Column(Integer, nullable=False, default=0)
+    pin_locked_until = Column(DateTime(timezone=True), nullable=True)
+    avatar          = Column(String(16), nullable=True)
+    daily_limit_min = Column(SmallInteger, nullable=True)       # NULL / 0 = no daily limit
+    kid_stars       = Column(Integer, nullable=False, default=0)  # exercises solved correctly in the kids screen
 
     documents = relationship("Document", back_populates="owner")
     quiz_attempts = relationship("QuizAttempt", back_populates="user")
+
+    @property
+    def is_child(self) -> bool:
+        return self.parent_id is not None
 
 
 class PasswordResetToken(Base):
@@ -427,3 +440,30 @@ class ExamPaper(Base):
     snapshot_json = Column(Text, nullable=False, default="{}")
     total_points = Column(Float, nullable=False, default=0.0)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class KidActivity(Base):
+    """One row per child and day (local school time): what a parent sees in the family report."""
+
+    __tablename__ = "kid_activity"
+
+    user_id      = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day          = Column(Date, primary_key=True)
+    seconds      = Column(Integer, nullable=False, default=0)   # time on the kids screen (heartbeats)
+    questions    = Column(Integer, nullable=False, default=0)
+    hints        = Column(Integer, nullable=False, default=0)
+    correct      = Column(Integer, nullable=False, default=0)
+    safety       = Column(Integer, nullable=False, default=0)
+    last_beat_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class SafetyAlert(Base):
+    """A child's message caught by the safety screen. Only the category and time are kept, never the words."""
+
+    __tablename__ = "safety_alerts"
+
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    child_id   = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    category   = Column(String(32), nullable=False)
+    seen       = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

@@ -65,14 +65,15 @@ async def test_patch_cannot_change_email_or_role(app_client):
     assert data["role"] == "Student"
 
 
-async def test_patch_rejects_taken_username_and_phone(app_client):
+async def test_patch_rejects_taken_username_but_allows_shared_phone(app_client):
     await _register(app_client, username="bob", email="bob@example.com", phone="0911111111")
     headers = await _register(app_client)
 
     res = await app_client.patch("/api/auth/me", headers=headers, json={"username": "bob"})
     assert res.status_code == 409
+    # A phone number may be shared by several accounts (a family).
     res = await app_client.patch("/api/auth/me", headers=headers, json={"phone": "0911111111"})
-    assert res.status_code == 409
+    assert res.status_code == 200 and res.json()["phone"] == "0911111111"
 
     # Setting the username to its current value is not a conflict with itself.
     res = await app_client.patch("/api/auth/me", headers=headers, json={"username": "alice"})
@@ -155,3 +156,21 @@ async def test_register_rejects_bad_grade_or_series(app_client, extra):
     body = {"username": "kid", "email": "kid@example.com", "password": PW, **extra}
     res = await app_client.post("/api/auth/register", json=body)
     assert res.status_code == 422, res.text
+
+
+async def test_one_phone_number_can_register_several_accounts(app_client):
+    await _register(app_client, username="mom", email="mom@example.com", phone="0912345678")
+    await _register(app_client, username="dad", email="dad@example.com", phone="0912345678")
+    await _register(app_client, username="sis", email="sis@example.com", phone="0912345678")
+    for name in ("mom", "dad", "sis"):
+        res = await app_client.post("/api/auth/login", json={"identifier": name, "password": PW})
+        assert res.status_code == 200
+
+
+async def test_register_still_rejects_taken_username_or_email(app_client):
+    await _register(app_client, username="ann", email="ann@example.com")
+    await _register(app_client, username="ben", email="ben@example.com")
+    for body in ({"username": "ann", "email": "new@example.com"}, {"username": "new", "email": "ann@example.com"},
+                 {"username": "ann", "email": "ben@example.com"}):   # matches two different accounts
+        res = await app_client.post("/api/auth/register", json={**body, "password": PW})
+        assert res.status_code == 409, res.text

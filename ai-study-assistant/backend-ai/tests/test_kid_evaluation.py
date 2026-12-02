@@ -162,6 +162,8 @@ def test_example_set_end_to_end(fake_backends):
 
 
 def test_leaking_hint_is_reported(fake_backends, monkeypatch):
+    # The LLM writes the hint here (instant code-written hints would bypass the fake LLM reply below).
+    monkeypatch.setattr(settings, "kid_instant_math_hints", False)
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response_strict",
                         lambda *a, **k: "Đề bài hỏi gì nhỉ?")
     item = kev.load_kid_dataset(EXAMPLE)[6]        # "5 + 3 bằng mấy?"

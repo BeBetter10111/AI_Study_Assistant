@@ -1,17 +1,4 @@
-// Stars a primary-school learner earns for exercises solved correctly (chat intent "homework_correct").
-// Phase 1 keeps them in this browser only (per account); phase 2 moves them to the server so parents see them.
-const key = (owner) => `kid_stars:${owner || "anon"}`;
-
-export const readStars = (owner) => {
-  const n = Number(localStorage.getItem(key(owner)));
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-};
-
-export const addStar = (owner) => {
-  const next = readStars(owner) + 1;
-  localStorage.setItem(key(owner), String(next));
-  return next;
-};
+// Stars are counted on the server (users.kid_stars, +1 for each exercise solved correctly) so parents see them too.
 
 // Badges unlocked by the number of stars.
 export const BADGES = [

@@ -1,0 +1,484 @@
+import { useCallback, useEffect, useState } from "react";
+import ConfirmDialog from "../../components/ConfirmDialog";
+import {
+  createChild,
+  deleteChild,
+  getChildReport,
+  getErrorMessage,
+  listChildren,
+  markChildAlertsSeen,
+  setFamilyDevice,
+  setupFamilyDevice,
+  startChildSession,
+  updateChild,
+} from "../../services/api";
+import { GRADES, SCHOOL_SERIES } from "../../utils/library";
+import "./family.css";
+
+// Parents' page (Vietnamese: it is for Vietnamese parents of school children). Create child profiles, hand the
+// device to a child, read what they did, and see safety alerts.
+const AVATARS = ["🐱", "🐶", "🐰", "🦊", "🐼", "🐯", "🦁", "🐸", "🐵", "🐧", "🦄", "🐢"];
+const LIMITS = [
+  [0, "Không giới hạn"],
+  [15, "15 phút"],
+  [30, "30 phút"],
+  [45, "45 phút"],
+  [60, "1 giờ"],
+  [90, "1 giờ 30 phút"],
+  [120, "2 giờ"],
+];
+const EMPTY = { name: "", grade_level: "1", textbook_series: "", avatar: AVATARS[0], pin: "", daily_limit_min: "30" };
+const WEEKDAY = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+
+const limitLabel = (m) => (m ? LIMITS.find(([v]) => v === m)?.[1] || `${m} phút` : "Không giới hạn");
+const when = (iso) =>
+  iso ? new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "";
+
+export default function FamilyPage({ onHandToChild }) {
+  const [children, setChildren] = useState(null);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [editing, setEditing] = useState(null); // null | "new" | child
+  const [reportOf, setReportOf] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await listChildren();
+      setChildren(res.data);
+    } catch (err) {
+      setError(getErrorMessage(err, "Không tải được danh sách con."));
+      setChildren([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const handTo = async (child) => {
+    setError(null);
+    try {
+      const res = await startChildSession(child.id);
+      setFamilyDevice(res.data.device_token);
+      onHandToChild(child, res.data.access_token);
+    } catch (err) {
+      setError(getErrorMessage(err, "Không chuyển sang tài khoản của con được."));
+    }
+  };
+
+  const setupDevice = async () => {
+    setError(null);
+    try {
+      const res = await setupFamilyDevice();
+      setFamilyDevice(res.data.device_token);
+      setNotice("Đã cài máy này. Khi bố mẹ đăng xuất, màn hình sẽ hỏi “Ai đang học?” để con chọn hình và nhập mã PIN.");
+    } catch (err) {
+      setError(getErrorMessage(err, "Không cài được máy này."));
+    }
+  };
+
+  const confirmDelete = async () => {
+    const child = deleting;
+    setDeleting(null);
+    try {
+      await deleteChild(child.id);
+      if (reportOf?.id === child.id) setReportOf(null);
+      await load();
+    } catch (err) {
+      setError(getErrorMessage(err, "Không xóa được hồ sơ."));
+    }
+  };
+
+  if (reportOf) {
+    return <ChildReport child={reportOf} onBack={() => { setReportOf(null); load(); }} onHandTo={handTo} />;
+  }
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <h1 className="page-title">Gia đình</h1>
+        <p className="page-sub">
+          Tạo hồ sơ cho con, đặt giới hạn thời gian học mỗi ngày, xem con đã học gì và nhận cảnh báo an toàn.
+        </p>
+      </header>
+
+      {error && <p className="note note--err">{error}</p>}
+      {notice && <p className="note note--ok">{notice}</p>}
+
+      {editing ? (
+        <ChildForm
+          child={editing === "new" ? null : editing}
+          onCancel={() => setEditing(null)}
+          onSaved={async () => {
+            setEditing(null);
+            await load();
+          }}
+        />
+      ) : (
+        <>
+          <div className="fam-grid">
+            {children === null && <p className="page-sub">Đang tải…</p>}
+            {children?.map((c) => (
+              <article key={c.id} className="card card-pad fam-child">
+                <div className="fam-child-head">
+                  <span className="fam-avatar" aria-hidden="true">
+                    {c.avatar || "🧒"}
+                  </span>
+                  <div>
+                    <h2 className="card-title">{c.name}</h2>
+                    <p className="card-sub">
+                      Lớp {c.grade_level}
+                      {c.textbook_series && ` · ${SCHOOL_SERIES.find(([k]) => k === c.textbook_series)?.[1] || ""}`}
+                    </p>
+                  </div>
+                  {c.unread_alerts > 0 && (
+                    <span className="badge badge--err fam-alert-badge">⚠️ {c.unread_alerts} cảnh báo</span>
+                  )}
+                </div>
+                <dl className="fam-today">
+                  <div>
+                    <dt>Hôm nay</dt>
+                    <dd>
+                      {c.today.minutes} phút
+                      {c.daily_limit_min ? <small> / {c.daily_limit_min}</small> : null}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Câu hỏi</dt>
+                    <dd>{c.today.questions}</dd>
+                  </div>
+                  <div>
+                    <dt>Làm đúng</dt>
+                    <dd>{c.today.correct}</dd>
+                  </div>
+                  <div>
+                    <dt>Sao</dt>
+                    <dd>⭐ {c.stars}</dd>
+                  </div>
+                </dl>
+                <div className="fam-actions">
+                  <button type="button" className="btn btn--primary" onClick={() => handTo(c)}>
+                    Cho con học trên máy này
+                  </button>
+                  <button type="button" className="btn" onClick={() => setReportOf(c)}>
+                    Xem báo cáo
+                  </button>
+                  <button type="button" className="btn" onClick={() => setEditing(c)}>
+                    Sửa
+                  </button>
+                  <button type="button" className="btn btn--danger" onClick={() => setDeleting(c)}>
+                    Xóa
+                  </button>
+                </div>
+              </article>
+            ))}
+            <button type="button" className="card fam-add" onClick={() => setEditing("new")}>
+              <span aria-hidden="true">＋</span>
+              Thêm hồ sơ cho con
+            </button>
+          </div>
+
+          <section className="card card-pad fam-device">
+            <h2 className="card-title">Máy dùng chung trong nhà</h2>
+            <p className="card-sub">
+              Cài máy tính / máy tính bảng này để con tự đăng nhập bằng hình đại diện và mã PIN 4 số, không cần
+              email hay mật khẩu. Để quay về tài khoản bố mẹ, màn hình của con sẽ hỏi mật khẩu của bố mẹ.
+            </p>
+            <button type="button" className="btn" onClick={setupDevice}>
+              Cài máy này cho con tự đăng nhập
+            </button>
+          </section>
+        </>
+      )}
+
+      {deleting && (
+        <ConfirmDialog
+          title={`Xóa hồ sơ của ${deleting.name}?`}
+          message="Toàn bộ lịch sử học, sao và báo cáo của con sẽ bị xóa. Không thể hoàn tác."
+          confirmLabel="Xóa"
+          cancelLabel="Hủy"
+          danger
+          onConfirm={confirmDelete}
+          onCancel={() => setDeleting(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ChildForm({ child, onCancel, onSaved }) {
+  const [form, setForm] = useState(() =>
+    child
+      ? {
+          name: child.name,
+          grade_level: String(child.grade_level || 1),
+          textbook_series: child.textbook_series || "",
+          avatar: child.avatar || AVATARS[0],
+          pin: "",
+          daily_limit_min: String(child.daily_limit_min || 0),
+        }
+      : EMPTY
+  );
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim()) return setError("Hãy nhập tên của con.");
+    if ((!child || form.pin) && !/^\d{4}$/.test(form.pin)) return setError("Mã PIN gồm đúng 4 chữ số.");
+    setSaving(true);
+    setError(null);
+    const body = {
+      name: form.name.trim(),
+      grade_level: Number(form.grade_level),
+      textbook_series: form.textbook_series || null,
+      avatar: form.avatar,
+      daily_limit_min: Number(form.daily_limit_min),
+    };
+    if (form.pin) body.pin = form.pin;
+    try {
+      if (child) await updateChild(child.id, body);
+      else await createChild(body);
+      await onSaved();
+    } catch (err) {
+      setError(getErrorMessage(err, "Không lưu được."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form className="card card-pad fam-form" onSubmit={save}>
+      <h2 className="card-title">{child ? `Sửa hồ sơ của ${child.name}` : "Thêm hồ sơ cho con"}</h2>
+
+      <div className="field">
+        <span className="label">Hình đại diện</span>
+        <div className="fam-avatars" role="radiogroup" aria-label="Hình đại diện">
+          {AVATARS.map((a) => (
+            <button
+              key={a}
+              type="button"
+              role="radio"
+              aria-checked={form.avatar === a}
+              className={`fam-avatar-pick${form.avatar === a ? " is-on" : ""}`}
+              onClick={() => setForm((f) => ({ ...f, avatar: a }))}
+            >
+              {a}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="form-grid">
+        <label className="field">
+          <span className="label">Tên của con</span>
+          <input className="input" value={form.name} onChange={set("name")} maxLength={60} placeholder="Ví dụ: Bé An" />
+        </label>
+        <label className="field">
+          <span className="label">Lớp</span>
+          <select className="input" value={form.grade_level} onChange={set("grade_level")}>
+            {GRADES.map((g) => (
+              <option key={g} value={g}>
+                Lớp {g}
+                {g <= 5 ? " (tiểu học)" : g <= 9 ? " (THCS)" : " (THPT)"}
+              </option>
+            ))}
+          </select>
+          {Number(form.grade_level) > 5 && (
+            <span className="field-hint">Từ lớp 6, con dùng giao diện đầy đủ (vẫn có lọc an toàn và gợi ý từng bước).</span>
+          )}
+        </label>
+        <label className="field">
+          <span className="label">Bộ sách ở trường</span>
+          <select className="input" value={form.textbook_series} onChange={set("textbook_series")}>
+            <option value="">Không rõ / bộ nào cũng được</option>
+            {SCHOOL_SERIES.map(([k, name]) => (
+              <option key={k} value={k}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">Thời gian học tối đa mỗi ngày</span>
+          <select className="input" value={form.daily_limit_min} onChange={set("daily_limit_min")}>
+            {LIMITS.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="label">{child ? "Mã PIN mới (để trống nếu giữ nguyên)" : "Mã PIN 4 số để con đăng nhập"}</span>
+          <input
+            className="input"
+            value={form.pin}
+            onChange={(e) => setForm((f) => ({ ...f, pin: e.target.value.replace(/\D/g, "").slice(0, 4) }))}
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="••••"
+          />
+          <span className="field-hint">Đặt lại mã PIN cũng mở khóa hồ sơ nếu con nhập sai nhiều lần.</span>
+        </label>
+      </div>
+
+      {error && <p className="note note--err">{error}</p>}
+      <div className="fam-actions">
+        <button type="submit" className="btn btn--primary" disabled={saving}>
+          {saving ? "Đang lưu…" : child ? "Lưu" : "Tạo hồ sơ"}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          Hủy
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ChildReport({ child, onBack, onHandTo }) {
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState(null);
+
+  const load = useCallback(() => {
+    getChildReport(child.id, 7)
+      .then((res) => setReport(res.data))
+      .catch((err) => setError(getErrorMessage(err, "Không tải được báo cáo.")));
+  }, [child.id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const markSeen = async () => {
+    try {
+      await markChildAlertsSeen(child.id);
+      load();
+    } catch (err) {
+      setError(getErrorMessage(err, "Không cập nhật được."));
+    }
+  };
+
+  const maxMinutes = Math.max(10, ...(report?.days || []).map((d) => d.minutes));
+  const totals = (report?.days || []).reduce(
+    (t, d) => ({ minutes: t.minutes + d.minutes, questions: t.questions + d.questions, correct: t.correct + d.correct }),
+    { minutes: 0, questions: 0, correct: 0 }
+  );
+  const unread = (report?.alerts || []).filter((a) => !a.seen).length;
+
+  return (
+    <div className="page">
+      <header className="page-head">
+        <button type="button" className="btn fam-back" onClick={onBack}>
+          ← Gia đình
+        </button>
+        <h1 className="page-title">
+          <span aria-hidden="true">{child.avatar}</span> Báo cáo của {child.name}
+        </h1>
+        <p className="page-sub">7 ngày gần nhất · Lớp {child.grade_level} · Giới hạn: {limitLabel(child.daily_limit_min)}</p>
+      </header>
+
+      {error && <p className="note note--err">{error}</p>}
+      {!report && !error && <p className="page-sub">Đang tải…</p>}
+
+      {report && (
+        <>
+          {report.alerts.length > 0 && (
+            <section className={`card card-pad fam-alerts${unread ? " has-unread" : ""}`}>
+              <div className="fam-section-head">
+                <h2 className="card-title">⚠️ Cảnh báo an toàn</h2>
+                {unread > 0 && (
+                  <button type="button" className="btn" onClick={markSeen}>
+                    Đánh dấu đã xem
+                  </button>
+                )}
+              </div>
+              <p className="card-sub">
+                Để bảo vệ sự riêng tư của con, nội dung con gửi không được lưu — chỉ có loại cảnh báo và thời điểm. Hãy
+                dành thời gian hỏi han, lắng nghe con. Khi cần, gọi Tổng đài quốc gia bảo vệ trẻ em <b>111</b> (miễn phí,
+                24/7).
+              </p>
+              <ul className="fam-alert-list">
+                {report.alerts.map((a) => (
+                  <li key={a.id} className={`${a.serious ? "is-serious" : ""}${a.seen ? " is-seen" : ""}`}>
+                    <span>{a.label}</span>
+                    <time>{when(a.at)}</time>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section className="card card-pad">
+            <h2 className="card-title">Thời gian học</h2>
+            <p className="card-sub">
+              Tổng 7 ngày: {totals.minutes} phút · {totals.questions} câu hỏi · {totals.correct} bài làm đúng · ⭐{" "}
+              {report.child.stars} sao
+            </p>
+            <div className="fam-chart" role="img" aria-label="Số phút học mỗi ngày trong 7 ngày gần nhất">
+              {report.days.map((d) => {
+                const date = new Date(`${d.day}T00:00:00`);
+                return (
+                  <div key={d.day} className="fam-bar-col" title={`${d.minutes} phút · ${d.questions} câu hỏi · ${d.correct} đúng`}>
+                    <span className="fam-bar-value">{d.minutes || ""}</span>
+                    <div className="fam-bar" style={{ height: `${(d.minutes / maxMinutes) * 100}%` }} />
+                    <span className="fam-bar-label">
+                      {WEEKDAY[date.getDay()]}
+                      <small>{date.getDate()}/{date.getMonth() + 1}</small>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <table className="fam-table">
+              <thead>
+                <tr>
+                  <th>Ngày</th>
+                  <th>Phút</th>
+                  <th>Câu hỏi</th>
+                  <th>Gợi ý</th>
+                  <th>Làm đúng</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...report.days].reverse().map((d) => (
+                  <tr key={d.day}>
+                    <td>{new Date(`${d.day}T00:00:00`).toLocaleDateString("vi-VN")}</td>
+                    <td>{d.minutes}</td>
+                    <td>{d.questions}</td>
+                    <td>{d.hints}</td>
+                    <td>{d.correct}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          <section className="card card-pad">
+            <h2 className="card-title">Con đã hỏi gì</h2>
+            {report.recent_questions.length === 0 ? (
+              <p className="card-sub">Chưa có câu hỏi nào.</p>
+            ) : (
+              <ul className="fam-questions">
+                {report.recent_questions.map((q, i) => (
+                  <li key={i}>
+                    <span>{q.text}</span>
+                    <time>{when(q.at)}</time>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <div className="fam-actions">
+            <button type="button" className="btn btn--primary" onClick={() => onHandTo(child)}>
+              Cho con học trên máy này
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

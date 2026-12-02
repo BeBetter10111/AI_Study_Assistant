@@ -111,6 +111,44 @@ def detect_math_pages(file_path: str, threshold: Optional[float] = None) -> List
     return found
 
 
+_MIN_SINGLE_IMAGE_SHARE = 0.01  # ignore bullets, logos, decorative icons
+
+
+def image_area_ratio(page) -> float:
+    """Share of the page covered by raster images (0..1), ignoring tiny icons."""
+    try:
+        rect = page.rect
+        page_area = rect.width * rect.height
+        if page_area <= 0:
+            return 0.0
+        covered = 0.0
+        for info in page.get_image_info():
+            x0, y0, x1, y1 = info.get("bbox", (0, 0, 0, 0))
+            # Clip to the page so off-page/bleed images do not inflate the ratio.
+            w = max(0.0, min(x1, rect.x1) - max(x0, rect.x0))
+            h = max(0.0, min(y1, rect.y1) - max(y0, rect.y0))
+            share = (w * h) / page_area
+            if share >= _MIN_SINGLE_IMAGE_SHARE:
+                covered += share
+        return min(1.0, covered)
+    except Exception as exc:  # noqa: BLE001 - detection must never break ingestion
+        logger.debug(f"Image detection failed on a page: {exc}")
+        return 0.0
+
+
+def detect_figure_pages(file_path: str, threshold: Optional[float] = None) -> List[int]:
+    """0-based indices of pages carrying a picture / diagram / scan worth describing."""
+    import fitz
+
+    threshold = settings.stem_image_area_threshold if threshold is None else threshold
+    found: List[int] = []
+    with fitz.open(file_path) as doc:
+        for idx, page in enumerate(doc):
+            if image_area_ratio(page) >= threshold:
+                found.append(idx)
+    return found
+
+
 # Backend adapters
 class PageMarkdownExtractor(Protocol):
     name: str
@@ -134,14 +172,25 @@ VLM_PROMPT = (
     "Write every mathematical expression in LaTeX: inline math as $...$ and display equations as "
     "$$...$$ (use \\frac, \\sqrt, \\sum, \\int, matrices with \\begin{pmatrix}...\\end{pmatrix}, "
     "chemical formulas with subscripts). Render tables as Markdown tables. "
+    "For every picture, illustration, diagram, chart or photo, insert at its position one line "
+    "'[Hình: <description>]' written in the page's language (Vietnamese for Vietnamese pages). "
+    "The description must let a student answer the questions without seeing the image: "
+    "name the objects and COUNT them exactly, give colours, shapes, positions (left/right/top/bottom), "
+    "clock times, ruler/scale readings, numbers and labels written inside the picture, the values of "
+    "chart bars, and the side lengths/angles marked on geometric figures. "
+    "Do not interpret or solve anything; describe only what is visible. Skip purely decorative images. "
     "Output ONLY the transcription, no comments."
 )
 
 
 class VLMExtractor:
-    """Page image -> Markdown/LaTeX with a vision-language model (Qwen2-VL, Qwen2.5-VL, ...)."""
+    """Page image -> Markdown/LaTeX with a vision-language model (Qwen2-VL, Qwen2.5-VL, ...).
+
+    Also describes figures (``[Hình: ...]``), so it is used for picture pages, not only math pages.
+    """
 
     name = "vlm"
+    describes_images = True
 
     def __init__(self, provider: Optional[str] = None, base_url: Optional[str] = None,
                  model: Optional[str] = None, api_key: Optional[str] = None,
@@ -163,7 +212,7 @@ class VLMExtractor:
                     "model": self.model,
                     "messages": [{"role": "user", "content": VLM_PROMPT, "images": [image_b64]}],
                     "stream": False,
-                    "options": {"temperature": 0},
+                    "options": {"temperature": 0, "num_ctx": settings.vlm_num_ctx},
                 },
                 {},
             )
@@ -321,18 +370,34 @@ def get_extractor() -> Optional[PageMarkdownExtractor]:
 
 def extract_formula_pages(file_path: str, n_pages: int,
                           extractor: Optional[PageMarkdownExtractor] = None) -> Dict[int, str]:
-    """Markdown/LaTeX for the math pages of a PDF (``{}`` when disabled or on any failure)."""
+    """Markdown/LaTeX for the math pages of a PDF (``{}`` when disabled or on any failure).
+
+    With an image-describing backend (VLM), pages with pictures/diagrams are included too.
+    """
     extractor = extractor if extractor is not None else get_extractor()
     if extractor is None or n_pages <= 0:
         return {}
-    try:
-        targets = list(range(n_pages)) if settings.stem_extract_all_pages else detect_math_pages(file_path)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"Math page detection failed: {exc}")
-        return {}
+    if settings.stem_extract_all_pages:
+        targets = list(range(n_pages))
+    else:
+        try:
+            wanted = set(detect_math_pages(file_path))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Math page detection failed: {exc}")
+            wanted = set()
+        if settings.stem_include_image_pages and getattr(extractor, "describes_images", False):
+            try:
+                figure_pages = detect_figure_pages(file_path)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"Figure page detection failed: {exc}")
+                figure_pages = []
+            if figure_pages:
+                logger.info(f"{len(figure_pages)} page(s) with pictures/diagrams will be described by the VLM.")
+            wanted.update(figure_pages)
+        targets = sorted(wanted)
     cap = max(0, settings.vlm_max_pages)
     if cap and len(targets) > cap:
-        logger.info(f"{len(targets)} math pages found; converting only the first {cap} (VLM_MAX_PAGES).")
+        logger.info(f"{len(targets)} math/figure pages found; converting only the first {cap} (VLM_MAX_PAGES).")
         targets = targets[:cap]
     if not targets:
         return {}

@@ -76,7 +76,8 @@ def _create_access_token(user_id: str) -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-REGISTER_CONFLICT_MESSAGE = "Username, email or phone number is already registered."
+# A phone number may be shared by several accounts (e.g. a family), so only username and e-mail must be unique.
+REGISTER_CONFLICT_MESSAGE = "Username or email is already registered."
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -86,11 +87,10 @@ async def register(request: Request, payload: RegisterRequest, db: AsyncSession 
         User.username == payload.username,
         User.email == payload.email,
     ]
-    if payload.phone:
-        filters.append(User.phone == payload.phone)
 
-    result = await db.execute(select(User).where(or_(*filters)))
-    existing = result.scalar_one_or_none()
+    # first(), not scalar_one_or_none(): the username and the e-mail may each belong to a different account.
+    result = await db.execute(select(User.id).where(or_(*filters)).limit(1))
+    existing = result.first()
 
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=REGISTER_CONFLICT_MESSAGE)
@@ -105,7 +105,7 @@ async def register(request: Request, payload: RegisterRequest, db: AsyncSession 
         username=payload.username,
         full_name=payload.full_name,
         email=payload.email,
-        phone=payload.phone or None,
+        phone=(payload.phone or "").strip() or None,
         hashed_password=hashed_password,
         role=PUBLIC_SELF_REGISTER_ROLE,
         grade_level=payload.grade_level,
@@ -147,6 +147,8 @@ async def login(request: Request, payload: LoginRequest, db: AsyncSession = Depe
         )
     )
     user = result.scalar_one_or_none()
+    if user is not None and user.parent_id is not None:
+        user = None  # child accounts sign in with avatar + PIN on a family device (POST /family/child-login)
 
     stored_hash = user.hashed_password if user is not None else _DUMMY_HASH
     password_ok = await run_in_threadpool(pwd_context.verify, payload.password, stored_hash)
@@ -174,6 +176,11 @@ class UserProfile(BaseModel):
     grade_level: Optional[int] = None
     textbook_series: Optional[str] = None
     created_at: Optional[datetime] = None
+    # Family accounts (app/api/endpoints/family.py): a child account is managed by a parent.
+    is_child: bool = False
+    avatar: Optional[str] = None
+    kid_stars: int = 0
+    daily_limit_min: Optional[int] = None
 
     model_config = {"from_attributes": True}
 
@@ -218,6 +225,9 @@ async def update_me(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.parent_id is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="A parent manages this profile (Family page of the parent account).")
     sent = payload.model_fields_set
     changes: dict = {}
 
@@ -244,14 +254,6 @@ async def update_me(
         )
         if taken.first() is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username is already taken.")
-    if changes.get("phone") and changes["phone"] != current_user.phone:
-        taken = await db.execute(
-            select(User.id).where(User.phone == changes["phone"], User.id != current_user.id)
-        )
-        if taken.first() is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="Phone number is already registered."
-            )
 
     for field, value in changes.items():
         setattr(current_user, field, value)
@@ -264,7 +266,7 @@ async def update_me(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Username or phone number is already registered.",
+            detail="Username is already taken.",
         ) from exc
     await db.refresh(user)
     return user
@@ -278,6 +280,8 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.parent_id is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Child accounts sign in with a PIN.")
     if payload.new_password != payload.confirm_password:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Passwords do not match.")
 
@@ -353,7 +357,8 @@ def _hash_code(code: str) -> str:
 
 async def _find_user_by_email(db: AsyncSession, email: str) -> Optional[User]:
     result = await db.execute(select(User).where(func.lower(User.email) == email.lower()))
-    return result.scalar_one_or_none()
+    user = result.scalar_one_or_none()
+    return None if user is not None and user.parent_id is not None else user  # child accounts have no e-mail
 
 
 @router.post("/forgot-password", response_model=MessageResponse)
