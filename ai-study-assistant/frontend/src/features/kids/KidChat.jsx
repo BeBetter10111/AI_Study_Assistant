@@ -3,6 +3,7 @@ import Markdown from "../../components/Markdown";
 import { celebrate } from "../practice/celebrate";
 import { askQuestionStream, createConversation } from "../../services/api";
 import useVoiceInput from "./useVoiceInput";
+import { KidMascot } from "./KidScenery";
 
 // Example questions a child can tap instead of typing, per screen and grade band.
 const EXAMPLES = {
@@ -248,8 +249,8 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
             <p className="kid-hero-sub">{hero.sub}</p>
             <p className="kid-try">Thử bấm một câu nhé:</p>
             <div className="kid-chips">
-              {examplesFor(mode, grade).map((q) => (
-                <button key={q} type="button" className="kid-chip" onClick={() => send(q)}>
+              {examplesFor(mode, grade).map((q, i) => (
+                <button key={q} type="button" className="kid-chip" style={{ "--i": i }} onClick={() => send(q)}>
                   {q}
                 </button>
               ))}
@@ -280,7 +281,7 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
             )}
             {isLoading && !messages[lastIndex]?.partial && (
               <div className="kid-thinking" role="status">
-                <span aria-hidden="true">🤔</span> {waitingText(waited, mode === "homework")}
+                <KidMascot size="sm" mood="think" /> {waitingText(waited, mode === "homework")}
                 <span className="kid-dots" aria-hidden="true">
                   <i />
                   <i />
@@ -441,37 +442,40 @@ function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAn
             : "plain";
 
   return (
-    <div className={`kid-msg kid-msg--ai kid-msg--${variant}`}>
-      {intent === "homework_correct" && (
-        <div className="kid-star-pop" aria-hidden="true">
-          ⭐ +1
-        </div>
-      )}
-      {heading && <div className="kid-card-head">{heading}</div>}
-      {worksheet ? (
-        <>
-          <p>{content.split("\n")[0]}</p>
-          <Worksheet items={worksheet} onAllCorrect={onStar} />
-        </>
-      ) : (
-        <Markdown text={body || ""} className="kid-md" />
-      )}
-      <div className="kid-msg-actions">
-        {canSpeak && !message.partial && (
-          <button type="button" className="kid-btn kid-btn--ghost" onClick={onSpeak} aria-pressed={speaking}>
-            {speaking ? "⏹️ Dừng đọc" : "🔊 Nghe"}
-          </button>
+    <div className="kid-ai-row">
+      <KidMascot size="sm" mood={variant === "correct" ? "cheer" : "happy"} />
+      <div className={`kid-msg kid-msg--ai kid-msg--${variant}`}>
+        {intent === "homework_correct" && (
+          <div className="kid-star-pop" aria-hidden="true">
+            ⭐ +1
+          </div>
         )}
-        {intent === "homework_hint" && isLast && (
+        {heading && <div className="kid-card-head">{heading}</div>}
+        {worksheet ? (
           <>
-            <button type="button" className="kid-btn kid-btn--hint" onClick={onMoreHint}>
-              💡 Gợi ý tiếp
-            </button>
-            <button type="button" className="kid-btn kid-btn--answer" onClick={onAnswer}>
-              ✏️ Em trả lời
-            </button>
+            <p>{content.split("\n")[0]}</p>
+            <Worksheet items={worksheet} onAllCorrect={onStar} />
           </>
+        ) : (
+          <Markdown text={body || ""} className="kid-md" />
         )}
+        <div className="kid-msg-actions">
+          {canSpeak && !message.partial && (
+            <button type="button" className="kid-btn kid-btn--ghost" onClick={onSpeak} aria-pressed={speaking}>
+              {speaking ? "⏹️ Dừng đọc" : "🔊 Nghe"}
+            </button>
+          )}
+          {intent === "homework_hint" && isLast && (
+            <>
+              <button type="button" className="kid-btn kid-btn--hint" onClick={onMoreHint}>
+                💡 Gợi ý tiếp
+              </button>
+              <button type="button" className="kid-btn kid-btn--answer" onClick={onAnswer}>
+                ✏️ Em trả lời
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

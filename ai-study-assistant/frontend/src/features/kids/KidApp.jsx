@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
+import KidScenery, { KidMascot } from "./KidScenery";
 import { BADGES } from "./stars";
 import { getErrorMessage, getKidStatus, kidHeartbeat, parentUnlock } from "../../services/api";
 import "./kids.css";
@@ -33,6 +34,8 @@ const TILES = [
   { view: "books", emoji: "📚", title: "Sách của em", sub: "Hỏi về bài trong sách", tone: "green" },
   { view: "stars", emoji: "⭐", title: "Sao của em", sub: "Xem sao và huy hiệu", tone: "yellow" },
 ];
+
+const BOOK_TONES = ["green", "blue", "orange", "pink", "purple"];
 
 const TITLES = { ask: "Hỏi bài", homework: "Làm bài tập", books: "Sách của em", book: "Sách của em", stars: "Sao của em" };
 
@@ -91,6 +94,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
 
   return (
     <div className="kid">
+      <KidScenery />
       <header className="kid-top">
         {view === "home" ? (
           <div className="kid-hello">
@@ -114,7 +118,10 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
             </span>
           )}
           <button type="button" className="kid-star-count" onClick={() => setView("stars")} title="Sao của em">
-            ⭐ {stars}
+            <span className="kid-star-icon" key={stars} aria-hidden="true">
+              ⭐
+            </span>{" "}
+            {stars}
           </button>
           <button
             type="button"
@@ -132,13 +139,19 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
         {timeUp && <TimeUp onSwitchChild={isChild ? onSwitchChild : null} />}
         {!timeUp && view === "home" && (
           <div className="kid-home">
-            <p className="kid-home-ask">Hôm nay em muốn làm gì?</p>
+            <div className="kid-greet">
+              <KidMascot size="lg" />
+              <p className="kid-bubble kid-home-ask">
+                Hôm nay em muốn làm gì nào? ✨
+              </p>
+            </div>
             <div className="kid-tiles">
-              {TILES.map((t) => (
+              {TILES.map((t, i) => (
                 <button
                   key={t.view}
                   type="button"
                   className={`kid-tile kid-tile--${t.tone}`}
+                  style={{ "--i": i }}
                   onClick={() => (t.view === "stars" || t.view === "books" ? setView(t.view) : open(t.view))}
                 >
                   <span className="kid-tile-emoji" aria-hidden="true">
@@ -218,8 +231,14 @@ function Bookshelf({ library, onPick }) {
             <span aria-hidden="true">{SUBJECT_EMOJI[subject] || "📘"}</span> {group.name}
           </h2>
           <div className="kid-books">
-            {group.books.map((b) => (
-              <button key={b.id} type="button" className="kid-book" onClick={() => onPick(b)}>
+            {group.books.map((b, i) => (
+              <button
+                key={b.id}
+                type="button"
+                className={`kid-book kid-book--${BOOK_TONES[i % BOOK_TONES.length]}`}
+                style={{ "--i": i }}
+                onClick={() => onPick(b)}
+              >
                 <span className="kid-book-cover" aria-hidden="true">
                   {SUBJECT_EMOJI[subject] || "📘"}
                 </span>
@@ -251,7 +270,7 @@ function StarsPage({ stars, onHomework }) {
         {BADGES.map((b) => {
           const got = stars >= b.stars;
           return (
-            <div key={b.stars} className={`kid-badge${got ? " is-got" : ""}`}>
+            <div key={b.stars} className={`kid-badge${got ? " is-got" : ""}`} style={{ "--i": BADGES.indexOf(b) }}>
               <span className="kid-badge-emoji" aria-hidden="true">
                 {got ? b.emoji : "🔒"}
               </span>
@@ -271,8 +290,8 @@ function StarsPage({ stars, onHomework }) {
 function TimeUp({ onSwitchChild }) {
   return (
     <div className="kid-empty kid-timeup">
-      <div className="kid-hero-emoji" aria-hidden="true">
-        🌙
+      <div className="kid-hero-emoji kid-sleepy" aria-hidden="true">
+        🦉<span className="kid-zzz">z z z</span>
       </div>
       <h1 className="kid-hero-title">Hôm nay mình học đủ rồi!</h1>
       <p className="kid-hero-sub">Bạn giỏi lắm! Nghỉ ngơi, chơi với gia đình nhé. Ngày mai mình lại cùng học tiếp nha. 👋</p>

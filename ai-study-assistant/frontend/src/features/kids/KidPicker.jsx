@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { childLogin, getDeviceProfiles, getErrorMessage, getFamilyDevice, setFamilyDevice } from "../../services/api";
+import KidScenery from "./KidScenery";
 import "./kids.css";
 
 // Sign-in screen of a family device: "Ai đang học?" — the child taps their avatar and types a 4-digit PIN.
@@ -71,6 +72,7 @@ export default function KidPicker({ onChildSignedIn, onAdultLogin }) {
 
   return (
     <div className="kid">
+      <KidScenery />
       <div className="kid-body">
         <div className="kid-picker">
           {!picked ? (
@@ -82,11 +84,12 @@ export default function KidPicker({ onChildSignedIn, onAdultLogin }) {
               {state.parentName && <p className="kid-hero-sub">Gia đình của {state.parentName}</p>}
               {state.loading && <p className="kid-muted">Đang tải…</p>}
               <div className="kid-picker-grid">
-                {state.children.map((c) => (
+                {state.children.map((c, i) => (
                   <button
                     key={c.id}
                     type="button"
                     className="kid-profile"
+                    style={{ "--i": i }}
                     onClick={() => {
                       setPicked(c);
                       setPin("");
