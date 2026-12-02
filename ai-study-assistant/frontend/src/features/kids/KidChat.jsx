@@ -11,11 +11,11 @@ const EXAMPLES = {
     high: ["Vì sao có ngày và đêm?", "Vì sao phải rửa tay trước khi ăn?", "Nước có ở những đâu?"],
   },
   homework: {
-    1: ["5 + 3 bằng mấy?", "10 - 4 bằng mấy?"],
-    2: ["Lan có 15 cái kẹo, cho Hoa 7 cái. Hỏi Lan còn mấy cái kẹo?", "36 + 27 = ?"],
-    3: ["8 x 7 = ?", "Viết đoạn văn tả con mèo nhà em"],
-    4: ["125 x 4 = ?", "Một hình chữ nhật dài 8 cm, rộng 5 cm. Tính chu vi."],
-    5: ["3/4 + 1/4 = ?", "Một ô tô đi 45 km mỗi giờ. Hỏi 3 giờ đi được bao nhiêu km?"],
+    1: ["Cho em 5 bài tính cộng", "5 + 3 bằng mấy?", "Cho em 5 bài tính trừ"],
+    2: ["Cho em 5 bài tính cộng trừ", "Lan có 15 cái kẹo, cho Hoa 7 cái. Hỏi Lan còn mấy cái kẹo?"],
+    3: ["Cho em 5 bài tính nhân chia", "Viết đoạn văn tả con mèo nhà em"],
+    4: ["Cho em 8 bài tính cộng trừ nhân chia", "Một hình chữ nhật dài 8 cm, rộng 5 cm. Tính chu vi."],
+    5: ["Cho em 8 bài tính nhân chia", "3/4 + 1/4 = ?", "Một ô tô đi 45 km mỗi giờ. Hỏi 3 giờ đi được bao nhiêu km?"],
   },
   book: ["Bài này nói về điều gì?", "Tóm tắt bài học cho em", "Trong bài có những từ khó nào?"],
 };
@@ -25,7 +25,7 @@ const HERO = {
   homework: {
     emoji: "✏️",
     title: "Cùng làm bài tập nào!",
-    sub: "Gõ hoặc nói đề bài. Mình sẽ gợi ý từng bước để em tự làm được.",
+    sub: "Gõ hoặc nói đề bài, hoặc xin nhiều bài một lúc (ví dụ: \"Cho em 5 bài tính cộng\"). Mình sẽ gợi ý để em tự làm được.",
   },
   book: { emoji: "📖", title: "Hỏi về cuốn sách này", sub: "Mình sẽ tìm câu trả lời trong sách cho em." },
 };
@@ -271,6 +271,10 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
                   onSpeak={() => speak(m.content, i)}
                   onMoreHint={() => send("Gợi ý tiếp")}
                   onAnswer={() => inputRef.current?.focus()}
+                  onStar={() => {
+                    celebrate(true);
+                    onStar?.();
+                  }}
                 />
               )
             )}
@@ -356,8 +360,70 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
 
 // One assistant reply. Homework replies ("💡 Gợi ý 1/3", "✅ Lời giải") become cards with big buttons, so a child
 // never has to type "gợi ý tiếp".
-function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAnswer }) {
-  const { content, intent } = message;
+const WS_RE = /<!--ws:(\[.*?\])-->/s;
+
+// A generated worksheet: the sums come with their answers, so the boxes are checked right here, instantly.
+function Worksheet({ items, onAllCorrect }) {
+  const [values, setValues] = useState(() => items.map(() => ""));
+  const [checked, setChecked] = useState(false);
+  const rewarded = useRef(false);
+  const ok = (i) => Number(String(values[i]).replace(",", ".")) === items[i].a && String(values[i]).trim() !== "";
+  const right = items.filter((_, i) => ok(i)).length;
+
+  const check = () => {
+    setChecked(true);
+    if (right === items.length && !rewarded.current) {
+      rewarded.current = true;
+      onAllCorrect?.();
+    }
+  };
+
+  return (
+    <div className="kid-worksheet">
+      {items.map((it, i) => (
+        <div key={i} className="kid-ws-row">
+          <span className="kid-ws-q">
+            {i + 1}. {it.q} =
+          </span>
+          <input
+            className="kid-ws-input"
+            inputMode="numeric"
+            value={values[i]}
+            onChange={(e) => {
+              setChecked(false);
+              setValues((v) => v.map((x, j) => (j === i ? e.target.value : x)));
+            }}
+            aria-label={`Kết quả bài ${i + 1}`}
+          />
+          {checked && <span aria-hidden="true">{ok(i) ? "✅" : "❌"}</span>}
+        </div>
+      ))}
+      <button type="button" className="kid-btn kid-btn--answer" onClick={check}>
+        ✔️ Kiểm tra
+      </button>
+      {checked && (
+        <p className="kid-ws-result" role="status">
+          {right === items.length
+            ? "🎉 Giỏi quá, em làm đúng hết rồi!"
+            : `Em đúng ${right}/${items.length} bài. Sửa lại các bài ❌ rồi bấm kiểm tra tiếp nhé! 💪`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAnswer, onStar }) {
+  const { intent } = message;
+  const wsMatch = intent === "homework_worksheet" ? WS_RE.exec(message.content || "") : null;
+  let worksheet = null;
+  if (wsMatch) {
+    try {
+      worksheet = JSON.parse(wsMatch[1]);
+    } catch {
+      worksheet = null;
+    }
+  }
+  const content = (message.content || "").replace(WS_RE, "").trim();
   const lines = (content || "").split("\n");
   const isCard = intent === "homework_hint" || intent === "homework_solution";
   const heading = isCard ? lines[0].replace(/:$/, "") : null;
@@ -382,7 +448,14 @@ function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAn
         </div>
       )}
       {heading && <div className="kid-card-head">{heading}</div>}
-      <Markdown text={body || ""} className="kid-md" />
+      {worksheet ? (
+        <>
+          <p>{content.split("\n")[0]}</p>
+          <Worksheet items={worksheet} onAllCorrect={onStar} />
+        </>
+      ) : (
+        <Markdown text={body || ""} className="kid-md" />
+      )}
       <div className="kid-msg-actions">
         {canSpeak && !message.partial && (
           <button type="button" className="kid-btn kid-btn--ghost" onClick={onSpeak} aria-pressed={speaking}>

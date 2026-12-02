@@ -25,6 +25,7 @@ from app.kids import homework as kid_homework
 from app.kids import library as kid_library
 from app.kids import moderation as kid_moderation
 from app.kids import prompts as kid_prompts
+from app.kids import worksheet as kid_worksheet
 from app.models.models import User
 from app.rag import knowledge_graph
 from app.rag.query_expansion import expand_query
@@ -384,6 +385,21 @@ def _child_safe_answer(
     return cleaned or kid_prompts.NO_CONTENT_REPLY
 
 
+def _kid_general_answer(question: str, grade: int, owner_id: str) -> str:
+    """Child mode, nothing found in the books: answer an easy everyday question from general knowledge
+    (blocking: run in a thread, inside the LLM slot). Falls back to the fixed "not found" reply."""
+    system = kid_prompts.general_system_prompt(grade, _UNTRUSTED_CONTEXT_RULE)
+    try:
+        text = llm_engine.generate_rag_response_strict(
+            f"Câu hỏi của bạn nhỏ: {question}", system, temperature=0.3, max_tokens=settings.kid_hint_max_tokens + 120,
+        )
+    except Exception:  # noqa: BLE001 - LLM down: the fixed reply is still kind
+        return kid_prompts.NO_CONTENT_REPLY
+    if not (text or "").strip():
+        return kid_prompts.NO_CONTENT_REPLY
+    return _child_safe_answer(text, question, question, system, owner_id, allow_retry=False)
+
+
 def _homework_reply(
     turn: kid_homework.Turn, grade: int, owner_id: str, document_id: Optional[str],
     library_scope: Optional[kid_library.LibraryScope], search_owners: Optional[List[str]] = None,
@@ -516,6 +532,12 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
                 intent="safety", answer=flagged.reply, citations=[], standalone_query=question,
                 latency_ms=(time.perf_counter() - start_time) * 1000,
             )
+        # "Cho em 5 bài tính cộng": a generated worksheet the learner fills in (app/kids/worksheet.py).
+        if kid_worksheet.is_request(question):
+            return QueryResponse(
+                intent=kid_worksheet.INTENT, answer=kid_worksheet.reply(question, grade), citations=[],
+                standalone_query=question, latency_ms=(time.perf_counter() - start_time) * 1000,
+            )
         # Homework: coach with graded hints instead of doing the exercise (app/kids/homework.py).
         turn = (kid_homework.plan_turn(question, payload.history, settings.kid_homework_hints)
                 if settings.kid_homework_enabled else None)
@@ -597,10 +619,16 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
                 tts_text=route.tts_text,
                 tool_used=tool.name,
             )
+        if grade is not None and not payload.document_id:
+            # Easy everyday question the books do not cover: answer it simply instead of sending the child away.
+            with llm_slot():
+                general = await run_in_threadpool(_kid_general_answer, question, grade, owner_id)
+        else:
+            general = _fixed_reply("no_content", grade)
         latency_ms = (time.perf_counter() - start_time) * 1000
         return QueryResponse(
             intent=intent,
-            answer=_fixed_reply("no_content", grade),
+            answer=general,
             citations=[],
             standalone_query=standalone_query,
             latency_ms=latency_ms,
@@ -789,6 +817,9 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 await conversation_store.append_message(
                     conversation_id, owner_id, "user", question, title_from=question
                 )
+            if grade is not None and kid_worksheet.is_request(question):
+                yield await finish(kid_worksheet.INTENT, kid_worksheet.reply(question, grade), [], question)
+                return
             # Child mode homework: graded hints instead of doing the exercise (app/kids/homework.py).
             turn = (kid_homework.plan_turn(question, history, settings.kid_homework_hints)
                     if grade is not None and settings.kid_homework_enabled else None)
@@ -903,6 +934,24 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                     yield await finish(intent, tool.display or tool.prompt_block, [], standalone_query)
                     return
                 yield done("search", "Searching your document", "No matching passages found")
+                if grade is not None and not payload.document_id:
+                    llm_lease = gate.try_acquire_llm()
+                    if llm_lease is None:
+                        yield _sse({"type": "error", "detail": LLM_BUSY})
+                        return
+                    gen_label = "Thinking of a simple answer"
+                    yield running("generate", gen_label)
+                    general = kid_prompts.NO_CONTENT_REPLY
+                    async for tick in run_with_heartbeat(
+                        _kid_general_answer, question, grade, owner_id, interval=heartbeat_s,
+                    ):
+                        if tick is HEARTBEAT:
+                            yield SSE_KEEPALIVE
+                        elif isinstance(tick, Done):
+                            general = tick.value
+                    yield done("generate", gen_label)
+                    yield await finish(intent, general, [], standalone_query)
+                    return
                 yield await finish(intent, _fixed_reply("no_content", grade), [], standalone_query)
                 return
 

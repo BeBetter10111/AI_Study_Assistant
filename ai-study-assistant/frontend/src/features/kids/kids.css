@@ -913,3 +913,13 @@
     height: 72px;
   }
 }
+
+/* Generated worksheet (n sums to fill in) */
+.kid-worksheet { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
+.kid-ws-row { display: flex; align-items: center; gap: 10px; font-size: 1.2rem; font-weight: 600; }
+.kid-ws-input {
+  width: 96px; padding: 6px 10px; font-size: 1.2rem; border: 2px solid #cfd8ee; border-radius: 12px;
+  text-align: center; background: #fff;
+}
+.kid-ws-input:focus { outline: none; border-color: #4f8df7; }
+.kid-ws-result { margin: 4px 0 0; font-weight: 600; }
