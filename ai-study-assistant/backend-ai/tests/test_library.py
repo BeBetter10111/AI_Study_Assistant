@@ -13,6 +13,7 @@ from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.kids import library
 from app.models.models import Document, User
+from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
 
 PW = "firstpassword1"
 PDF = b"%PDF-1.4 textbook"
@@ -26,7 +27,10 @@ def _isolate(monkeypatch):
 
 @pytest.fixture
 def queued(monkeypatch):
-    calls = []
+    class _Calls(list):
+        priorities: list
+
+    calls, priorities = _Calls(), []
 
     class FakeMinio:
         def bucket_exists(self, *a, **k):
@@ -40,7 +44,9 @@ def queued(monkeypatch):
 
     monkeypatch.setattr(docs_module, "minio_client", FakeMinio())
     monkeypatch.setattr(docs_module, "task_process_document",
-                        types.SimpleNamespace(delay=lambda *a, **k: calls.append((a, k))))
+                        types.SimpleNamespace(apply_async=lambda args=(), kwargs=None, **opts: (
+                            calls.append((tuple(args), kwargs or {})), priorities.append(opts.get("priority")))))
+    calls.priorities = priorities
     return calls
 
 
@@ -89,6 +95,7 @@ async def test_admin_uploads_textbook_with_metadata(app_client, queued):
     assert res.status_code == 201, res.text
     (args, kwargs), = queued
     assert kwargs["library_meta"] == {"grade": 2, "subject": "toan", "series": "ket_noi"}
+    assert queued.priorities == [PRIORITY_LIBRARY]  # textbooks jump ahead of personal uploads
     async with coredb.async_session() as s:
         doc = await s.get(Document, uuid.UUID(res.json()["document_id"]))
     assert doc.is_library and doc.grade_level == 2 and doc.subject == "toan"
@@ -129,6 +136,7 @@ async def test_personal_upload_unchanged(app_client, queued):
     assert res.status_code == 201
     (args, kwargs), = queued
     assert kwargs == {} and len(args) == 4          # same call as before the library existed
+    assert queued.priorities == [PRIORITY_PERSONAL]
 
 
 # --- Visibility --------------------------------------------------------------------------------------------------

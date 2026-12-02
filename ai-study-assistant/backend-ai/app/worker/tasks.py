@@ -23,8 +23,16 @@ _sync_engine = None
 def _get_sync_engine():
     global _sync_engine
     if _sync_engine is None:
-        _sync_engine = create_engine(settings.database_url.replace("+asyncpg", ""))
+        # pre_ping: a task can run for 20+ minutes; a pooled connection dropped meanwhile must not fail the task.
+        _sync_engine = create_engine(settings.database_url.replace("+asyncpg", ""), pool_pre_ping=True)
     return _sync_engine
+
+
+def _document_status(document_id: str) -> str | None:
+    """Current status, or None when the document no longer exists."""
+    with Session(_get_sync_engine()) as session:
+        document = session.get(Document, document_id)
+        return None if document is None else (document.status or "pending")
 
 
 def _update_document_status(document_id: str, status: str) -> None:
@@ -47,6 +55,15 @@ def task_process_document(
     ``library_meta`` ({"grade", "subject", "series"}) marks a shared textbook (app/kids/library.py): every chunk
     gets the library payload and, when detected, the lesson ("Bài 12. ...") it belongs to.
     """
+    # Skip stale messages: the document was deleted while queued, or a duplicate delivery of a finished job.
+    current = _document_status(document_id)
+    if current is None:
+        logger.info("Document %s no longer exists — skipping queued processing.", document_id)
+        return
+    if current == "embedded":
+        logger.info("Document %s is already embedded — skipping duplicate processing.", document_id)
+        return
+
     _update_document_status(document_id, "chunking")
 
     suffix = os.path.splitext(storage_path)[1]

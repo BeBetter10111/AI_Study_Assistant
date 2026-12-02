@@ -240,7 +240,7 @@ class VectorStoreManager:
     def client(self):
         if self._client is None:
             from qdrant_client import QdrantClient
-            self._client = QdrantClient(url=self._qdrant_url)
+            self._client = QdrantClient(url=self._qdrant_url, timeout=settings.qdrant_timeout_s)
         return self._client
 
     # Collection management
@@ -418,7 +418,7 @@ class VectorStoreManager:
                     qdrant_models.PointStruct(id=point_id, vector=vectors, payload=payload)
                 )
 
-            batch_size = 20
+            batch_size = max(1, settings.qdrant_upsert_batch_size)
             for i in range(0, len(points), batch_size):
                 self.client.upsert(
                     collection_name=self.collection_name,

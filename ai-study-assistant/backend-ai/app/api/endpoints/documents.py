@@ -1,3 +1,4 @@
+import functools
 import logging
 import mimetypes
 import os
@@ -21,6 +22,7 @@ from app.kids.family import family_member_ids
 from app.models.models import Conversation, Document, QuizAttempt, User
 from app.rag.semantic_cache import semantic_cache
 from app.rag.vector_store import vector_store
+from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
 from app.worker.tasks import task_process_document
 
 logger = logging.getLogger(__name__)
@@ -222,17 +224,16 @@ async def upload_document(
     # Pass owner_id to Celery so the worker can store it in every Qdrant point.
     # .delay() makes a synchronous network call to the Redis broker: run it in a thread pool, and
     # return a clear 503 if the broker fails (previously: 500 after the file was saved, leaving the document "pending").
+    # Library textbooks get a higher priority so a backlog of large personal PDFs does not hold them up.
     try:
-        if library_meta is None:
-            await run_in_threadpool(
-                task_process_document.delay,
-                str(document.id), storage_path, mime_type, str(owner_id),
+        await run_in_threadpool(
+            functools.partial(
+                task_process_document.apply_async,
+                args=(str(document.id), storage_path, mime_type, str(owner_id)),
+                kwargs={} if library_meta is None else {"library_meta": library_meta},
+                priority=PRIORITY_PERSONAL if library_meta is None else PRIORITY_LIBRARY,
             )
-        else:
-            await run_in_threadpool(
-                task_process_document.delay,
-                str(document.id), storage_path, mime_type, str(owner_id), library_meta=library_meta,
-            )
+        )
     except Exception as exc:
         logger.exception("Could not enqueue processing for document %s", document.id)
         document.status = "failed"

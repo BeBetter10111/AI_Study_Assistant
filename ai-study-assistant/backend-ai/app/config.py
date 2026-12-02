@@ -5,6 +5,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://asa:asa_password@postgres:5432/asa_db"
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "asa_documents"
+    # The client default (5 s) is too short while the worker saturates the CPU during ingestion -> upserts timed out.
+    qdrant_timeout_s: int = 60
+    qdrant_upsert_batch_size: int = 64
+    # Must exceed the longest time a prefetched ingestion task can wait, or Redis re-delivers it (duplicate runs).
+    celery_visibility_timeout_s: int = 12 * 3600
 
     minio_endpoint: str = "minio:9000"
     minio_root_user: str = "minioadmin"

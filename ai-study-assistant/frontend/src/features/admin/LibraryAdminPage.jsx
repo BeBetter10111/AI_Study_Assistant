@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteDocument, getErrorMessage, listAllDocuments, listLibrary, uploadLibraryBook } from "../../services/api";
 import { BOOK_SERIES, GRADES, SHARED_SERIES, SUBJECTS } from "../../utils/library";
 
-const STATUS_TEXT = { pending: "Processing…", chunking: "Processing…", embedded: "Ready", failed: "Failed" };
+const STATUS_TEXT = { pending: "Waiting in queue…", chunking: "Processing…", embedded: "Ready", failed: "Failed" };
 const ACCEPT = ".pdf,.docx,.pptx,.md";
 
 // Admin page for the shared textbook library: every learner of the chosen grade (and series) searches these books

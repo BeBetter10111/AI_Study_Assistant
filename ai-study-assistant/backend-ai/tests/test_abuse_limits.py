@@ -289,7 +289,7 @@ def minio(monkeypatch):
     queued = []
     monkeypatch.setattr(docs_module, "minio_client", fake)
     monkeypatch.setattr(docs_module, "task_process_document",
-                        types.SimpleNamespace(delay=lambda *a, **k: queued.append(a)))
+                        types.SimpleNamespace(apply_async=lambda args=(), kwargs=None, **opts: queued.append(tuple(args))))
     fake.queued = queued
     return fake
 
