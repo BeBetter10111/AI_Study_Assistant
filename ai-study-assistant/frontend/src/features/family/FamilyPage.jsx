@@ -456,6 +456,8 @@ function ChildReport({ child, onBack, onHandTo }) {
             </table>
           </section>
 
+          <SkillsSection skills={report.skills} />
+
           <section className="card card-pad">
             <h2 className="card-title">Con đã hỏi gì</h2>
             {report.recent_questions.length === 0 ? (
@@ -480,5 +482,79 @@ function ChildReport({ child, onBack, onHandTo }) {
         </>
       )}
     </div>
+  );
+}
+
+const STATUS = {
+  weak: { label: "Cần luyện thêm", badge: "badge--err" },
+  learning: { label: "Đang học", badge: "badge--warn" },
+  strong: { label: "Làm tốt", badge: "badge--ok" },
+};
+
+const TREND = {
+  up: { icon: "↑", text: "Tiến bộ so với tuần trước", cls: "is-up" },
+  down: { icon: "↓", text: "Kém hơn tuần trước", cls: "is-down" },
+  steady: { icon: "→", text: "Giữ như tuần trước", cls: "" },
+  new: { icon: "", text: "", cls: "" },
+};
+
+// Arithmetic skills from worksheets, practise-again sums and review cards (app/kids/skill_report.py): what the child
+// does well, which mistake keeps coming back, and a tip a parent can use at home.
+function SkillsSection({ skills }) {
+  if (!skills) return null;
+  const { cards } = skills;
+  return (
+    <section className="card card-pad">
+      <h2 className="card-title">Kỹ năng toán</h2>
+      <p className="card-sub">
+        {skills.answered > 0
+          ? `7 ngày qua: con làm ${skills.answered} bài tính, đúng ${skills.correct} bài.`
+          : "7 ngày qua con chưa làm bài tính nào."}
+        {cards.total > 0 &&
+          ` Thẻ ghi nhớ: đã thuộc ${cards.mastered}/${cards.total} thẻ, ôn ${cards.reviewed} lượt, hôm nay cần ôn ${cards.due_today} thẻ.`}
+      </p>
+
+      <ul className="fam-highlights">
+        {skills.highlights.map((h, i) => (
+          <li key={i}>{h}</li>
+        ))}
+      </ul>
+
+      {skills.skills.length > 0 && (
+        <ul className="fam-skills">
+          {skills.skills.map((s) => {
+            const status = STATUS[s.status] || STATUS.learning;
+            const trend = TREND[s.trend] || TREND.new;
+            return (
+              <li key={s.skill} className="fam-skill">
+                <div className="fam-skill-head">
+                  <span className="fam-skill-name">{s.label}</span>
+                  <span className={`badge ${status.badge}`}>{status.label}</span>
+                </div>
+                <div className="fam-skill-bar" role="img" aria-label={`${s.accuracy}% bài đúng`}>
+                  <div className={`fam-skill-fill fam-skill-fill--${s.status}`} style={{ width: `${s.accuracy}%` }} />
+                </div>
+                <div className="fam-skill-meta">
+                  <span>
+                    {s.correct}/{s.answered} bài đúng ({s.accuracy}%)
+                  </span>
+                  {trend.icon && (
+                    <span className={`fam-skill-trend ${trend.cls}`} title={trend.text}>
+                      {trend.icon} {s.previous_accuracy != null ? `tuần trước ${s.previous_accuracy}%` : ""}
+                    </span>
+                  )}
+                </div>
+                {s.top_mistake && s.status !== "strong" && (
+                  <p className="fam-skill-mistake">
+                    Lỗi hay gặp: <b>{s.top_mistake.label}</b> ({s.top_mistake.count} lần)
+                    {s.top_mistake.tip && <span className="fam-skill-tip">💡 {s.top_mistake.tip}</span>}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -46,6 +46,11 @@ def _local_tz() -> timezone:
     return timezone(timedelta(hours=settings.kid_utc_offset_hours))
 
 
+def local_tz() -> timezone:
+    """School time zone (Vietnam, UTC+7 by default): report windows start at local midnight."""
+    return _local_tz()
+
+
 def today(now: Optional[datetime] = None) -> date:
     return (now or datetime.now(timezone.utc)).astimezone(_local_tz()).date()
 

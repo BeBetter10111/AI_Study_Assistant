@@ -15,7 +15,7 @@ A parent's password change revokes their device tokens, like their access tokens
 import re
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -29,14 +29,16 @@ from app.api.dependencies import get_current_user, get_db
 from app.api.endpoints.auth import _check_series, _create_access_token, pwd_context
 from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.kids import family
+from app.kids import family, flashcards, skill_report
 from app.models.models import (
     ChatMessage,
     Conversation,
     Document,
+    Flashcard,
     KidActivity,
     QuizAttempt,
     SafetyAlert,
+    SkillAttempt,
     User,
 )
 
@@ -171,11 +173,46 @@ class AlertOut(BaseModel):
     at: Optional[datetime]
 
 
+class MistakeOut(BaseModel):
+    code: str
+    label: str
+    count: int
+    tip: Optional[str] = None
+
+
+class SkillOut(BaseModel):
+    skill: str
+    label: str
+    answered: int
+    correct: int
+    accuracy: int
+    status: str                       # weak | learning | strong
+    trend: str                        # up | down | steady | new
+    previous_accuracy: Optional[int] = None
+    top_mistake: Optional[MistakeOut] = None
+
+
+class CardsOut(BaseModel):
+    total: int
+    mastered: int
+    due_today: int
+    reviewed: int                     # card reviews in the report window
+
+
+class SkillsReportOut(BaseModel):
+    answered: int
+    correct: int
+    highlights: List[str]
+    skills: List[SkillOut]
+    cards: CardsOut
+
+
 class ReportOut(BaseModel):
     child: ChildOut
     days: List[DayOut]
     recent_questions: List[QuestionOut]
     alerts: List[AlertOut]
+    skills: SkillsReportOut
 
 
 class DeviceToken(BaseModel):
@@ -330,6 +367,38 @@ async def delete_child(child_id: str, db: AsyncSession = Depends(get_db), parent
     await db.commit()
 
 
+async def _skills_report(db: AsyncSession, child_id: uuid.UUID, start: date, days: int) -> SkillsReportOut:
+    """Arithmetic skills over the report window vs the window before it, plus review cards (app/kids/skill_report.py)."""
+    start_at = datetime.combine(start, time.min, tzinfo=family.local_tz()).astimezone(timezone.utc)
+    prev_start_at = start_at - timedelta(days=days)
+    in_window = SkillAttempt.created_at >= start_at
+    rows = (await db.execute(
+        select(SkillAttempt.skill, SkillAttempt.is_correct, SkillAttempt.error_code, in_window, func.count())
+        .where(SkillAttempt.user_id == child_id, SkillAttempt.created_at >= prev_start_at)
+        .group_by(SkillAttempt.skill, SkillAttempt.is_correct, SkillAttempt.error_code, in_window)
+    )).all()
+    report = skill_report.build((skill, bool(ok), code, bool(cur), n) for skill, ok, code, cur, n in rows)
+
+    total, mastered, due_today = (await db.execute(
+        select(func.count(Flashcard.id), func.count(Flashcard.id).filter(Flashcard.box >= flashcards.TOP_BOX),
+               func.count(Flashcard.id).filter(Flashcard.due_on <= family.today()))
+        .where(Flashcard.user_id == child_id)
+    )).one()
+    reviewed = (await db.execute(
+        select(func.count(SkillAttempt.id))
+        .where(SkillAttempt.user_id == child_id, SkillAttempt.source == "card", in_window)
+    )).scalar_one()
+    return SkillsReportOut(
+        answered=report.answered, correct=report.correct, highlights=report.highlights,
+        skills=[SkillOut(
+            skill=s.skill, label=s.label, answered=s.answered, correct=s.correct, accuracy=s.accuracy,
+            status=s.status, trend=s.trend, previous_accuracy=s.previous_accuracy,
+            top_mistake=MistakeOut(**s.top_mistake) if s.top_mistake else None,
+        ) for s in report.skills],
+        cards=CardsOut(total=total, mastered=mastered, due_today=due_today, reviewed=reviewed),
+    )
+
+
 @router.get("/children/{child_id}/report", response_model=ReportOut)
 async def child_report(child_id: str, days: int = 7, db: AsyncSession = Depends(get_db),
                        parent: User = Depends(require_parent)):
@@ -361,7 +430,7 @@ async def child_report(child_id: str, days: int = 7, db: AsyncSession = Depends(
         .order_by(SafetyAlert.created_at.desc()).limit(50)
     )).scalars()
     return ReportOut(
-        child=await _child_out(db, child), days=day_list,
+        child=await _child_out(db, child), days=day_list, skills=await _skills_report(db, child.id, start, days),
         recent_questions=[QuestionOut(text=t, at=at) for t, at in questions],
         alerts=[AlertOut(
             id=str(a.id), category=a.category, label=family.CATEGORY_LABELS.get(a.category, a.category),
