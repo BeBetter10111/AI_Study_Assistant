@@ -204,6 +204,31 @@ def _email_parent(to_email: str, child_name: str, category: str) -> None:
     ).start()
 
 
+async def family_member_ids(session, user: Any) -> list:
+    """Ids of everyone whose personal documents ``user`` may read: the family root (the parent, or the user
+    themselves) plus all of the root's children. An account with no family gets just ``[user.id]``.
+
+    Documents are shared inside a family only — never between unrelated accounts.
+    """
+    root_id = getattr(user, "parent_id", None) or user.id
+    result = await session.execute(select(User.id).where(User.parent_id == root_id))
+    members = [root_id, *result.scalars()]
+    if user.id not in members:  # defensive
+        members.append(user.id)
+    return members
+
+
+async def search_owner_ids(user: Any) -> list:
+    """``family_member_ids`` as strings for the vector search, with its own short-lived session (the chat stream
+    outlives the request's session). Falls back to the user alone if the lookup fails."""
+    try:
+        async with coredb.async_session() as session:
+            return [str(i) for i in await family_member_ids(session, user)]
+    except Exception:  # noqa: BLE001 - never break chat; worst case only the user's own documents are searched
+        logger.exception("Could not look up family members")
+        return [str(user.id)]
+
+
 async def owned_child(session, parent: Any, child_id: Any) -> Optional[User]:
     uid = _uuid(child_id)
     if uid is None:

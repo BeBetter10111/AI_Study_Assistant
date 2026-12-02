@@ -301,9 +301,12 @@ export default function Sidebar({
                           {u.status === "failed" && u.error ? u.error : STATUS_TEXT[u.status] || u.status}
                         </span>
                       )}
+                      {ready && u.shared && (
+                        <span className="doc-meta">Shared by {u.ownerName || "family"}</span>
+                      )}
                     </span>
                   </button>
-                  {u.status !== "uploading" && (
+                  {u.status !== "uploading" && !u.shared && (
                     <button
                       type="button"
                       className="row-del"

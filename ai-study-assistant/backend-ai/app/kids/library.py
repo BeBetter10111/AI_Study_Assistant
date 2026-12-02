@@ -68,11 +68,12 @@ def scope_for(user: Any) -> Optional[LibraryScope]:
     return LibraryScope(grade=grade, series=series if series in SERIES else None)
 
 
-def readable_document_clause(user: Any):
-    """SQLAlchemy condition: the user's own documents, plus library books of their grade/series."""
+def readable_document_clause(user: Any, owner_ids: Optional[List[Any]] = None):
+    """SQLAlchemy condition: the user's own documents (or those of ``owner_ids`` = their family), plus library
+    books of their grade/series."""
     from app.models.models import Document
 
-    own = Document.owner_id == user.id
+    own = Document.owner_id.in_(owner_ids) if owner_ids else Document.owner_id == user.id
     scope = scope_for(user)
     if scope is None:
         return own

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deleteDocument, getErrorMessage, listLibrary, uploadLibraryBook } from "../../services/api";
+import { deleteDocument, getErrorMessage, listAllDocuments, listLibrary, uploadLibraryBook } from "../../services/api";
 import { BOOK_SERIES, GRADES, SHARED_SERIES, SUBJECTS } from "../../utils/library";
 
 const STATUS_TEXT = { pending: "Processing…", chunking: "Processing…", embedded: "Ready", failed: "Failed" };
@@ -9,6 +9,7 @@ const ACCEPT = ".pdf,.docx,.pptx,.md";
 // alongside their own documents.
 export default function LibraryAdminPage() {
   const [books, setBooks] = useState(null);
+  const [userDocs, setUserDocs] = useState(null);   // every user's personal documents (admin oversight)
   const [form, setForm] = useState({ grade: "1", subject: "toan", series: "ket_noi" });
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -19,6 +20,9 @@ export default function LibraryAdminPage() {
     listLibrary()
       .then((res) => setBooks(res.data))
       .catch((err) => setMessage({ tone: "err", text: getErrorMessage(err, "Could not load the library.") }));
+    listAllDocuments()
+      .then((res) => setUserDocs(res.data))
+      .catch((err) => setMessage({ tone: "err", text: getErrorMessage(err, "Could not load user documents.") }));
   }, []);
 
   useEffect(() => {
@@ -60,6 +64,16 @@ export default function LibraryAdminPage() {
       refresh();
     } catch (err) {
       setMessage({ tone: "err", text: getErrorMessage(err, "Could not remove the textbook.") });
+    }
+  };
+
+  const handleDeleteUserDoc = async (doc) => {
+    if (!window.confirm(`Delete "${doc.filename}" uploaded by ${doc.owner_name}? This cannot be undone.`)) return;
+    try {
+      await deleteDocument(doc.id);
+      refresh();
+    } catch (err) {
+      setMessage({ tone: "err", text: getErrorMessage(err, "Could not delete the document.") });
     }
   };
 
@@ -153,6 +167,44 @@ export default function LibraryAdminPage() {
                   <td>
                     <button type="button" className="btn btn--danger" onClick={() => handleDelete(b)}>
                       Remove
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <section className="card card-pad">
+        <h2 className="card-title">Users' personal documents</h2>
+        <p className="page-sub">
+          Personal documents are private to their owner and the owner's family. As an administrator you can review and
+          remove them here.
+        </p>
+        {userDocs === null ? (
+          <p className="page-sub"><span className="spinner" /> Loading…</p>
+        ) : userDocs.length === 0 ? (
+          <p className="page-sub">No personal documents yet.</p>
+        ) : (
+          <table className="coin-table" style={{ marginTop: 12, width: "100%" }}>
+            <thead>
+              <tr>
+                <th>Document</th>
+                <th>Owner</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {userDocs.map((d) => (
+                <tr key={d.id}>
+                  <td>{d.filename}</td>
+                  <td>{d.owner_name}</td>
+                  <td>{STATUS_TEXT[d.status] || d.status}</td>
+                  <td>
+                    <button type="button" className="btn btn--danger" onClick={() => handleDeleteUserDoc(d)}>
+                      Delete
                     </button>
                   </td>
                 </tr>

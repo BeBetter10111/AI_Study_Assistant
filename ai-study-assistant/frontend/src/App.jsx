@@ -69,7 +69,10 @@ const readRoute = () => {
 const mergeServerDocs = (prev, docs) => {
   const known = new Set(docs.map((d) => d.id));
   const local = prev.filter((u) => !u.id || !known.has(u.id));
-  const server = docs.map((d) => ({ key: d.id, id: d.id, name: d.filename, status: d.status, error: null }));
+  const server = docs.map((d) => ({
+    key: d.id, id: d.id, name: d.filename, status: d.status, error: null,
+    shared: !!d.shared, ownerName: d.owner_name || null,   // shared = a family member's document (read-only)
+  }));
   return [...local, ...server];
 };
 

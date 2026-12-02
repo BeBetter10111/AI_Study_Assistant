@@ -200,6 +200,15 @@ def expanded_query_text(query: str, expansion_terms: Optional[List[str]]) -> str
     return f"{query} ({'; '.join(terms)})" if terms else query
 
 
+def _owner_match(owner_id: Any):
+    """Qdrant match for one owner id, or for any of several (a family sharing its personal documents)."""
+    from qdrant_client.http import models as qdrant_models
+
+    if isinstance(owner_id, (list, tuple, set, frozenset)):
+        return qdrant_models.MatchAny(any=[str(o) for o in owner_id])
+    return qdrant_models.MatchValue(value=str(owner_id))
+
+
 def library_filter(scope: Any):
     """Qdrant filter for the library textbooks a learner may read (``app.kids.library.LibraryScope``)."""
     from qdrant_client.http import models as qdrant_models
@@ -494,10 +503,7 @@ class VectorStoreManager:
             # Using "must" (AND) so ALL conditions must match simultaneously.
             must_conditions = []
             if owner_id:
-                owned = qdrant_models.FieldCondition(
-                    key="owner_id",
-                    match=qdrant_models.MatchValue(value=str(owner_id)),
-                )
+                owned = qdrant_models.FieldCondition(key="owner_id", match=_owner_match(owner_id))
                 if library is not None:
                     # Nested "should" = at least one: my own chunks, or the textbooks of my grade/series.
                     must_conditions.append(qdrant_models.Filter(should=[owned, library_filter(library)]))
@@ -640,8 +646,7 @@ class VectorStoreManager:
                                                  match=qdrant_models.MatchValue(value=str(akey))),
                 ]
                 if owner_id:
-                    must.append(qdrant_models.FieldCondition(
-                        key="owner_id", match=qdrant_models.MatchValue(value=str(owner_id))))
+                    must.append(qdrant_models.FieldCondition(key="owner_id", match=_owner_match(owner_id)))
                 points, _ = self.client.scroll(
                     collection_name=self.collection_name,
                     scroll_filter=qdrant_models.Filter(must=must),

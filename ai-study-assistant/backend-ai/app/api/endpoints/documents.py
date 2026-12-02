@@ -8,7 +8,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db, is_admin
@@ -17,6 +17,7 @@ from app.config import settings
 from app.core.concurrency import SlotTimeout, upload_slots
 from app.core.database import minio_client
 from app.kids import library
+from app.kids.family import family_member_ids
 from app.models.models import Conversation, Document, QuizAttempt, User
 from app.rag.semantic_cache import semantic_cache
 from app.rag.vector_store import vector_store
@@ -83,6 +84,14 @@ async def _enforce_quota(db: AsyncSession, owner_id, incoming_bytes: int) -> Non
             detail=f"Storage limit reached ({settings.max_storage_per_user_mb}MB). "
                    "Delete some documents before uploading more.",
         )
+
+
+async def _readable(db: AsyncSession, user: User):
+    """Which documents ``user`` may read: administrators manage everything; everyone else reads their own
+    documents, those of their family (parent + children) and the shared textbook library of their grade."""
+    if is_admin(user):
+        return true()
+    return library.readable_document_clause(user, await family_member_ids(db, user))
 
 
 def _store_object(storage_path: str, fileobj, size: int, mime_type: str) -> None:
@@ -257,7 +266,7 @@ async def get_document_status(
         ) from exc
 
     result = await db.execute(
-        select(Document).where(Document.id == doc_uuid, library.readable_document_clause(current_user))
+        select(Document).where(Document.id == doc_uuid, await _readable(db, current_user))
     )
     document = result.scalar_one_or_none()
     if document is None:
@@ -315,7 +324,7 @@ async def get_document_mindmap(
         ) from exc
 
     document = (await db.execute(
-        select(Document).where(Document.id == doc_uuid, library.readable_document_clause(current_user))
+        select(Document).where(Document.id == doc_uuid, await _readable(db, current_user))
     )).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
@@ -351,6 +360,8 @@ class DocumentOut(BaseModel):
     filename: str
     status: str
     created_at: Optional[datetime] = None
+    owner_name: Optional[str] = None   # set for documents of another family member / (admin view) any user
+    shared: bool = False               # True = belongs to another member of my family (read-only for me)
 
 
 class LibraryDocumentOut(DocumentOut):
@@ -400,19 +411,51 @@ async def list_documents(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """The current user's documents, newest first (so the UI can restore the list after a reload).
+    """The current user's documents plus those of the rest of their family, newest first (so the UI can restore the
+    list after a reload). Documents of unrelated accounts are never listed.
 
     Library textbooks are listed by GET /documents/library instead (also for the admin who uploaded them).
     """
+    members = await family_member_ids(db, current_user)
     rows = (await db.execute(
-        select(Document)
-        .where(Document.owner_id == current_user.id, Document.is_library.is_not(True))
+        select(Document, User.username)
+        .join(User, User.id == Document.owner_id)
+        .where(Document.owner_id.in_(members), Document.is_library.is_not(True))
         .order_by(Document.created_at.desc())
         .limit(LIST_LIMIT)
-    )).scalars().all()
+    )).all()
     return [
-        DocumentOut(id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at)
-        for d in rows
+        DocumentOut(
+            id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            owner_name=None if d.owner_id == current_user.id else name, shared=d.owner_id != current_user.id,
+        )
+        for d, name in rows
+    ]
+
+
+@router.get("/admin/all", response_model=List[DocumentOut])
+@limiter.limit("60/minute")
+async def list_all_documents(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Administrators only: every user's personal documents, so they can review and remove them."""
+    if not is_admin(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
+    rows = (await db.execute(
+        select(Document, User.username)
+        .join(User, User.id == Document.owner_id)
+        .where(Document.is_library.is_not(True))
+        .order_by(Document.created_at.desc())
+        .limit(LIST_LIMIT)
+    )).all()
+    return [
+        DocumentOut(
+            id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            owner_name=name, shared=d.owner_id != current_user.id,
+        )
+        for d, name in rows
     ]
 
 
@@ -445,11 +488,18 @@ async def delete_document(
             status_code=status.HTTP_400_BAD_REQUEST, detail="document_id is not a valid UUID."
         ) from exc
 
-    document = (await db.execute(
-        select(Document).where(Document.id == doc_uuid, Document.owner_id == current_user.id)
-    )).scalar_one_or_none()
+    # Only the owner deletes a document (family members only read it); administrators may delete any document.
+    query = select(Document).where(Document.id == doc_uuid)
+    if not is_admin(current_user):
+        query = query.where(Document.owner_id == current_user.id)
+    document = (await db.execute(query)).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    doc_owner = await db.get(User, document.owner_id)
+    # Cached answers of every family member may cite this document, not only the owner's.
+    family_ids = (
+        [str(i) for i in await family_member_ids(db, doc_owner)] if doc_owner is not None else [str(document.owner_id)]
+    )
 
     if document.status == "pending" and _is_recent(document.created_at):
         # The worker is embedding this document: deleting it now would leave orphaned vectors written afterward.
@@ -458,7 +508,7 @@ async def delete_document(
             detail="Document is still being processed. Please try again in a moment.",
         )
 
-    owner_id = str(current_user.id)
+    owner_id = str(document.owner_id)   # the document's owner (an admin may be deleting someone else's file)
     try:
         await run_in_threadpool(vector_store.delete_document, str(document.id), owner_id)
     except Exception as exc:
@@ -483,7 +533,8 @@ async def delete_document(
         except Exception:  # noqa: BLE001 - The record is already deleted; an orphaned file is harmless, just log it.
             logger.warning("Could not remove object %s from MinIO", storage_path, exc_info=True)
 
-    await semantic_cache.invalidate_owner(owner_id)
+    for member in dict.fromkeys([owner_id, *family_ids]):
+        await semantic_cache.invalidate_owner(member)
     if document.is_library:  # learners' cached answers may cite this textbook
         await semantic_cache.invalidate_owner(library.CACHE_OWNER)
     return None

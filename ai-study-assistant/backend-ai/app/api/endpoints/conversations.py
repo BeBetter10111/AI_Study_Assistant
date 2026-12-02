@@ -13,6 +13,7 @@ from app.api.dependencies import get_current_user, get_db
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.conversation_store import DEFAULT_TITLE, parse_uuid, purge_stale_empty
+from app.kids.family import family_member_ids
 from app.kids.library import readable_document_clause
 from app.models.models import ChatMessage, Conversation, Document, User
 
@@ -112,7 +113,10 @@ async def create_conversation(
         if doc_uuid is not None:
             owned = (await db.execute(
                 # Own document, or a library textbook of the learner's grade.
-                select(Document.id).where(Document.id == doc_uuid, readable_document_clause(current_user))
+                select(Document.id).where(
+                    Document.id == doc_uuid,
+                    readable_document_clause(current_user, await family_member_ids(db, current_user)),
+                )
             )).first()
         if owned is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")

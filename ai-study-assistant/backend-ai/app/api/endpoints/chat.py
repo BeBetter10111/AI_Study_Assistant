@@ -143,7 +143,7 @@ def _verification_fields(answer: str, hits: List[Dict[str, Any]]) -> Dict[str, A
 
 
 def _search_hits(
-    standalone_query: str, top_k: int, document_id: Optional[str], owner_id: str,
+    standalone_query: str, top_k: int, document_id: Optional[str], owner_id: Any,
     library_scope: Optional[kid_library.LibraryScope] = None,
 ):
     """Hybrid search + query expansion, then complete retrieved legal articles with sibling clauses.
@@ -386,7 +386,7 @@ def _child_safe_answer(
 
 def _homework_reply(
     turn: kid_homework.Turn, grade: int, owner_id: str, document_id: Optional[str],
-    library_scope: Optional[kid_library.LibraryScope],
+    library_scope: Optional[kid_library.LibraryScope], search_owners: Optional[List[str]] = None,
 ) -> tuple[str, str, List[Dict[str, Any]]]:
     """Coach a school learner through an exercise (blocking: run in a thread, inside the LLM slot).
 
@@ -424,7 +424,7 @@ def _homework_reply(
     hits: List[Dict[str, Any]] = []
     if turn.attempt is None and turn.kind != "math":
         try:
-            hits = _search_hits(turn.problem, 2, document_id, owner_id, library_scope)
+            hits = _search_hits(turn.problem, 2, document_id, search_owners or owner_id, library_scope)
         except Exception:  # noqa: BLE001 - hints do not need the textbook to work
             hits = []
     system = kid_homework.system_prompt(turn, grade, _UNTRUSTED_CONTEXT_RULE, attempt_feedback=feedback)
@@ -497,6 +497,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
 
     start_time = time.perf_counter()
     owner_id = str(current_user.id)
+    search_owners = await kid_family.search_owner_ids(current_user)   # own + family documents
     grade = kids.grade_of(current_user)
     library_scope = kid_library.scope_for(current_user)   # shared textbooks of the learner's grade
 
@@ -521,7 +522,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
         if turn is not None:
             with llm_slot():
                 intent, answer, hits = await run_in_threadpool(
-                    _homework_reply, turn, grade, owner_id, payload.document_id, library_scope,
+                    _homework_reply, turn, grade, owner_id, payload.document_id, library_scope, search_owners,
                 )
             return QueryResponse(
                 intent=intent, answer=answer, citations=_build_citations(hits), standalone_query=turn.problem,
@@ -579,7 +580,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
     #    calling them directly in `async def` would block the event loop (all other requests, including login
     #    and /health, would stall while the query runs).
     hits = await run_in_threadpool(
-        _search_hits, standalone_query, payload.top_k, payload.document_id, owner_id, library_scope,
+        _search_hits, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
     )
 
     if not hits:
@@ -690,6 +691,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
 
     # Capture owner_id from the authenticated user for use inside the closure.
     owner_id = str(current_user.id)
+    search_owners = await kid_family.search_owner_ids(current_user)   # own + family documents
     grade = kids.grade_of(current_user)   # None = adult; set = child mode (see app/kids)
     library_scope = kid_library.scope_for(current_user)   # shared textbooks of the learner's grade
     heartbeat_s = settings.sse_heartbeat_s if settings.sse_heartbeat_s > 0 else None
@@ -799,7 +801,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 yield running("homework", hw_label)
                 hw_result: tuple = ("homework_hint", "", [])
                 async for tick in run_with_heartbeat(
-                    _homework_reply, turn, grade, owner_id, payload.document_id, library_scope,
+                    _homework_reply, turn, grade, owner_id, payload.document_id, library_scope, search_owners,
                     interval=heartbeat_s,
                 ):
                     if tick is HEARTBEAT:
@@ -887,7 +889,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             yield running("search", "Searching your document")
             hits: List[Dict[str, Any]] = []
             async for tick in run_with_heartbeat(
-                _search_hits, standalone_query, payload.top_k, payload.document_id, owner_id, library_scope,
+                _search_hits, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
                 interval=heartbeat_s,
             ):
                 if tick is HEARTBEAT:

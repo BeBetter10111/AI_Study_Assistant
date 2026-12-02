@@ -113,6 +113,9 @@ export const listDocuments = () => api.get("/documents");
 
 export const deleteDocument = (id) => api.delete(`/documents/${id}`);
 
+// Admin only: every user's personal documents (to review / remove them).
+export const listAllDocuments = () => api.get("/documents/admin/all");
+
 export const listConversations = () => api.get("/conversations");
 
 export const createConversation = (documentId = null) =>

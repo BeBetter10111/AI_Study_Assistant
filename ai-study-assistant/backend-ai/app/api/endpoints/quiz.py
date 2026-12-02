@@ -15,6 +15,7 @@ from app.core.concurrency import llm_slot, user_request
 from app.core.llm_engine import llm_engine
 from app.core.quiz_tokens import issue_quiz_id, verify_quiz_id
 from app.kids import grade_of
+from app.kids.family import family_member_ids
 from app.kids.library import readable_document_clause, scope_for
 from app.models.models import Document, QuizAttempt, User
 from app.rag.vector_store import vector_store
@@ -106,6 +107,7 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
     # If the client suggests a difficulty and the user has no history (index=0, default easy),
     # prioritize the RL state — do not let the client override it and game the difficulty.
     difficulty = rl_difficulty
+    family_ids = [str(i) for i in await family_member_ids(db, current_user)]   # personal documents shared in the family
     # Nothing below touches the DB, and the LLM call can take minutes on a CPU-only machine: return the connection
     # to the pool now instead of holding an open transaction (a Postgres restart meanwhile would turn into a 500).
     await db.close()
@@ -116,7 +118,7 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
         vector_store.search_similar_chunks,
         query=payload.topic, limit=max(1, settings.quiz_context_chunks),
         document_id=payload.document_id,
-        owner_id=str(current_user.id),
+        owner_id=family_ids,
         library=scope_for(current_user),   # school learners also quiz on the textbooks of their grade
     )
     if not hits:
@@ -223,7 +225,8 @@ async def submit_quiz_result(
     if document_uuid is not None:
         owned = await db.execute(
             select(Document.id).where(
-                Document.id == document_uuid, readable_document_clause(current_user)
+                Document.id == document_uuid,
+                readable_document_clause(current_user, await family_member_ids(db, current_user)),
             )
         )
         if owned.scalar_one_or_none() is None:
