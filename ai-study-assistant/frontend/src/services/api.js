@@ -293,6 +293,12 @@ export const askQuestionStream = async (
 // Worksheet answers -> per-skill record, a hint for each mistake and a similar sum to practise again.
 export const checkWorksheet = (items) => api.post("/kids/worksheet/check", { items });
 
+// Review cards (thẻ ghi nhớ, Leitner boxes): today's due cards, one review each, built-in decks.
+export const getTodayCards = () => api.get("/kids/cards/today");
+export const reviewCard = (id, given) => api.post(`/kids/cards/${id}/review`, { given });
+export const listCardDecks = () => api.get("/kids/cards/decks");
+export const addCardDeck = (code) => api.post(`/kids/cards/decks/${code}`);
+
 export const listChildren = () => api.get("/family/children");
 export const createChild = (data) => api.post("/family/children", data);
 export const updateChild = (id, data) => api.patch(`/family/children/${id}`, data);

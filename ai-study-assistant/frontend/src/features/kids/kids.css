@@ -519,6 +519,25 @@
 .kid-tile--yellow {
   background: linear-gradient(160deg, #fff6d6, #ffe07a);
 }
+.kid-tile--purple {
+  background: linear-gradient(160deg, #f1e9ff, #d2bcff);
+}
+.kid-tile--wide {
+  grid-column: 1 / -1;
+}
+.kid-tile-badge {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  min-width: 34px;
+  padding: 2px 10px;
+  border: var(--k-outline);
+  border-radius: 999px;
+  background: var(--k-red);
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
 .kid-tile-emoji {
   display: grid;
   place-items: center;
@@ -1566,4 +1585,116 @@
   font-size: 0.95rem;
   font-weight: 600;
   line-height: 1.4;
+}
+
+/* --- Thẻ ghi nhớ (KidReview) ------------------------------------------------------------------------------------ */
+.kid-review {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 640px;
+  margin: 0 auto;
+}
+.kid-review-loading {
+  text-align: center;
+}
+.kid-review-empty {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.kid-flashcard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border: var(--k-outline);
+  border-radius: var(--k-radius);
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow);
+}
+.kid-flashcard-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--k-muted);
+  font-weight: 700;
+}
+.kid-flashcard-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 18px 0;
+}
+.kid-flashcard-q {
+  font-family: var(--k-font-fun);
+  font-size: 2.4rem;
+  font-weight: 800;
+  color: var(--k-ink);
+}
+.kid-flashcard-input {
+  width: 130px;
+  font-size: 2rem;
+}
+.kid-flashcard-msg {
+  margin: 0;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+.kid-flashcard-msg p {
+  margin: 6px 0 0;
+}
+.kid-flashcard-msg.is-right {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--k-green-bg);
+}
+.kid-review-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--k-muted);
+  font-weight: 700;
+}
+.kid-decks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kid-deck-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.kid-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: var(--k-outline);
+  border-radius: 16px;
+  background: var(--k-purple-bg);
+  color: var(--k-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.kid-deck:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.kid-deck.is-added {
+  background: var(--k-green-bg);
+}
+.kid-deck-title {
+  font-weight: 800;
+}
+.kid-deck-sub {
+  font-size: 0.9rem;
+  color: var(--k-muted);
 }

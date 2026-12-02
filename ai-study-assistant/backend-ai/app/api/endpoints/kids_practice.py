@@ -10,23 +10,30 @@ and, for each one:
    answer on that skill was wrong too (two misses in a row: step back before moving on).
 
 The web app still marks ✅/❌ instantly on its own; this call adds the hint and the extra sum, and when it fails
-the worksheet keeps working as before.
+the worksheet keeps working as before. Every missed sum also becomes a review card (thẻ ghi nhớ).
+
+Review cards (``/api/kids/cards/...``, schedule in app/kids/flashcards.py): today's due cards, one review per card
+(graded here; the answer is only revealed after a wrong try), and built-in decks the learner can add.
 """
 import random
 import uuid
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.api.security.rate_limiter import limiter
+from app.kids import family as kid_family
+from app.kids import flashcards as fc
 from app.kids import grade_of
 from app.kids import mistakes
 from app.kids import worksheet as ws
-from app.models.models import SkillAttempt, User
+from app.models.models import Flashcard, SkillAttempt, User
 
 router = APIRouter()
 
@@ -115,6 +122,7 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
     shown = {ws.format_sum(op, a, b) for _, op, a, b in parsed}
 
     results: List[ResultOut] = []
+    missed: Dict[str, tuple] = {}   # front -> (answer, skill): each becomes a review card
     for item, op, a, b in parsed:
         q = ws.format_sum(op, a, b)
         skill = ws.classify(op, a, b)
@@ -136,6 +144,8 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
                 error_code=None if correct else diagnosis.code, source=item.source,
             ))
             last_wrong[skill] = not correct
+            if not correct:
+                missed[q] = (expected, skill)
 
         results.append(ResultOut(
             q=q, correct=correct, skill=skill, skill_label=ws.skill_label(skill),
@@ -143,4 +153,176 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
             retry=retry,
         ))
     await db.commit()
+    if missed:
+        await _cards_from_mistakes(db, learner.id, missed)
     return CheckResponse(results=results)
+
+
+async def _cards_from_mistakes(db: AsyncSession, user_id: uuid.UUID, missed: Dict[str, tuple]) -> None:
+    """Every missed sum becomes a review card due tomorrow; a sum that already has a card goes back to box 1."""
+    tomorrow = kid_family.today() + timedelta(days=1)
+    existing = {c.front: c for c in (await db.execute(
+        select(Flashcard).where(Flashcard.user_id == user_id, Flashcard.front.in_(list(missed)))
+    )).scalars()}
+    for front, (answer, skill) in missed.items():
+        card = existing.get(front)
+        if card is None:
+            db.add(Flashcard(user_id=user_id, kind="sum", front=front, answer=answer, skill=skill, source="mistake",
+                             box=1, due_on=tomorrow))
+        else:
+            card.lapses = (card.lapses or 0) + 1
+            card.box = 1
+            card.due_on = min(card.due_on, tomorrow)
+    try:
+        await db.commit()
+    except IntegrityError:   # the same card was created by a parallel request: it exists, which is all we need
+        await db.rollback()
+
+
+# --- Review cards (thẻ ghi nhớ) --------------------------------------------------------------------------------------
+class CardOut(BaseModel):
+    id: str
+    front: str
+    skill_label: Optional[str] = None
+    box: int
+    box_icon: str
+    from_mistake: bool
+
+
+class TodayOut(BaseModel):
+    cards: List[CardOut]
+    due_total: int
+    total: int
+    mastered: int
+
+
+class ReviewIn(BaseModel):
+    given: str = Field(..., max_length=32)
+
+
+class ReviewOut(BaseModel):
+    correct: bool
+    hint: Optional[str] = None
+    answer: Optional[int] = None      # only after a wrong answer: the card is a learning moment, not a test
+    box: int
+    box_icon: str
+    due_on: date
+    due_left: int
+
+
+class DeckOut(BaseModel):
+    code: str
+    title: str
+    size: int
+    added: int
+
+
+class AddDeckOut(BaseModel):
+    added: int
+    due_today: int
+
+
+def _card_out(card: Flashcard) -> CardOut:
+    return CardOut(
+        id=str(card.id), front=card.front, skill_label=ws.skill_label(card.skill) if card.skill else None,
+        box=card.box, box_icon=fc.box_label(card.box), from_mistake=card.source == "mistake",
+    )
+
+
+async def _due_count(db: AsyncSession, user_id: uuid.UUID, today: date) -> int:
+    return (await db.execute(
+        select(func.count(Flashcard.id)).where(Flashcard.user_id == user_id, Flashcard.due_on <= today)
+    )).scalar_one()
+
+
+@router.get("/cards/today", response_model=TodayOut)
+async def cards_today(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+    """Today's review: up to ``SESSION_SIZE`` due cards, mistakes first, then the longest overdue and lowest box."""
+    today = kid_family.today()
+    due = (await db.execute(
+        select(Flashcard)
+        .where(Flashcard.user_id == learner.id, Flashcard.due_on <= today)
+        .order_by((Flashcard.source != "mistake"), Flashcard.due_on, Flashcard.box, Flashcard.created_at)
+        .limit(fc.SESSION_SIZE)
+    )).scalars().all()
+    total, mastered = (await db.execute(
+        select(func.count(Flashcard.id), func.count(Flashcard.id).filter(Flashcard.box >= fc.TOP_BOX))
+        .where(Flashcard.user_id == learner.id)
+    )).one()
+    return TodayOut(cards=[_card_out(c) for c in due], due_total=await _due_count(db, learner.id, today),
+                    total=total, mastered=mastered)
+
+
+@router.post("/cards/{card_id}/review", response_model=ReviewOut)
+@limiter.limit("60/minute")
+async def review_card(request: Request, card_id: str, payload: ReviewIn, db: AsyncSession = Depends(get_db),
+                      learner: User = Depends(require_learner)):
+    try:
+        cid = uuid.UUID(card_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found.") from exc
+    card = await db.get(Flashcard, cid)
+    if card is None or card.user_id != learner.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found.")
+    today = kid_family.today()
+    if card.due_on > today:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This card is not due yet.")
+    sum_ = ws.parse_sum(card.front)
+    given = parse_given(payload.given)
+    if sum_ is None or given is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Em chỉ cần viết một số thôi nhé.")
+
+    op, a, b = sum_
+    diagnosis = mistakes.diagnose(op, a, b, given)
+    correct = diagnosis is None
+    card.box, card.due_on = fc.after_review(card.box, correct, today)
+    card.reviews = (card.reviews or 0) + 1
+    if not correct:
+        card.lapses = (card.lapses or 0) + 1
+    card.last_reviewed_at = datetime.now(timezone.utc)
+    db.add(SkillAttempt(
+        user_id=learner.id, skill=ws.classify(op, a, b), question=card.front, given=given,
+        expected=ws.answer_of(op, a, b), is_correct=correct, error_code=None if correct else diagnosis.code,
+        source="card",
+    ))
+    await db.commit()
+    return ReviewOut(
+        correct=correct, hint=None if correct else diagnosis.hint,
+        answer=None if correct else ws.answer_of(op, a, b),
+        box=card.box, box_icon=fc.box_label(card.box), due_on=card.due_on,
+        due_left=await _due_count(db, learner.id, today),
+    )
+
+
+@router.get("/cards/decks", response_model=List[DeckOut])
+async def list_decks(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+    fronts = set((await db.execute(
+        select(Flashcard.front).where(Flashcard.user_id == learner.id)
+    )).scalars())
+    return [DeckOut(code=d.code, title=d.title, size=len(d.sums), added=sum(f in fronts for f in d.fronts))
+            for d in fc.decks_for_grade(grade_of(learner))]
+
+
+@router.post("/cards/decks/{code}", response_model=AddDeckOut)
+@limiter.limit("20/minute")
+async def add_deck(request: Request, code: str, db: AsyncSession = Depends(get_db),
+                   learner: User = Depends(require_learner)):
+    deck = fc.DECKS.get(code)
+    if deck is None or deck not in fc.decks_for_grade(grade_of(learner)):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deck not found.")
+    have = set((await db.execute(
+        select(Flashcard.front).where(Flashcard.user_id == learner.id, Flashcard.front.in_(deck.fronts))
+    )).scalars())
+    new = [(op, a, b) for op, a, b in deck.sums if ws.format_sum(op, a, b) not in have]
+    today = kid_family.today()
+    for (op, a, b), due in zip(new, fc.new_card_due_dates(len(new), today)):
+        db.add(Flashcard(
+            user_id=learner.id, kind="sum", front=ws.format_sum(op, a, b), answer=ws.answer_of(op, a, b),
+            skill=ws.classify(op, a, b), source=f"deck:{deck.code}", box=1, due_on=due,
+        ))
+    try:
+        await db.commit()
+    except IntegrityError as exc:   # a double tap: the other request added them
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Deck is being added already.") from exc
+    return AddDeckOut(added=len(new), due_today=await _due_count(db, learner.id, today))

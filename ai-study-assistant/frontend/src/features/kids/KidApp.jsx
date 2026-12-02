@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
+import KidReview from "./KidReview";
 import KidScenery, { KidMascot } from "./KidScenery";
 import { BADGES } from "./stars";
-import { getErrorMessage, getKidStatus, kidHeartbeat, parentUnlock } from "../../services/api";
+import { getErrorMessage, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
 import "./kids.css";
 
 // Primary-school learners (profile grade 1–5) get this screen instead of the full app: four big picture buttons,
@@ -33,11 +34,20 @@ const TILES = [
   { view: "homework", emoji: "✏️", title: "Làm bài tập", sub: "Mình gợi ý từng bước", tone: "orange" },
   { view: "books", emoji: "📚", title: "Sách của em", sub: "Hỏi về bài trong sách", tone: "green" },
   { view: "stars", emoji: "⭐", title: "Sao của em", sub: "Xem sao và huy hiệu", tone: "yellow" },
+  { view: "review", emoji: "🃏", title: "Thẻ ghi nhớ", sub: "Ôn lại mỗi ngày một chút", tone: "purple", wide: true },
 ];
 
 const BOOK_TONES = ["green", "blue", "orange", "pink", "purple"];
 
-const TITLES = { ask: "Hỏi bài", homework: "Làm bài tập", books: "Sách của em", book: "Sách của em", stars: "Sao của em" };
+const TITLES = {
+  ask: "Hỏi bài",
+  homework: "Làm bài tập",
+  books: "Sách của em",
+  book: "Sách của em",
+  stars: "Sao của em",
+  review: "Thẻ ghi nhớ",
+};
+const DIRECT_VIEWS = new Set(["stars", "books", "review"]); // no fresh conversation needed
 
 const firstName = (profile) => {
   const full = (profile?.full_name || "").trim();
@@ -82,6 +92,15 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
     };
   }, [isChild, beat]);
   const timeUp = Boolean(time?.time_up);
+
+  // Cards due today, shown on the "Thẻ ghi nhớ" tile; refreshed each time the learner is back on the home screen.
+  const [dueCards, setDueCards] = useState(0);
+  useEffect(() => {
+    if (view !== "home") return;
+    getTodayCards()
+      .then(({ data }) => setDueCards(data.due_total))
+      .catch(() => setDueCards(0));
+  }, [view]);
 
   const open = (next, selectedBook = null) => {
     setBook(selectedBook);
@@ -150,10 +169,15 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
                 <button
                   key={t.view}
                   type="button"
-                  className={`kid-tile kid-tile--${t.tone}`}
+                  className={`kid-tile kid-tile--${t.tone}${t.wide ? " kid-tile--wide" : ""}`}
                   style={{ "--i": i }}
-                  onClick={() => (t.view === "stars" || t.view === "books" ? setView(t.view) : open(t.view))}
+                  onClick={() => (DIRECT_VIEWS.has(t.view) ? setView(t.view) : open(t.view))}
                 >
+                  {t.view === "review" && dueCards > 0 && (
+                    <span className="kid-tile-badge" aria-label={`${dueCards} thẻ cần ôn hôm nay`}>
+                      {dueCards}
+                    </span>
+                  )}
                   <span className="kid-tile-emoji" aria-hidden="true">
                     {t.emoji}
                   </span>
@@ -174,6 +198,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
 
         {!timeUp && view === "books" && <Bookshelf library={library} onPick={(b) => open("book", b)} />}
         {!timeUp && view === "stars" && <StarsPage stars={stars} onHomework={() => open("homework")} />}
+        {!timeUp && view === "review" && <KidReview onStar={earnStar} />}
       </div>
 
       {grownUp &&

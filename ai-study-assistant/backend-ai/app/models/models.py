@@ -484,5 +484,30 @@ class SkillAttempt(Base):
     expected   = Column(BigInteger, nullable=False)
     is_correct = Column(Boolean, nullable=False)
     error_code = Column(String(32), nullable=True)   # NULL when correct
-    source     = Column(String(16), nullable=False, default="worksheet")   # worksheet | retry
+    source     = Column(String(16), nullable=False, default="worksheet")   # worksheet | retry | card
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class Flashcard(Base):
+    """A learner's review card with its Leitner state (app/kids/flashcards.py). One row per learner and front, so a
+    sum met again as a mistake resets the existing card instead of duplicating it."""
+
+    __tablename__ = "flashcards"
+    __table_args__ = (
+        UniqueConstraint("user_id", "front", name="uq_flashcards_user_front"),
+        Index("idx_flashcards_user_due", "user_id", "due_on"),
+    )
+
+    id               = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id          = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    kind             = Column(String(16), nullable=False, default="sum")       # sum (more kinds later: lesson cards)
+    front            = Column(String(120), nullable=False)
+    answer           = Column(BigInteger, nullable=True)
+    skill            = Column(String(32), nullable=True)
+    source           = Column(String(32), nullable=False)                      # mistake | deck:<code>
+    box              = Column(SmallInteger, nullable=False, default=1)
+    due_on           = Column(Date, nullable=False)
+    reviews          = Column(Integer, nullable=False, default=0)
+    lapses           = Column(Integer, nullable=False, default=0)
+    last_reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at       = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
