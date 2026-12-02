@@ -467,3 +467,22 @@ class SafetyAlert(Base):
     category   = Column(String(32), nullable=False)
     seen       = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class SkillAttempt(Base):
+    """One answer to a generated arithmetic sum (app/kids/worksheet.py), with the skill it trains and the diagnosed
+    mistake (app/kids/mistakes.py). Drives "practise again" now and, later, review cards and the parent's skill report."""
+
+    __tablename__ = "skill_attempts"
+    __table_args__ = (Index("idx_skill_attempts_user_skill", "user_id", "skill", "created_at"),)
+
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id    = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    skill      = Column(String(32), nullable=False)
+    question   = Column(String(40), nullable=False)
+    given      = Column(BigInteger, nullable=True)
+    expected   = Column(BigInteger, nullable=False)
+    is_correct = Column(Boolean, nullable=False)
+    error_code = Column(String(32), nullable=True)   # NULL when correct
+    source     = Column(String(16), nullable=False, default="worksheet")   # worksheet | retry
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

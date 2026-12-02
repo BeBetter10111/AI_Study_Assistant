@@ -290,6 +290,9 @@ export const askQuestionStream = async (
 };
 
 // --- Family accounts (backend: app/api/endpoints/family.py) -------------------------------------------------------
+// Worksheet answers -> per-skill record, a hint for each mistake and a similar sum to practise again.
+export const checkWorksheet = (items) => api.post("/kids/worksheet/check", { items });
+
 export const listChildren = () => api.get("/family/children");
 export const createChild = (data) => api.post("/family/children", data);
 export const updateChild = (id, data) => api.patch(`/family/children/${id}`, data);

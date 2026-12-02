@@ -1542,3 +1542,28 @@
   margin: 4px 0 0;
   font-weight: 700;
 }
+.kid-ws-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.kid-ws-item--retry {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--k-purple-bg);
+}
+.kid-ws-tag {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--k-purple);
+}
+.kid-ws-hint {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--k-yellow-bg);
+  color: var(--k-ink);
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.4;
+}

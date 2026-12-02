@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "../../components/Markdown";
 import { celebrate } from "../practice/celebrate";
-import { askQuestionStream, createConversation } from "../../services/api";
+import { askQuestionStream, checkWorksheet, createConversation } from "../../services/api";
 import useVoiceInput from "./useVoiceInput";
 import { KidMascot } from "./KidScenery";
 
@@ -364,43 +364,116 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
 const WS_RE = /<!--ws:(\[.*?\])-->/s;
 
 // A generated worksheet: the sums come with their answers, so the boxes are checked right here, instantly.
+// Each check is also sent to the server (checkWorksheet), which records it per skill and answers every mistake with
+// a hint about the step to fix and a similar sum. Once a wrong sum is fixed, that similar sum is added below as
+// "Luyện thêm", so the learner shows they got it and did not just copy the fix. If the server cannot be reached the
+// worksheet works exactly as before, just without hints.
+const MAX_EXTRA_ROWS = 5;
+
+// Answers are whole numbers; accept "12.345", "12,345" or "12 345" (thousands separators).
+const typedNumber = (value) => String(value).replace(/[\s.,]/g, "");
+
 function Worksheet({ items, onAllCorrect }) {
+  const [rows, setRows] = useState(() => items.map((it) => ({ ...it, retry: false })));
   const [values, setValues] = useState(() => items.map(() => ""));
+  const [marks, setMarks] = useState(() => items.map(() => null)); // null | true | false, as of the last check
+  const [hints, setHints] = useState({}); // row index -> hint for its last wrong answer
   const [checked, setChecked] = useState(false);
+  const sent = useRef({}); // row index -> value last sent to the server (re-checking does not record it twice)
+  const pendingRetry = useRef({}); // row index -> similar sum to add once that row is fixed
+  const added = useRef(new Set()); // rows whose similar sum is already added
   const rewarded = useRef(false);
-  // Answers are whole numbers; accept "12.345", "12,345" or "12 345" (thousands separators).
+
   const ok = (i) => {
-    const typed = String(values[i]).replace(/[\s.,]/g, "");
-    return typed !== "" && Number(typed) === items[i].a;
+    const typed = typedNumber(values[i]);
+    return typed !== "" && Number(typed) === rows[i].a;
   };
-  const right = items.filter((_, i) => ok(i)).length;
 
   const check = () => {
+    const nextMarks = rows.map((_, i) => (typedNumber(values[i]) === "" ? null : ok(i)));
+    setMarks(nextMarks);
     setChecked(true);
-    if (right === items.length && !rewarded.current) {
+
+    // Fixed rows release the similar sum the server gave for their earlier mistake.
+    const extra = [];
+    let room = MAX_EXTRA_ROWS - rows.filter((r) => r.retry).length;
+    rows.forEach((_, i) => {
+      const retry = pendingRetry.current[i];
+      if (nextMarks[i] && retry && !added.current.has(i) && room > 0) {
+        added.current.add(i);
+        extra.push({ q: retry.q, a: retry.a, s: retry.s, retry: true, easier: retry.easier });
+        room -= 1;
+      }
+    });
+    if (extra.length) {
+      setRows((r) => [...r, ...extra]);
+      setValues((v) => [...v, ...extra.map(() => "")]);
+      setMarks((m) => [...m, ...extra.map(() => null)]);
+    }
+
+    const allRight = !extra.length && nextMarks.every((m) => m === true);
+    if (allRight && !rewarded.current) {
       rewarded.current = true;
       onAllCorrect?.();
     }
+
+    const toSend = rows
+      .map((row, i) => ({ i, q: row.q, given: values[i], source: row.retry ? "retry" : "worksheet" }))
+      .filter(({ i, given }) => typedNumber(given) !== "" && sent.current[i] !== given);
+    if (!toSend.length) return;
+    toSend.forEach(({ i, given }) => {
+      sent.current[i] = given;
+    });
+    checkWorksheet(toSend.map(({ q, given, source }) => ({ q, given, source })))
+      .then(({ data }) => {
+        const nextHints = {};
+        data.results.forEach((res, k) => {
+          const i = toSend[k].i;
+          nextHints[i] = res.error?.hint || null;
+          if (res.retry && !pendingRetry.current[i]) pendingRetry.current[i] = res.retry;
+        });
+        setHints((h) => ({ ...h, ...nextHints }));
+      })
+      .catch(() => {
+        // Offline / server error: the instant ✅/❌ above is enough; allow these answers to be sent again.
+        toSend.forEach(({ i }) => {
+          delete sent.current[i];
+        });
+      });
   };
+
+  const right = marks.filter((m) => m === true).length;
 
   return (
     <div className="kid-worksheet">
-      {items.map((it, i) => (
-        <div key={i} className="kid-ws-row">
-          <span className="kid-ws-q">
-            {i + 1}. {it.q} =
-          </span>
-          <input
-            className="kid-ws-input"
-            inputMode="numeric"
-            value={values[i]}
-            onChange={(e) => {
-              setChecked(false);
-              setValues((v) => v.map((x, j) => (j === i ? e.target.value : x)));
-            }}
-            aria-label={`Kết quả bài ${i + 1}`}
-          />
-          {checked && <span aria-hidden="true">{ok(i) ? "✅" : "❌"}</span>}
+      {rows.map((it, i) => (
+        <div key={i} className={`kid-ws-item${it.retry ? " kid-ws-item--retry" : ""}`}>
+          {it.retry && (
+            <span className="kid-ws-tag">🔁 Luyện thêm{it.easier ? " (bài dễ hơn một chút)" : ""}</span>
+          )}
+          <div className="kid-ws-row">
+            <span className="kid-ws-q">
+              {i + 1}. {it.q} =
+            </span>
+            <input
+              className="kid-ws-input"
+              inputMode="numeric"
+              value={values[i]}
+              onChange={(e) => {
+                const value = e.target.value;
+                setValues((v) => v.map((x, j) => (j === i ? value : x)));
+                setMarks((m) => m.map((x, j) => (j === i ? null : x)));
+                setHints((h) => ({ ...h, [i]: null }));
+              }}
+              aria-label={`Kết quả bài ${i + 1}`}
+            />
+            {marks[i] !== null && <span aria-hidden="true">{marks[i] ? "✅" : "❌"}</span>}
+          </div>
+          {marks[i] === false && hints[i] && (
+            <p className="kid-ws-hint" role="note">
+              💡 {hints[i]}
+            </p>
+          )}
         </div>
       ))}
       <button type="button" className="kid-btn kid-btn--answer" onClick={check}>
@@ -408,9 +481,9 @@ function Worksheet({ items, onAllCorrect }) {
       </button>
       {checked && (
         <p className="kid-ws-result" role="status">
-          {right === items.length
+          {right === rows.length
             ? "🎉 Giỏi quá, em làm đúng hết rồi!"
-            : `Em đúng ${right}/${items.length} bài. Sửa lại các bài ❌ rồi bấm kiểm tra tiếp nhé! 💪`}
+            : `Em đúng ${right}/${rows.length} bài. Đọc gợi ý 💡 rồi sửa các bài ❌, làm thêm bài 🔁 nhé! 💪`}
         </p>
       )}
     </div>
