@@ -7,7 +7,9 @@ and, for each one:
    with its skill in ``skill_attempts``;
 2. for a wrong answer, diagnoses the mistake (app/kids/mistakes.py) and returns a hint about the step to fix;
 3. returns a new sum of the same skill to practise again — or of the next easier skill when the learner's previous
-   answer on that skill was wrong too (two misses in a row: step back before moving on).
+   answer on that skill was wrong too (two misses in a row: step back before moving on);
+4. on that second miss in a row, also returns a worked example (app/kids/examples.py): another sum of the same
+   skill solved step by step, since the short hint was not enough.
 
 The web app still marks ✅/❌ instantly on its own; this call adds the hint and the extra sum, and when it fails
 the worksheet keeps working as before. Every missed sum also becomes a review card (thẻ ghi nhớ).
@@ -28,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.api.security.rate_limiter import limiter
+from app.kids import examples
 from app.kids import family as kid_family
 from app.kids import flashcards as fc
 from app.kids import grade_of
@@ -63,6 +66,11 @@ class RetryOut(BaseModel):
     easier: bool
 
 
+class ExampleOut(BaseModel):
+    q: str
+    steps: List[str]
+
+
 class ResultOut(BaseModel):
     q: str
     correct: bool
@@ -70,6 +78,7 @@ class ResultOut(BaseModel):
     skill_label: str
     error: Optional[ErrorOut] = None
     retry: Optional[RetryOut] = None
+    example: Optional[ExampleOut] = None
 
 
 class CheckResponse(BaseModel):
@@ -131,12 +140,15 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
         diagnosis = mistakes.diagnose(op, a, b, given)
         correct = diagnosis is None
 
-        retry = None
+        retry = example = None
         if not correct:
-            target = ws.easier_skill(skill) if last_wrong.get(skill) else skill
+            missed_before = bool(last_wrong.get(skill))
+            target = ws.easier_skill(skill) if missed_before else skill
             extra = ws.generate_for_skill(target, rng, avoid=shown)
             shown.add(extra["q"])
             retry = RetryOut(q=extra["q"], a=extra["a"], s=extra["s"], easier=target != skill)
+            if missed_before and diagnosis.code != "not_a_number":
+                example = _worked_example(skill, rng, shown)
 
         if given is not None:   # an unreadable entry is not an attempt
             db.add(SkillAttempt(
@@ -150,12 +162,22 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
         results.append(ResultOut(
             q=q, correct=correct, skill=skill, skill_label=ws.skill_label(skill),
             error=None if correct else ErrorOut(code=diagnosis.code, hint=diagnosis.hint),
-            retry=retry,
+            retry=retry, example=example,
         ))
     await db.commit()
     if missed:
         await _cards_from_mistakes(db, learner.id, missed)
     return CheckResponse(results=results)
+
+
+def _worked_example(skill: str, rng: random.Random, shown: set) -> Optional[ExampleOut]:
+    """Another sum of ``skill`` (never one on the sheet) solved step by step; None when the skill is not covered."""
+    sample = ws.generate_for_skill(skill, rng, avoid=shown)
+    steps = examples.worked_example(*ws.parse_sum(sample["q"]))
+    if steps is None:
+        return None
+    shown.add(sample["q"])
+    return ExampleOut(q=sample["q"], steps=steps)
 
 
 async def _cards_from_mistakes(db: AsyncSession, user_id: uuid.UUID, missed: Dict[str, tuple]) -> None:

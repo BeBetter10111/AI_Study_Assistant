@@ -20,6 +20,7 @@ from app.core import conversation_store
 from app.core.concurrency import LLM_BUSY, USER_BUSY, gate, llm_slot, too_busy, user_request
 from app.core.llm_engine import llm_engine
 from app.core.streaming import HEARTBEAT, SSE_KEEPALIVE, Done, aiter_blocking, run_with_heartbeat
+from app.kids import adaptive as kid_adaptive
 from app.kids import family as kid_family
 from app.kids import homework as kid_homework
 from app.kids import library as kid_library
@@ -532,10 +533,12 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
                 intent="safety", answer=flagged.reply, citations=[], standalone_query=question,
                 latency_ms=(time.perf_counter() - start_time) * 1000,
             )
-        # "Cho em 5 bài tính cộng": a generated worksheet the learner fills in (app/kids/worksheet.py).
-        if kid_worksheet.is_request(question):
+        # "Cho em 5 bài tính cộng": a generated worksheet the learner fills in (app/kids/worksheet.py), adapted to
+        # the learner's weak and mastered skills (app/kids/adaptive.py).
+        if kid_adaptive.wants_worksheet(question):
             return QueryResponse(
-                intent=kid_worksheet.INTENT, answer=kid_worksheet.reply(question, grade), citations=[],
+                intent=kid_worksheet.INTENT, answer=await kid_adaptive.reply(question, grade, current_user.id),
+                citations=[],
                 standalone_query=question, latency_ms=(time.perf_counter() - start_time) * 1000,
             )
         # Homework: coach with graded hints instead of doing the exercise (app/kids/homework.py).
@@ -821,8 +824,9 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 await conversation_store.append_message(
                     conversation_id, owner_id, "user", question, title_from=question
                 )
-            if grade is not None and kid_worksheet.is_request(question):
-                yield await finish(kid_worksheet.INTENT, kid_worksheet.reply(question, grade), [], question)
+            if grade is not None and kid_adaptive.wants_worksheet(question):
+                answer = await kid_adaptive.reply(question, grade, owner_id)
+                yield await finish(kid_worksheet.INTENT, answer, [], question)
                 return
             # Child mode homework: graded hints instead of doing the exercise (app/kids/homework.py).
             turn = (kid_homework.plan_turn(question, history, settings.kid_homework_hints)
@@ -905,6 +909,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                     shared_owner=kid_library.CACHE_OWNER if library_scope is not None else None,
                 )
             hit = await cache_session.lookup() if cache_session else None
+            if hit is not None and grade is not None and kid_prompts.is_not_found(hit.payload.get("answer", "")):
+                hit = None   # an old "not in the books" reply: answer again (falls back to general knowledge)
             if hit is not None:
                 cached = hit.payload
                 yield running("cache", "Looking for a similar question I already answered")
@@ -1059,7 +1065,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
 
             # Only complete, grounded answers are cached. An abstention ("the context does not mention…")
             # is not cached: otherwise one mis-routed question keeps serving the same non-answer.
-            if cache_session is not None and verification.get("confidence_label") != "abstain":
+            if (cache_session is not None and verification.get("confidence_label") != "abstain"
+                    and not kid_prompts.is_not_found(answer)):
                 await cache_session.store({
                     "answer": answer,
                     "citations": [c.model_dump() for c in citations],

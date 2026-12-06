@@ -400,9 +400,12 @@ const WS_RE = /<!--ws:(\[.*?\])-->/s;
 // A generated worksheet: the sums come with their answers, so the boxes are checked right here, instantly.
 // Each check is also sent to the server (checkWorksheet), which records it per skill and answers every mistake with
 // a hint about the step to fix and a similar sum. Once a wrong sum is fixed, that similar sum is added below as
-// "Luyện thêm", so the learner shows they got it and did not just copy the fix. If the server cannot be reached the
-// worksheet works exactly as before, just without hints.
+// "Luyện thêm", so the learner shows they got it and did not just copy the fix. After a second miss in a row on the
+// same skill the server also sends a worked example (another sum solved step by step). Sums the server picked from
+// the learner's history are tagged: "t": "weak" (a skill they often get wrong), "t": "up" (a step up after mastery).
+// If the server cannot be reached the worksheet works exactly as before, just without hints.
 const MAX_EXTRA_ROWS = 5;
+const ITEM_TAGS = { weak: "🎯 Ôn phần em hay sai", up: "🚀 Thử thách" };
 
 // Answers are whole numbers; accept "12.345", "12,345" or "12 345" (thousands separators).
 const typedNumber = (value) => String(value).replace(/[\s.,]/g, "");
@@ -412,6 +415,7 @@ function Worksheet({ items, onAllCorrect }) {
   const [values, setValues] = useState(() => items.map(() => ""));
   const [marks, setMarks] = useState(() => items.map(() => null)); // null | true | false, as of the last check
   const [hints, setHints] = useState({}); // row index -> hint for its last wrong answer
+  const [examples, setExamples] = useState({}); // row index -> worked example { q, steps } after a repeated miss
   const [checked, setChecked] = useState(false);
   const sent = useRef({}); // row index -> value last sent to the server (re-checking does not record it twice)
   const pendingRetry = useRef({}); // row index -> similar sum to add once that row is fixed
@@ -461,12 +465,15 @@ function Worksheet({ items, onAllCorrect }) {
     checkWorksheet(toSend.map(({ q, given, source }) => ({ q, given, source })))
       .then(({ data }) => {
         const nextHints = {};
+        const nextExamples = {};
         data.results.forEach((res, k) => {
           const i = toSend[k].i;
           nextHints[i] = res.error?.hint || null;
+          nextExamples[i] = res.example || null;
           if (res.retry && !pendingRetry.current[i]) pendingRetry.current[i] = res.retry;
         });
         setHints((h) => ({ ...h, ...nextHints }));
+        setExamples((e) => ({ ...e, ...nextExamples }));
       })
       .catch(() => {
         // Offline / server error: the instant ✅/❌ above is enough; allow these answers to be sent again.
@@ -485,6 +492,9 @@ function Worksheet({ items, onAllCorrect }) {
           {it.retry && (
             <span className="kid-ws-tag">🔁 Luyện thêm{it.easier ? " (bài dễ hơn một chút)" : ""}</span>
           )}
+          {!it.retry && ITEM_TAGS[it.t] && (
+            <span className={`kid-ws-tag kid-ws-tag--${it.t}`}>{ITEM_TAGS[it.t]}</span>
+          )}
           <div className="kid-ws-row">
             <span className="kid-ws-q">
               {i + 1}. {it.q} =
@@ -498,6 +508,7 @@ function Worksheet({ items, onAllCorrect }) {
                 setValues((v) => v.map((x, j) => (j === i ? value : x)));
                 setMarks((m) => m.map((x, j) => (j === i ? null : x)));
                 setHints((h) => ({ ...h, [i]: null }));
+                setExamples((e) => ({ ...e, [i]: null }));
               }}
               aria-label={`Kết quả bài ${i + 1}`}
             />
@@ -507,6 +518,17 @@ function Worksheet({ items, onAllCorrect }) {
             <p className="kid-ws-hint" role="note">
               💡 {hints[i]}
             </p>
+          )}
+          {marks[i] === false && examples[i] && (
+            <div className="kid-ws-example" role="note">
+              <p className="kid-ws-example-title">📖 Xem cách làm bài giống vậy: {examples[i].q}</p>
+              <ol>
+                {examples[i].steps.map((step, k) => (
+                  <li key={k}>{step}</li>
+                ))}
+              </ol>
+              <p className="kid-ws-example-tip">Giờ em làm lại bài của mình theo từng bước như trên nhé!</p>
+            </div>
           )}
         </div>
       ))}

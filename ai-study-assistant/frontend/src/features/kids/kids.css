@@ -1613,6 +1613,35 @@
   font-weight: 700;
   color: var(--k-purple);
 }
+.kid-ws-tag--weak {
+  color: var(--k-primary-dark);
+}
+.kid-ws-tag--up {
+  color: var(--k-blue);
+}
+.kid-ws-example {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--k-blue-bg);
+  color: var(--k-ink);
+  font-size: 0.95rem;
+}
+.kid-ws-example ol {
+  margin: 4px 0;
+  padding-left: 22px;
+}
+.kid-ws-example li {
+  margin: 2px 0;
+}
+.kid-ws-example-title,
+.kid-ws-example-tip {
+  margin: 0;
+  font-weight: 700;
+}
+.kid-ws-example-tip {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
 .kid-ws-hint {
   margin: 0;
   padding: 6px 10px;

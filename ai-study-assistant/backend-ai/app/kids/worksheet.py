@@ -261,6 +261,35 @@ def easier_skill(skill: str) -> str:
     return f"{op}_{flag}_{_BUCKETS[_BUCKETS.index(bucket) - 1]}"
 
 
+# Hardest skill a grade has been taught (CT 2018), used to cap "step up" after a skill is mastered.
+_MAX_BUCKET = {1: "100", 2: "1000", 3: "10000"}            # cộng / trừ; lớp 4+ -> "big"
+_MAX_MULDIV = {1: "table", 2: "table", 3: "1digit"}        # nhân / chia; lớp 4+ -> "2digit"
+_MULDIV_STEPS = ("table", "1digit", "2digit")
+
+
+def harder_skill(skill: str, grade: int) -> Optional[str]:
+    """The next harder step of the same operation that ``grade`` has been taught, or None at the top.
+
+    add_10 -> add_nocarry_20 -> add_carry_20 -> add_carry_100 -> ... (likewise sub with borrow);
+    mul_table -> mul_1digit -> mul_2digit (likewise div). Lớp 1 learns no carrying, so it stays on ``nocarry``.
+    """
+    op = skill.split("_")[0]
+    if op in ("mul", "div"):
+        level = skill.split("_")[1]
+        top = _MULDIV_STEPS.index(_MAX_MULDIV.get(grade, "2digit"))
+        nxt = _MULDIV_STEPS.index(level) + 1
+        return f"{op}_{_MULDIV_STEPS[nxt]}" if nxt <= top else None
+    top = _BUCKETS.index(_MAX_BUCKET.get(grade, "big"))
+    flag_on = "carry" if op == "add" else "borrow"
+    if skill in ("add_10", "sub_10"):
+        return f"{op}_no{flag_on}_20"
+    _, flag, bucket = skill.split("_")
+    if flag != flag_on and grade >= 2:                  # same numbers, now with carrying / borrowing
+        return f"{op}_{flag_on}_{bucket}"
+    i = _BUCKETS.index(bucket) + 1
+    return f"{op}_{flag}_{_BUCKETS[i]}" if i <= top else None
+
+
 def parse_sum(q: str) -> Optional[tuple]:
     """``"27 + 15"`` -> ("add", 27, 15); None unless it is a sum this module could have generated."""
     m = _SUM_RE.match(q or "")
@@ -358,14 +387,23 @@ def generate(question: str, grade: int, rng: Optional[random.Random] = None) -> 
     return items
 
 
-def reply(question: str, grade: int) -> str:
-    rng = random.Random()
-    _, _, early = _ops_for(question, grade)
-    items = generate(question, grade, rng)
+def early_ops(question: str, grade: int) -> List[str]:
+    """Operations asked for that ``grade`` has not been taught yet (they get the easiest sums and a note)."""
+    return _ops_for(question, grade)[2]
+
+
+def render(items: List[Dict], early: Iterable[str] = (), notes: Iterable[str] = ()) -> str:
+    """The chat reply for a worksheet: readable lines plus the machine-readable ``<!--ws:...-->`` payload."""
+    early = list(early)
     lines = ["📝 Mình có %d bài cho bạn! Bạn điền kết quả vào ô rồi bấm \"Kiểm tra\" nhé." % len(items)]
     if early:
         names = " và ".join("phép " + _NAME[op] for op in early)
         lines.append(f"(Lớp {_FIRST_GRADE[early[0]]} mới học {names} — mình cho bài dễ thôi, bạn cố lên nhé! 💪)")
+    lines += list(notes)
     lines += [f"{i}. {it['q']} = ?" for i, it in enumerate(items, 1)]
     payload = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
     return "\n".join(lines) + f"\n<!--ws:{payload}-->"
+
+
+def reply(question: str, grade: int) -> str:
+    return render(generate(question, grade, random.Random()), early_ops(question, grade))
