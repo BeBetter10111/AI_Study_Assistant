@@ -2061,3 +2061,21 @@
     font-size: 1.5rem;
   }
 }
+.kid-sp-ask {
+  margin: 0;
+  text-align: center;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--k-ink);
+}
+.kid-sp-mark {
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--k-yellow-bg);
+  color: var(--k-primary-dark);
+}
+.kid-sp-option.is-long {
+  min-width: 0;
+  padding: 12px 18px;
+  font-size: 1.2rem;
+}

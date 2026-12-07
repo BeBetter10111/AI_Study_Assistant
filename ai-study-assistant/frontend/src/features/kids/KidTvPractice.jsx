@@ -1,52 +1,86 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
-import { finishSpelling, getErrorMessage, listSpellingTopics, startSpelling } from "../../services/api";
+import { finishTvPractice, getErrorMessage, listTvTopics, startTvPractice } from "../../services/api";
 import { KidMascot } from "./KidScenery";
 
-// Chính tả (Tiếng Việt): a short session on the spellings pupils mix up (c / k, ch / tr, s / x, dấu hỏi / ngã…,
-// app/kids/spelling.py). Each item is a phrase with one gap and two or three choices. A right choice fills the gap
-// and moves on; a wrong one shows the word written correctly and the rule (or mẹo), and waits for "Tiếp" so the
-// child reads it. At the end the answers go to the server, which re-checks them and keeps them: missed words come
-// back first in the next session, and the parent's report shows each topic.
+// Tiếng Việt practice by choosing (app/kids/tv_practice.py): chính tả (c / k, ch / tr, dấu hỏi / ngã…) and luyện từ
+// và câu (từ chỉ sự vật / hoạt động / đặc điểm, kiểu câu, dấu câu, từ trái nghĩa…). Each item is a short text with
+// a gap to fill ("con _âu"), a *marked* word to judge, or a whole sentence, and two to four choices. A right choice
+// moves on; a wrong one shows the right answer and the rule (or mẹo) and waits for "Tiếp" so the child reads it.
+// At the end the answers go to the server, which re-checks and keeps them: missed items come back first next time,
+// and the parent's report shows each topic.
 
 const RIGHT_PAUSE_MS = 700;
 const GAP = "_";
 
+const TV_BANKS = {
+  spelling: {
+    emoji: "✍️",
+    intro:
+      "Mình cùng luyện viết đúng chính tả nhé! ✍️ Em chọn chữ đúng để điền vào chỗ trống. Từ nào em viết sai, lần sau mình sẽ hỏi lại.",
+    missedTitle: "📝 Em nhớ viết đúng các từ này nhé",
+    unit: "từ",
+  },
+  words: {
+    emoji: "📖",
+    intro:
+      "Mình cùng luyện từ và câu nhé! 📖 Em đọc kĩ câu rồi chọn đáp án đúng. Câu nào em làm sai, lần sau mình sẽ hỏi lại.",
+    missedTitle: "📝 Em xem lại các câu này nhé",
+    unit: "câu",
+  },
+};
+
+// "Chú *mèo* nằm" → Chú <b>mèo</b> nằm
+function Marked({ text }) {
+  return text.split("*").map((part, i) => (i % 2 ? <b key={i} className="kid-sp-mark">{part}</b> : part));
+}
+
 function Phrase({ text, fill, state }) {
+  if (!text.includes(GAP)) {
+    return (
+      <p className="kid-sp-phrase">
+        <Marked text={text} />
+      </p>
+    );
+  }
   const [before, after] = text.split(GAP);
   return (
     <p className="kid-sp-phrase">
-      {before}
+      <Marked text={before} />
       <span className={`kid-sp-gap${state ? ` is-${state}` : ""}`}>{fill || "?"}</span>
-      {after}
+      <Marked text={after} />
     </p>
   );
 }
 
-export default function KidSpelling({ onStar }) {
+const rightText = (item) =>
+  item.text.includes(GAP) ? item.text.replace(GAP, item.answer).replaceAll("*", "") : item.answer;
+
+export default function KidTvPractice({ bank, onStar }) {
+  const config = TV_BANKS[bank];
   const [topics, setTopics] = useState(null);
   const [error, setError] = useState("");
   const [session, setSession] = useState(null); // {topic, title, items}
   const [result, setResult] = useState(null);
 
   const loadTopics = useCallback(() => {
-    listSpellingTopics()
+    listTvTopics(bank)
       .then(({ data }) => setTopics(data))
-      .catch((err) => setError(getErrorMessage(err, "Chưa tải được bài chính tả.")));
-  }, []);
+      .catch((err) => setError(getErrorMessage(err, "Chưa tải được bài luyện.")));
+  }, [bank]);
   useEffect(loadTopics, [loadTopics]);
 
   const start = (topic) => {
     setError("");
     setResult(null);
-    startSpelling(topic)
+    startTvPractice(bank, topic)
       .then(({ data }) => setSession(data))
       .catch((err) => setError(getErrorMessage(err, "Chưa bắt đầu được, em thử lại nhé.")));
   };
 
   const finish = (answers) => {
     const topic = session.topic;
-    finishSpelling(answers)
+    finishTvPractice(bank, answers)
       .then(({ data }) => {
         setResult({ ...data, topic });
         if (data.star) {
@@ -59,7 +93,7 @@ export default function KidSpelling({ onStar }) {
       .finally(() => setSession(null));
   };
 
-  if (session) return <Session session={session} onDone={finish} onQuit={() => setSession(null)} />;
+  if (session) return <Session session={session} config={config} onDone={finish} onQuit={() => setSession(null)} />;
 
   return (
     <div className="kid-drill">
@@ -69,17 +103,21 @@ export default function KidSpelling({ onStar }) {
         </p>
       )}
       {result ? (
-        <Result result={result} onAgain={() => start(result.topic)} onPick={() => setResult(null)} />
+        <Result
+          result={result}
+          config={config}
+          onAgain={() => start(result.topic)}
+          onPick={() => setResult(null)}
+        />
       ) : (
         <div className="kid-review-empty">
           <KidMascot size="md" mood="happy" />
           <p className="kid-bubble">
-            Mình cùng luyện viết đúng chính tả nhé! ✍️ Em chọn chữ đúng để điền vào chỗ trống. Từ nào em viết sai, lần
-            sau mình sẽ hỏi lại.
+            {topics && topics.length === 0 ? "Phần này em sẽ học từ lớp 2. Em luyện Chính tả trước nhé! ✍️" : config.intro}
           </p>
         </div>
       )}
-      {!result && topics && (
+      {!result && topics && topics.length > 0 && (
         <>
           <button type="button" className="kid-btn kid-btn--answer kid-sp-mix" onClick={() => start(null)}>
             🎲 Trộn các bài (nên chọn)
@@ -106,7 +144,7 @@ export default function KidSpelling({ onStar }) {
   );
 }
 
-function Session({ session, onDone, onQuit }) {
+function Session({ session, config, onDone, onQuit }) {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState([]);
   const [picked, setPicked] = useState(null); // the choice for the current item, once made
@@ -114,6 +152,7 @@ function Session({ session, onDone, onQuit }) {
   useEffect(() => () => clearTimeout(timer.current), []); // leaving mid-pause must not finish the session
   const item = session.items[index];
   const last = index === session.items.length - 1;
+  const longOptions = item.options.some((o) => o.length > 4);
 
   const next = useCallback(
     (all) => {
@@ -133,10 +172,13 @@ function Session({ session, onDone, onQuit }) {
   };
 
   const wrong = picked !== null && picked !== item.answer;
+  const hasGap = item.text.includes(GAP);
   return (
     <div className="kid-drill kid-drill--live">
       <div className="kid-drill-top">
-        <span className="kid-drill-title">✍️ {session.title}</span>
+        <span className="kid-drill-title">
+          {config.emoji} {session.title}
+        </span>
         <span>
           Câu {index + 1}/{session.items.length}
         </span>
@@ -144,6 +186,7 @@ function Session({ session, onDone, onQuit }) {
       <div className="kid-drill-bar" aria-hidden="true">
         <span style={{ width: `${(index / session.items.length) * 100}%` }} />
       </div>
+      {item.ask && <p className="kid-sp-ask">{item.ask}</p>}
       <div className={`kid-drill-card kid-sp-card${wrong ? " is-wrong" : ""}`}>
         <Phrase
           text={item.text}
@@ -152,9 +195,14 @@ function Session({ session, onDone, onQuit }) {
         />
       </div>
       {picked === null ? (
-        <div className="kid-sp-options" role="group" aria-label="Chọn chữ đúng">
+        <div className="kid-sp-options" role="group" aria-label="Chọn đáp án đúng">
           {item.options.map((o) => (
-            <button key={o} type="button" className="kid-sp-option" onClick={() => choose(o)}>
+            <button
+              key={o}
+              type="button"
+              className={`kid-sp-option${longOptions ? " is-long" : ""}`}
+              onClick={() => choose(o)}
+            >
               {o}
             </button>
           ))}
@@ -162,7 +210,7 @@ function Session({ session, onDone, onQuit }) {
       ) : wrong ? (
         <div className="kid-sp-feedback" role="status">
           <p>
-            Em chọn <s>{picked}</s>. Viết đúng là: <b>{item.text.replace(GAP, item.answer)}</b>
+            Em chọn <s>{picked}</s>. {hasGap ? "Viết đúng là" : "Đáp án đúng là"}: <b>{rightText(item)}</b>
           </p>
           <p className="kid-sp-rule">💡 {item.rule}</p>
           <button type="button" className="kid-btn kid-btn--answer" onClick={() => next(answers)} autoFocus>
@@ -171,7 +219,7 @@ function Session({ session, onDone, onQuit }) {
         </div>
       ) : (
         <p className="kid-sp-feedback is-right" role="status">
-          🎉 Đúng rồi!
+          🎉 Đúng rồi!{hasGap ? "" : ` Đó là: ${item.answer}.`}
         </p>
       )}
       <div className="kid-drill-actions">
@@ -183,7 +231,7 @@ function Session({ session, onDone, onQuit }) {
   );
 }
 
-function Result({ result, onAgain, onPick }) {
+function Result({ result, config, onAgain, onPick }) {
   const rules = [...new Map(result.missed.map((m) => [m.rule, m])).values()];
   return (
     <div className="kid-drill-result">
@@ -192,11 +240,11 @@ function Result({ result, onAgain, onPick }) {
         <p className="kid-bubble">{result.message}</p>
       </div>
       <p className="kid-drill-big">
-        <b>{result.correct}</b> / {result.total} từ đúng
+        <b>{result.correct}</b> / {result.total} {config.unit} đúng
       </p>
       {result.missed.length > 0 && (
         <section className="kid-drill-list">
-          <h3>📝 Em nhớ viết đúng các từ này nhé</h3>
+          <h3>{config.missedTitle}</h3>
           <p>
             {result.missed.map((m) => (
               <span key={m.id} className="kid-drill-chip">
@@ -209,7 +257,7 @@ function Result({ result, onAgain, onPick }) {
               💡 {m.rule}
             </p>
           ))}
-          <p className="kid-muted">🔁 Lần sau mình sẽ hỏi lại các từ này.</p>
+          <p className="kid-muted">🔁 Lần sau mình sẽ hỏi lại các {config.unit} này.</p>
         </section>
       )}
       <div className="kid-drill-actions">

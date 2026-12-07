@@ -498,18 +498,18 @@ const TREND = {
   new: { icon: "", text: "", cls: "" },
 };
 
-// Skills from worksheets, review cards, nhẩm nhanh and chính tả (app/kids/skill_report.py): what the child does well,
+// Skills from worksheets, review cards, nhẩm nhanh and Tiếng Việt (app/kids/skill_report.py): what the child does well,
 // which mistake keeps coming back, and a tip a parent can use at home.
 function SkillsSection({ skills }) {
   if (!skills) return null;
   const { cards } = skills;
   return (
     <section className="card card-pad">
-      <h2 className="card-title">Kỹ năng toán và chính tả</h2>
+      <h2 className="card-title">Kỹ năng toán và tiếng Việt</h2>
       <p className="card-sub">
         {skills.answered > 0
           ? `7 ngày qua: con làm ${skills.answered} bài, đúng ${skills.correct} bài.`
-          : "7 ngày qua con chưa làm bài tính hay bài chính tả nào."}
+          : "7 ngày qua con chưa làm bài toán hay bài tiếng Việt nào."}
         {cards.total > 0 &&
           ` Thẻ ghi nhớ: đã thuộc ${cards.mastered}/${cards.total} thẻ, ôn ${cards.reviewed} lượt, hôm nay cần ôn ${cards.due_today} thẻ.`}
       </p>

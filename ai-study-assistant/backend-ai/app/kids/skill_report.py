@@ -1,7 +1,7 @@
 """Skill report for parents: which skills the child has, which mistakes keep coming back, what improved.
 
 Built from ``skill_attempts`` (worksheet answers, practise-again sums, review cards, nhẩm nhanh, and chính tả — the
-``tv_*`` skills of app/kids/spelling.py) over the report window and
+``tv_*`` skills of app/kids/spelling.py, luyện từ và câu — of app/kids/grammar.py) over the report window and
 the window before it (for the trend), plus the child's review cards. Pure functions over aggregated rows, so the
 wording and thresholds are tested directly; the endpoint (app/api/endpoints/family.py) only runs the queries.
 
@@ -19,7 +19,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from app.kids import spelling
+from app.kids import grammar, spelling
 from app.kids import worksheet as ws
 
 STRONG_MIN, STRONG_ACC = 5, 90
@@ -60,6 +60,8 @@ TIPS = {
                       "“nhiều hơn”, “mỗi”, “chia đều”, rồi vẽ sơ đồ hoặc dùng đồ vật thật để con thấy phép tính.",
 }
 
+_TV_TOPICS = {**spelling.TOPICS, **grammar.TOPICS}   # Tiếng Việt skills: label, mistake, tip per topic
+
 _OP_WORD = {"add": "cộng", "sub": "trừ", "mul": "nhân", "div": "chia"}
 
 
@@ -96,12 +98,12 @@ class SkillReport:
 
 
 def skill_label(skill: str) -> str:
-    return spelling.TOPICS[skill].label if spelling.is_skill(skill) else ws.skill_label(skill)
+    return _TV_TOPICS[skill].label if skill in _TV_TOPICS else ws.skill_label(skill)
 
 
 def mistake_label(code: str, skill: str) -> str:
-    if spelling.is_skill(skill):
-        return f"viết sai {spelling.TOPICS[skill].label[len('Chính tả: '):]}"
+    if skill in _TV_TOPICS:
+        return _TV_TOPICS[skill].mistake
     op = _OP_WORD.get(skill.split("_")[0], "tính")
     return MISTAKE_LABELS.get(code, MISTAKE_LABELS["unknown"]).format(op=op)
 
@@ -145,7 +147,7 @@ def build(rows: Iterable[Tuple[str, bool, Optional[str], bool, int]]) -> SkillRe
         top = None
         if t.mistakes:
             code, count = t.mistakes.most_common(1)[0]
-            tip = spelling.TOPICS[skill].parent_tip if spelling.is_skill(skill) else TIPS.get(code)
+            tip = _TV_TOPICS[skill].parent_tip if skill in _TV_TOPICS else TIPS.get(code)
             top = {"code": code, "label": mistake_label(code, skill), "count": count, "tip": tip}
         lines.append(SkillLine(
             skill=skill, label=skill_label(skill), answered=t.answered, correct=t.correct, accuracy=t.accuracy,
@@ -165,7 +167,7 @@ def build(rows: Iterable[Tuple[str, bool, Optional[str], bool, int]]) -> SkillRe
 
 def _highlights(lines: List[SkillLine]) -> List[str]:
     if not lines:
-        return ["Trong thời gian này con chưa làm bài tính hay bài chính tả nào."]
+        return ["Trong thời gian này con chưa làm bài toán hay bài tiếng Việt nào."]
     out: List[str] = []
     for s in [s for s in lines if s.status == "weak"][:2]:
         label = s.label[0].lower() + s.label[1:]
