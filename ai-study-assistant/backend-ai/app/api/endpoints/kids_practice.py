@@ -38,12 +38,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.api.security.rate_limiter import limiter
-from app.kids import drill
-from app.kids import examples
+from app.kids import drill, examples, grade_of, mistakes
 from app.kids import family as kid_family
 from app.kids import flashcards as fc
-from app.kids import grade_of
-from app.kids import mistakes
 from app.kids import word_problems as wp
 from app.kids import worksheet as ws
 from app.models.models import DrillRun, Flashcard, SkillAttempt, User

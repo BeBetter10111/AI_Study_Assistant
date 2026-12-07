@@ -24,8 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
-from app.kids import grade_of
-from app.kids import grammar, reading, spelling
+from app.kids import grade_of, grammar, reading, spelling
 from app.kids import tv_practice as tv
 from app.models.models import SkillAttempt, User
 

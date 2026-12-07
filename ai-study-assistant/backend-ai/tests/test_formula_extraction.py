@@ -1,7 +1,6 @@
 """STEM formula extraction: math-page detection, backend selection, fail-open behaviour."""
 from app.rag import formula_extraction as fx
 
-
 PROSE = [("TimesNewRoman", "Hệ điều hành là phần mềm quản lý tài nguyên phần cứng và cung cấp dịch vụ.")]
 MATH = [("CMMI10", "x"), ("CMSY10", "∑"), ("CMR10", "="), ("MathematicalPi", "∫")]
 

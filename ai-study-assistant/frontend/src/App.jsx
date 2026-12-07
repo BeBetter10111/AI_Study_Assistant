@@ -43,6 +43,7 @@ import { isPrimaryGrade } from "./features/kids/stars";
 const UPLOAD_CONCURRENCY = 3;
 const ALLOWED_EXT = /\.(pdf|docx|pptx|md)$/i;
 const DONE_STATUSES = ["embedded", "failed"];
+const EMPTY_LIBRARY = [];
 
 // Screens available after login. Store the route in the URL hash (#/profile, #/practice/<slug>) so reloads stay
 // on the same screen.
@@ -131,7 +132,7 @@ export default function App() {
   const [kidOverride, setKidOverride] = useState(false);
   const [documentId, setDocumentId] = useState(null);
   const [uploads, setUploads] = useState([]);
-  const [library, setLibrary] = useState([]); // textbooks of the learner's grade (shared library)
+  const [loadedLibrary, setLoadedLibrary] = useState(null);
   const [quizTopic, setQuizTopic] = useState(""); // weak topic sent from exam mode to the quiz screen
 
   useEffect(() => {
@@ -226,7 +227,7 @@ export default function App() {
     setProfileChecked(false);
     setDocumentId(null);
     setUploads([]);
-    setLibrary([]);
+    setLoadedLibrary(null);
     setConversations([]);
     setConversationId(null);
     setInitialMessages([]);
@@ -340,23 +341,22 @@ export default function App() {
   // the grade or series changes in the profile.
   const learnerGrade = profile?.grade_level ?? null;
   const learnerSeries = profile?.textbook_series ?? null;
+  const libraryScope = userEmail && learnerGrade ? JSON.stringify([userEmail, learnerGrade, learnerSeries]) : null;
+  const library = loadedLibrary?.scope === libraryScope ? loadedLibrary.books : EMPTY_LIBRARY;
   useEffect(() => {
-    if (!userEmail || !learnerGrade) {
-      setLibrary([]);
-      return undefined;
-    }
+    if (!libraryScope) return undefined;
     let cancelled = false;
     listLibrary()
       .then((res) => {
-        if (!cancelled) setLibrary(res.data);
+        if (!cancelled) setLoadedLibrary({ scope: libraryScope, books: res.data });
       })
       .catch(() => {
-        /* The library is optional: keep the current list. */
+        /* The library is optional. */
       });
     return () => {
       cancelled = true;
     };
-  }, [userEmail, learnerGrade, learnerSeries]);
+  }, [libraryScope]);
 
   // A selected textbook that is no longer visible (grade/series changed) must not stay as the chat scope.
   useEffect(() => {

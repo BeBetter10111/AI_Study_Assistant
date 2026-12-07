@@ -111,7 +111,7 @@ def _enrich_with_kg_and_tools(
     system_prompt: str,
     user_prompt: str,
     standalone_query: str,
-    owner_id: str,
+    user: User,
     document_id: Optional[str],
     route: RouteDecision,
 ) -> tuple[str, str]:
@@ -120,7 +120,8 @@ def _enrich_with_kg_and_tools(
     if route.tool_context:
         extras.append(route.tool_context)
     facts = knowledge_graph.facts_for_query(
-        standalone_query, owner_id=owner_id, document_id=document_id,
+        standalone_query, owner_id=str(user.id), document_id=document_id,
+        document_scope=kid_library.readable_document_clause(user),
     )
     block = knowledge_graph.format_facts_block(facts)
     if block:
@@ -147,6 +148,7 @@ def _verification_fields(answer: str, hits: List[Dict[str, Any]]) -> Dict[str, A
 def _search_hits(
     standalone_query: str, top_k: int, document_id: Optional[str], owner_id: Any,
     library_scope: Optional[kid_library.LibraryScope] = None,
+    managed_library_owner: Optional[str] = None,
 ):
     """Hybrid search + query expansion, then complete retrieved legal articles with sibling clauses.
 
@@ -159,9 +161,12 @@ def _search_hits(
         owner_id=owner_id,
         expansion_terms=_retrieval_extras(standalone_query),
         library=library_scope,
+        managed_library_owner=managed_library_owner,
     )
     if hits:
-        hits = vector_store.expand_legal_articles(hits, owner_id=owner_id)
+        hits = vector_store.expand_legal_articles(
+            hits, owner_id=owner_id, library=library_scope, managed_library_owner=managed_library_owner,
+        )
     return hits
 
 
@@ -404,6 +409,7 @@ def _kid_general_answer(question: str, grade: int, owner_id: str) -> str:
 def _homework_reply(
     turn: kid_homework.Turn, grade: int, owner_id: str, document_id: Optional[str],
     library_scope: Optional[kid_library.LibraryScope], search_owners: Optional[List[str]] = None,
+    managed_library_owner: Optional[str] = None,
 ) -> tuple[str, str, List[Dict[str, Any]]]:
     """Coach a school learner through an exercise (blocking: run in a thread, inside the LLM slot).
 
@@ -441,7 +447,9 @@ def _homework_reply(
     hits: List[Dict[str, Any]] = []
     if turn.attempt is None and turn.kind != "math":
         try:
-            hits = _search_hits(turn.problem, 2, document_id, search_owners or owner_id, library_scope)
+            hits = _search_hits(
+                turn.problem, 2, document_id, search_owners or owner_id, library_scope, managed_library_owner,
+            )
         except Exception:  # noqa: BLE001 - hints do not need the textbook to work
             hits = []
     system = kid_homework.system_prompt(turn, grade, _UNTRUSTED_CONTEXT_RULE, attempt_feedback=feedback)
@@ -517,6 +525,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
     search_owners = await kid_family.search_owner_ids(current_user)   # own + family documents
     grade = kids.grade_of(current_user)
     library_scope = kid_library.scope_for(current_user)   # shared textbooks of the learner's grade
+    managed_library_owner = kid_library.managed_library_owner(current_user)
 
     # Child mode: screen the question before it is routed, retrieved or sent to the LLM.
     if grade is not None:
@@ -548,6 +557,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
             with llm_slot():
                 intent, answer, hits = await run_in_threadpool(
                     _homework_reply, turn, grade, owner_id, payload.document_id, library_scope, search_owners,
+                    managed_library_owner,
                 )
             return QueryResponse(
                 intent=intent, answer=answer, citations=_build_citations(hits), standalone_query=turn.problem,
@@ -606,6 +616,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
     #    and /health, would stall while the query runs).
     hits = await run_in_threadpool(
         _search_hits, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
+        managed_library_owner,
     )
 
     if not hits:
@@ -642,7 +653,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
     rag_intent = _chat_intent(route)
     system_prompt, user_prompt = _build_prompts(rag_intent, hits, standalone_query, grade=grade)
     system_prompt, user_prompt = _enrich_with_kg_and_tools(
-        system_prompt, user_prompt, standalone_query, owner_id, payload.document_id, route,
+        system_prompt, user_prompt, standalone_query, current_user, payload.document_id, route,
     )
 
     with llm_slot():  # No slot available => 429 "busy" instead of an unbounded queue.
@@ -729,6 +740,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
     search_owners = await kid_family.search_owner_ids(current_user)   # own + family documents
     grade = kids.grade_of(current_user)   # None = adult; set = child mode (see app/kids)
     library_scope = kid_library.scope_for(current_user)   # shared textbooks of the learner's grade
+    managed_library_owner = kid_library.managed_library_owner(current_user)
     heartbeat_s = settings.sse_heartbeat_s if settings.sse_heartbeat_s > 0 else None
 
     # Too many concurrent requests for this user => return a real 429 (with Retry-After) BEFORE starting the stream.
@@ -841,6 +853,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 hw_result: tuple = ("homework_hint", "", [])
                 async for tick in run_with_heartbeat(
                     _homework_reply, turn, grade, owner_id, payload.document_id, library_scope, search_owners,
+                    managed_library_owner,
                     interval=heartbeat_s,
                 ):
                     if tick is HEARTBEAT:
@@ -900,13 +913,18 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             #    so calculator / grammar results stay fresh.
             cache_started = time.perf_counter()
             cache_intent = _chat_intent(route)
-            # Answers are written for a reader: never serve a child an answer cached for an adult (or another grade).
-            cache_scope = cache_intent if grade is None else f"{cache_intent}:grade{grade}"
+            # Include the access policy, library scope and admin access in the cache identity.
+            cache_scope = f"{cache_intent}:study-v2"
+            if library_scope is not None:
+                cache_scope += f":grade{library_scope.grade}:{library_scope.series or '*'}"
+            if managed_library_owner is not None:
+                cache_scope += ":admin"
             cache_session = None
             if intent not in ("math", "language"):
                 cache_session = await semantic_cache.open(
                     owner_id, payload.document_id, cache_scope, payload.top_k, standalone_query,
                     shared_owner=kid_library.CACHE_OWNER if library_scope is not None else None,
+                    family_owners=tuple(search_owners),
                 )
             hit = await cache_session.lookup() if cache_session else None
             if hit is not None and grade is not None and kid_prompts.is_not_found(hit.payload.get("answer", "")):
@@ -931,6 +949,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             hits: List[Dict[str, Any]] = []
             async for tick in run_with_heartbeat(
                 _search_hits, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
+                managed_library_owner,
                 interval=heartbeat_s,
             ):
                 if tick is HEARTBEAT:
@@ -972,7 +991,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             # 4. Streamed generation (qa / explanation / summarization / tool-augmented)
             system_prompt, user_prompt = _build_prompts(cache_intent, hits, standalone_query, grade=grade)
             system_prompt, user_prompt = _enrich_with_kg_and_tools(
-                system_prompt, user_prompt, standalone_query, owner_id, payload.document_id, route,
+                system_prompt, user_prompt, standalone_query, current_user, payload.document_id, route,
             )
             gen_label = f"Writing the answer with {_active_model_name()}"
             llm_lease = gate.try_acquire_llm()

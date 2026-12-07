@@ -2,7 +2,50 @@ import { useEffect, useRef, useState } from "react";
 import Icon from "../../components/Icons";
 import MindmapPanel from "../mindmap/MindmapPanel";
 import ConfidenceBadge from "./ConfidenceBadge";
-import { askQuestionStream, createConversation, getErrorMessage } from "../../services/api";
+import { askQuestionStream, createConversation, downloadDocument, getErrorMessage } from "../../services/api";
+
+function CitationSource({ citation, number }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const location = [
+    citation.lesson && `Bài ${citation.lesson}`,
+    citation.page_number != null && `Page ${citation.page_number}`,
+    citation.slide_number != null && `Slide ${citation.slide_number}`,
+    citation.lesson_title || citation.slide_title || citation.section_title,
+  ].filter(Boolean).join(" · ");
+
+  const download = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await downloadDocument(citation.document_id);
+      const filename = response.headers["content-disposition"]?.match(/filename\*=UTF-8''(.+)/i)?.[1];
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(response.data);
+      link.href = url;
+      link.download = filename ? decodeURIComponent(filename) : "source";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(err.response?.status === 404 ? "Source is no longer available." : "Could not download the source.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <li className="source">
+      <b>[{number}]{location && ` ${location}`}</b>
+      <div>{citation.content}</div>
+      {citation.document_id && (
+        <button type="button" className="msg-action" onClick={download} disabled={busy}>
+          {busy ? "Downloading…" : "Download source"}
+        </button>
+      )}
+      {error && <div role="alert">{error}</div>}
+    </li>
+  );
+}
 
 // conversationId / initialMessages: saved conversation (null + [] = new conversation). App changes this component's `key`
 // when the user opens a different conversation, so these values only need to be read during initialization.
@@ -259,11 +302,7 @@ export default function ChatWindow({
                       <summary>Citations ({message.citations.length})</summary>
                       <ul className="sources">
                         {message.citations.map((citation, cIndex) => (
-                          <li key={cIndex} className="source">
-                            <b>[{citation.chunk_index}]</b>
-                            {citation.content.slice(0, 140)}
-                            {citation.content.length > 140 ? "…" : ""}
-                          </li>
+                          <CitationSource key={cIndex} citation={citation} number={cIndex + 1} />
                         ))}
                       </ul>
                     </details>

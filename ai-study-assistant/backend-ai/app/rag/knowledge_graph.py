@@ -21,11 +21,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine, delete, select
+from sqlalchemy import ColumnElement, create_engine, delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models.models import KGEdge, KGNode
+from app.models.models import Document, KGEdge, KGNode
 from app.rag.hybrid import fold_diacritics
 
 logger = logging.getLogger(__name__)
@@ -471,6 +471,7 @@ def _match_seed_nodes(
     query: str,
     document_id: Optional[str] = None,
     limit: int = 8,
+    document_scope: Optional[ColumnElement[bool]] = None,
 ) -> List[KGNode]:
     tokens = [t for t in _WORD_RE.findall(fold_diacritics(query.lower())) if t not in _STOP and len(t) > 1]
     if not tokens:
@@ -478,6 +479,8 @@ def _match_seed_nodes(
     q = select(KGNode).where(KGNode.owner_id == owner_id)
     if document_id:
         q = q.where(KGNode.document_id == document_id)
+    if document_scope is not None:
+        q = q.where(KGNode.document_id.in_(select(Document.id).where(document_scope)))
     nodes = list(session.scalars(q).all())
     scored: List[Tuple[int, KGNode]] = []
     for node in nodes:
@@ -495,6 +498,8 @@ def facts_for_query(
     document_id: Optional[str] = None,
     hops: Optional[int] = None,
     max_facts: Optional[int] = None,
+    *,
+    document_scope: Optional[ColumnElement[bool]] = None,
 ) -> List[str]:
     """Return human-readable facts ``A --relation--> B`` near query concepts."""
     if not settings.kg_enabled or not owner_id or not (query or "").strip():
@@ -503,7 +508,7 @@ def facts_for_query(
     max_facts = settings.kg_max_facts if max_facts is None else max_facts
     try:
         with Session(_get_sync_engine()) as session:
-            seeds = _match_seed_nodes(session, owner_id, query, document_id)
+            seeds = _match_seed_nodes(session, owner_id, query, document_id, document_scope=document_scope)
             if not seeds:
                 return []
             frontier: Set[uuid.UUID] = {n.id for n in seeds}
@@ -520,6 +525,8 @@ def facts_for_query(
                 )
                 if document_id:
                     edge_q = edge_q.where(KGEdge.document_id == document_id)
+                if document_scope is not None:
+                    edge_q = edge_q.where(KGEdge.document_id.in_(select(Document.id).where(document_scope)))
                 edges = list(session.scalars(edge_q).all())
                 next_frontier: Set[uuid.UUID] = set()
                 needed: Set[uuid.UUID] = set()

@@ -219,8 +219,31 @@ def library_filter(scope: Any):
     ]
     allowed = scope.allowed_series()
     if allowed is not None:
-        must.append(qdrant_models.FieldCondition(key="series", match=qdrant_models.MatchAny(any=allowed)))
+        must.append(qdrant_models.Filter(should=[
+            qdrant_models.FieldCondition(key="series", match=qdrant_models.MatchAny(any=allowed)),
+            qdrant_models.IsEmptyCondition(is_empty=qdrant_models.PayloadField(key="series")),
+        ]))
     return qdrant_models.Filter(must=must)
+
+
+def _search_access_filter(owner_id: Any, library: Any, managed_library_owner: Optional[str]):
+    """Mirror the personal/family and textbook rules in app.kids.library for study requests."""
+    from qdrant_client.http import models as models
+
+    if owner_id is None:
+        return None
+    owned = models.FieldCondition(key="owner_id", match=_owner_match(owner_id))
+    if library is None and isinstance(owner_id, str):
+        return owned  # Existing owner-only consumers outside the family study flow.
+
+    is_library = models.FieldCondition(key="library", match=models.MatchValue(value=True))
+    allowed = [models.Filter(must=[owned], must_not=[is_library])]
+    if library is not None:
+        allowed.append(library_filter(library))
+    if managed_library_owner is not None:
+        admin = models.FieldCondition(key="owner_id", match=_owner_match(managed_library_owner))
+        allowed.append(models.Filter(must=[admin, is_library]))
+    return models.Filter(should=allowed)
 
 
 class VectorStoreManager:
@@ -456,11 +479,12 @@ class VectorStoreManager:
         query: str,
         limit: int = 4,
         document_id: Optional[str] = None,
-        owner_id: Optional[str] = None,
+        owner_id: Optional[str | List[str]] = None,
         fetch_k: Optional[int] = None,
         alpha: Optional[float] = None,
         expansion_terms: Optional[List[str]] = None,
         library: Optional[Any] = None,
+        managed_library_owner: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Hybrid dense + BM25 retrieval, RRF fusion, cross-encoder re-ranking.
 
@@ -470,9 +494,8 @@ class VectorStoreManager:
                             When supplied together with owner_id both conditions
                             must match (AND logic) so a user can only search
                             within their own document.
-        :param owner_id: UUID of the calling user.  When provided, every Qdrant
-                         query is scoped to points owned by that user, preventing
-                         cross-user data leakage.  Should always be set for
+        :param owner_id: UUID of the calling user, or a list of owners of readable personal documents.
+                         Should always be set for
                          authenticated endpoints — omit only for internal/admin
                          tooling that intentionally operates across all users.
         :param fetch_k: Candidates fetched per leg (default ``settings.rag_fetch_k``)
@@ -482,9 +505,8 @@ class VectorStoreManager:
         :param expansion_terms: Synonyms / canonical names from entity linking (e.g. the active
                       ingredient of a brand-name drug). Added to the dense, BM25 and re-ranker
                       query text; the caller keeps the original query for caching/prompting.
-        :param library: ``app.kids.library.LibraryScope`` of a school learner. When set (together with
-                      ``owner_id``), the ownership condition becomes "owned by me OR a library textbook of my
-                      grade (and series)". None = own documents only (adults, internal tools).
+        :param library: Grade and series of the textbooks the learner may read.
+        :param managed_library_owner: Administrator who can also search their own library uploads.
         :return: Result dicts sorted by relevance; ``score`` is in [0, 1].
         """
         if not query or not query.strip():
@@ -502,13 +524,9 @@ class VectorStoreManager:
             # Build a Qdrant Filter that enforces ownership + optional doc scope.
             # Using "must" (AND) so ALL conditions must match simultaneously.
             must_conditions = []
-            if owner_id:
-                owned = qdrant_models.FieldCondition(key="owner_id", match=_owner_match(owner_id))
-                if library is not None:
-                    # Nested "should" = at least one: my own chunks, or the textbooks of my grade/series.
-                    must_conditions.append(qdrant_models.Filter(should=[owned, library_filter(library)]))
-                else:
-                    must_conditions.append(owned)
+            access = _search_access_filter(owner_id, library, managed_library_owner)
+            if access is not None:
+                must_conditions.append(access)
             if document_id:
                 must_conditions.append(
                     qdrant_models.FieldCondition(
@@ -606,8 +624,11 @@ class VectorStoreManager:
     def expand_legal_articles(
         self,
         hits: List[Dict[str, Any]],
-        owner_id: Optional[str] = None,
+        owner_id: Optional[str | List[str]] = None,
         max_extra: Optional[int] = None,
+        *,
+        library: Optional[Any] = None,
+        managed_library_owner: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Return ``hits`` where each retrieved legal article is completed with its other clauses.
 
@@ -623,6 +644,7 @@ class VectorStoreManager:
             from qdrant_client.http import models as qdrant_models
 
             self._ensure_collection()
+            access = _search_access_filter(owner_id, library, managed_library_owner)
             seen = {(h.get("document_id"), h.get("chunk_index")) for h in hits}
             groups: Dict[tuple, List[Dict[str, Any]]] = {}
             out: List[Any] = []
@@ -645,8 +667,8 @@ class VectorStoreManager:
                     qdrant_models.FieldCondition(key="article_key",
                                                  match=qdrant_models.MatchValue(value=str(akey))),
                 ]
-                if owner_id:
-                    must.append(qdrant_models.FieldCondition(key="owner_id", match=_owner_match(owner_id)))
+                if access is not None:
+                    must.append(access)
                 points, _ = self.client.scroll(
                     collection_name=self.collection_name,
                     scroll_filter=qdrant_models.Filter(must=must),

@@ -224,6 +224,7 @@ app.add_middleware(
     allow_credentials=True,       # allow cookies / Authorization headers
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
+    expose_headers=["Content-Disposition"],
 )
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])

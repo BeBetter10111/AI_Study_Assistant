@@ -336,7 +336,7 @@ async def test_closing_the_response_closes_the_llm_stream(monkeypatch):
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", llm)
     request = Request({"type": "http", "method": "POST", "path": "/api/chat/query/stream", "headers": [],
                        "query_string": b"", "client": ("test", 1), "server": ("test", 80)})
-    user = types.SimpleNamespace(id=uuid.uuid4())
+    user = types.SimpleNamespace(id=uuid.uuid4(), role="Staff")
 
     response = await chat_module.query_stream(request, QueryRequest(question="What is a class?"), user)
     body = response.body_iterator

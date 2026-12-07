@@ -19,7 +19,7 @@ Sessions, marking and storage are shared with luyện từ và câu: app/kids/tv
 """
 from __future__ import annotations
 
-from typing import Dict
+from typing import Dict, Tuple
 
 from app.kids.tv_practice import (  # noqa: F401  (re-exported for callers and tests)
     GAP,

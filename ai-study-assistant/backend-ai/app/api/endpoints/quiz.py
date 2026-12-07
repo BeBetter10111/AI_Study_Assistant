@@ -14,9 +14,11 @@ from app.config import settings
 from app.core.concurrency import llm_slot, user_request
 from app.core.llm_engine import llm_engine
 from app.core.quiz_tokens import issue_quiz_id, verify_quiz_id
+from app.education import SchoolStage, school_stage_for
 from app.kids import grade_of
 from app.kids.family import family_member_ids
-from app.kids.library import readable_document_clause, scope_for
+from app.kids.library import managed_library_owner, readable_document_clause, scope_for
+from app.kids.prompts import band_for
 from app.models.models import Document, QuizAttempt, User
 from app.rag.vector_store import vector_store
 from app.rl import agent as rl_agent
@@ -41,9 +43,7 @@ class GenerateQuizRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=200)
     num_questions: int = Field(default=10, ge=1, le=50)
     document_id: Optional[str] = None
-    # The client may suggest a difficulty, but the backend always prioritizes
-    # the value read from the RL state. This field is only a fallback when the user has no
-    # history (default "medium").
+    # Accepted for older clients. The backend always uses the RL state.
     difficulty: Optional[str] = Field(default=None, pattern=r"^(easy|medium|hard)$")
 
 
@@ -119,7 +119,8 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
         query=payload.topic, limit=max(1, settings.quiz_context_chunks),
         document_id=payload.document_id,
         owner_id=family_ids,
-        library=scope_for(current_user),   # school learners also quiz on the textbooks of their grade
+        library=scope_for(current_user),
+        managed_library_owner=managed_library_owner(current_user),
     )
     if not hits:
         raise HTTPException(
@@ -132,12 +133,21 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
 
     context = "\n\n".join(hit["content"] for hit in hits)
     difficulty_instruction = _DIFFICULTY_INSTRUCTION[difficulty]
+    grade = grade_of(current_user)
+    stage = school_stage_for(grade)
+    audience = ""
+    if grade is not None and stage in (SchoolStage.LOWER_SECONDARY, SchoolStage.UPPER_SECONDARY):
+        audience = (
+            f"Write for a student in grade {grade}. Match the language of the topic and use the textbook's terminology.\n"
+            f"{band_for(grade).style}\n"
+        )
 
     prompt = (
         f"Based on the following context, please create {payload.num_questions} "
         f"multiple-choice questions about the topic: '{payload.topic}'.\n\n"
         f"Difficulty level: {difficulty.upper()}\n"
         f"{difficulty_instruction}\n\n"
+        f"{audience}"
         f"Each question must have at least 2 options, with only 1 correct answer "
         f"(the correct_index is a 0-based index in the options array), along with "
         f"a brief explanation.\n\n"

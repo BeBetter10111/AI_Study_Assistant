@@ -8,8 +8,7 @@ from sqlalchemy import select
 
 import app.core.database as coredb
 from app.api.security.rate_limiter import limiter
-from app.kids import skill_report
-from app.kids import spelling
+from app.kids import skill_report, spelling
 from app.models.models import SkillAttempt
 
 PW = "firstpassword1"

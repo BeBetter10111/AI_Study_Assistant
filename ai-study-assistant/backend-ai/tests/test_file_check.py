@@ -10,8 +10,8 @@ import app.api.endpoints.documents as docs_module
 import app.core.database as coredb
 from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.rag import file_check, ingestion
 from app.models.models import Document
+from app.rag import file_check, ingestion
 from app.worker.tasks import failure_reason
 
 PW = "firstpassword1"

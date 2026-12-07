@@ -16,6 +16,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from app.education import SchoolStage, school_stage_for
+
 
 @dataclass(frozen=True)
 class GradeBand:
@@ -57,18 +59,17 @@ _BANDS = {
 
 
 def band_for(grade: int) -> GradeBand:
-    if grade <= 2:
-        return _BANDS["early_primary"]
-    if grade <= 5:
-        return _BANDS["late_primary"]
-    if grade <= 9:
+    stage = school_stage_for(grade)
+    if stage is SchoolStage.PRIMARY:
+        return _BANDS["early_primary" if grade <= 2 else "late_primary"]
+    if stage is SchoolStage.LOWER_SECONDARY:
         return _BANDS["lower_secondary"]
     return _BANDS["upper_secondary"]
 
 
 def is_primary(grade: int) -> bool:
     """Cấp 1 (primary school)."""
-    return 1 <= grade <= 5
+    return school_stage_for(grade) is SchoolStage.PRIMARY
 
 
 _TASKS = {

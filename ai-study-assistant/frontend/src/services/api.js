@@ -150,6 +150,9 @@ export const uploadLibraryBook = (file, { grade, subject, series }) => {
 export const getDocumentStatus = (documentId) =>
   api.get(`/documents/${documentId}/status`);
 
+export const downloadDocument = (documentId) =>
+  api.get(`/documents/${encodeURIComponent(documentId)}/file`, { responseType: "blob" });
+
 // Knowledge-graph mindmap for one document: { enabled, nodes, edges, ... } (backend: GET /documents/{id}/mindmap).
 export const getDocumentMindmap = (documentId) =>
   api.get(`/documents/${documentId}/mindmap`);

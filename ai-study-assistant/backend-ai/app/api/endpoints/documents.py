@@ -5,12 +5,16 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
+from minio.error import S3Error
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 from app.api.dependencies import get_current_user, get_db, is_admin
 from app.api.security.rate_limiter import limiter
@@ -290,6 +294,50 @@ async def get_document_status(
     }
 
 
+@router.get("/{document_id}/file", response_class=StreamingResponse)
+@limiter.limit("30/minute")
+async def download_document(
+    request: Request,
+    document_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Download the original file referenced by a citation, subject to the current read scope."""
+    members = await family_member_ids(db, current_user)
+    document = (await db.execute(select(Document).where(
+        Document.id == document_id, library.readable_document_clause(current_user, members),
+    ))).scalar_one_or_none()
+    if document is None or not document.storage_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document file not found.")
+    storage_path, filename = document.storage_path, document.filename
+    await db.close()
+
+    try:
+        source = await run_in_threadpool(minio_client.get_object, settings.minio_bucket, storage_path)
+    except S3Error as exc:
+        if exc.code == "NoSuchKey":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document file not found.") from exc
+        logger.exception("Could not read document %s from MinIO", document_id)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Document storage unavailable.") from exc
+    except Exception as exc:
+        logger.exception("Could not read document %s from MinIO", document_id)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Document storage unavailable.") from exc
+
+    def close_source():
+        source.close()
+        source.release_conn()
+
+    return StreamingResponse(
+        source.stream(64 * 1024),
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+            "Cache-Control": "private, no-store",
+        },
+        background=BackgroundTask(close_source),
+    )
+
+
 class MindmapNode(BaseModel):
     id: str
     name: str
@@ -405,7 +453,7 @@ async def list_library(
         scope = library.scope_for(current_user)
         if scope is None:
             return []
-        query = query.where(library.readable_document_clause(current_user), Document.status == "embedded")
+        query = query.where(library.library_document_clause(scope), Document.status == "embedded")
     rows = (await db.execute(
         query.order_by(Document.grade_level, Document.subject, Document.filename).limit(LIST_LIMIT)
     )).scalars().all()

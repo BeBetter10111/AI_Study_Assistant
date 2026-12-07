@@ -134,12 +134,13 @@ class SemanticCache:
     # ---- API ----------------------------------------------------------------------
     async def open(
         self, owner_id: str, document_id: Optional[str], intent: str, top_k: int, query: str,
-        shared_owner: Optional[str] = None,
+        shared_owner: Optional[str] = None, family_owners: tuple[str, ...] = (),
     ) -> Optional[CacheSession]:
         """Prepare a lookup. Returns None if the cache is off/unusable.
 
         ``shared_owner``: a second generation counter the answers also depend on (the shared textbook library for
         school learners) — bumping it invalidates these entries too.
+        ``family_owners``: other owners whose personal documents are shared with the caller.
         """
         if not self._available() or not query.strip():
             return None
@@ -147,18 +148,21 @@ class SemanticCache:
             embedding, fingerprint = await run_in_threadpool(
                 lambda: (_normalise(self._embed(query)), self._fingerprint())
             )
-            generation = int(await self._redis().get(generation_key(owner_id)) or 0)
-            shared_generation = (
-                int(await self._redis().get(generation_key(shared_owner)) or 0) if shared_owner else 0
-            )
+            related = sorted(set(family_owners).difference({owner_id}))
+            if shared_owner:
+                related.append(shared_owner)
+            owners = [owner_id, *related]
+            redis = self._redis()
+            values = await asyncio.gather(*(redis.get(generation_key(owner)) for owner in owners))
+            generations = [int(value or 0) for value in values]
         except Exception as exc:  # noqa: BLE001 - The cache must NOT break chat.
             self._trip(exc)
             return None
         raw_scope = f"{document_id or '*'}|{intent}|{top_k}|{fingerprint}"
-        if shared_owner:  # unchanged key for everyone else, so existing entries stay valid
-            raw_scope += f"|{shared_owner}:{shared_generation}"
+        for owner, generation in zip(related, generations[1:]):
+            raw_scope += f"|{owner}:{generation}"
         scope = hashlib.sha1(raw_scope.encode("utf-8")).hexdigest()[:16]
-        return CacheSession(self, embedding, query, f"{PREFIX}:idx:{owner_id}:{generation}:{scope}")
+        return CacheSession(self, embedding, query, f"{PREFIX}:idx:{owner_id}:{generations[0]}:{scope}")
 
     async def _lookup(self, session: CacheSession) -> Optional[CacheHit]:
         threshold = float(settings.semantic_cache_threshold)

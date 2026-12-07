@@ -171,6 +171,20 @@ async def test_invalidate_owner_drops_old_answers_only_for_that_owner(cache):
     assert (await _lookup(cache, "stack la gi", owner="alice")).payload["answer"] == "mới"
 
 
+async def test_family_membership_and_generations_define_the_cache_scope(cache):
+    async def open_scope(family):
+        return await cache.open("alice", None, "qa", 3, "stack la gi", family_owners=family)
+
+    session = await open_scope(("alice", "bob"))
+    assert await session.store({"answer": "Stack là LIFO [1]"})
+    assert await (await open_scope(("bob", "alice"))).lookup() is not None
+    assert await (await open_scope(("alice",))).lookup() is None
+    assert await (await open_scope(("alice", "charlie"))).lookup() is None
+
+    await cache.invalidate_owner("bob")
+    assert await (await open_scope(("alice", "bob"))).lookup() is None
+
+
 async def test_generation_captured_at_open_so_stale_answers_stay_stale(cache):
     session = await cache.open("alice", None, "qa", 3, "stack la gi")   # Before the new document is ready
     await cache.invalidate_owner("alice")                                # The new document has been embedded

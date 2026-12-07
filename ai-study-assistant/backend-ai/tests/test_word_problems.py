@@ -6,8 +6,7 @@ import re
 import pytest
 
 from app.api.security.rate_limiter import limiter
-from app.kids import adaptive
-from app.kids import skill_report
+from app.kids import adaptive, skill_report
 from app.kids import word_problems as wp
 from app.kids import worksheet as ws
 

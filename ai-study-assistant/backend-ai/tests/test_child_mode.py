@@ -286,7 +286,7 @@ async def test_semantic_cache_scope_includes_grade(app_client, monkeypatch):
     monkeypatch.setattr(settings, "semantic_cache_enabled", True)
     scopes = []
 
-    async def fake_open(owner_id, document_id, intent, top_k, query, shared_owner=None):
+    async def fake_open(owner_id, document_id, intent, top_k, query, shared_owner=None, family_owners=()):
         scopes.append((intent, shared_owner))
         return None
 
@@ -297,5 +297,5 @@ async def test_semantic_cache_scope_includes_grade(app_client, monkeypatch):
     await app_client.post("/api/chat/query/stream", headers=headers, json={"question": "Phép cộng là gì?"})
 
     intent, shared_owner = scopes[0]
-    assert intent.endswith(":grade2")
+    assert intent.endswith(":grade2:*")
     assert shared_owner == "__library__"     # textbook changes invalidate learners' cached answers

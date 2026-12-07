@@ -14,13 +14,13 @@ from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from app.config import settings
 from app.rag import formula_extraction, legal_parser
-from app.rag.file_check import PDF_DAMAGED, PDF_PASSWORD, UnreadableDocument
 from app.rag.chunking import (
     ChunkData,
     chunk_docx_sections,
     chunk_pdf_pages,
     chunk_pptx_slides,
 )
+from app.rag.file_check import PDF_DAMAGED, PDF_PASSWORD, UnreadableDocument
 
 logger = logging.getLogger(__name__)
 
