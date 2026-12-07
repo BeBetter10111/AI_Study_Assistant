@@ -38,6 +38,7 @@ MISTAKE_LABELS = {
     "wrong_operation": "nhầm phép tính",
     "transposed_digits": "viết đảo chỗ các chữ số",
     "off_by_one": "đếm lệch 1",
+    "word_operation": "chọn sai phép tính khi giải toán có lời văn",
     "unknown": "sai chưa rõ nguyên nhân",
 }
 
@@ -53,6 +54,8 @@ TIPS = {
     "wrong_operation": "Trước khi làm, nhờ con đọc to dấu phép tính.",
     "transposed_digits": "Nhờ con đọc to kết quả trước khi viết để thấy thứ tự chữ số.",
     "off_by_one": "Nhắc con làm chậm lại và kiểm tra lại bằng cách đếm.",
+    "word_operation": "Đọc đề cùng con và hỏi: bài cho biết gì, hỏi gì? Gạch chân các từ như “thêm”, “còn lại”, "
+                      "“nhiều hơn”, “mỗi”, “chia đều”, rồi vẽ sơ đồ hoặc dùng đồ vật thật để con thấy phép tính.",
 }
 
 _OP_WORD = {"add": "cộng", "sub": "trừ", "mul": "nhân", "div": "chia"}

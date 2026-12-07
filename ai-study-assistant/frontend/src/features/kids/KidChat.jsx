@@ -406,6 +406,8 @@ const WS_RE = /<!--ws:(\[.*?\])-->/s;
 // If the server cannot be reached the worksheet works exactly as before, just without hints.
 const MAX_EXTRA_ROWS = 5;
 const ITEM_TAGS = { weak: "🎯 Ôn phần em hay sai", up: "🚀 Thử thách" };
+// Story problems (toán có lời văn) carry the story "w", its unit "u" and template "k"; the learner sees the story, never
+// the sum "q". A right answer shows the "Bài giải" written the way it is in an exercise book.
 
 // Answers are whole numbers; accept "12.345", "12,345" or "12 345" (thousands separators).
 const typedNumber = (value) => String(value).replace(/[\s.,]/g, "");
@@ -416,6 +418,7 @@ function Worksheet({ items, onAllCorrect }) {
   const [marks, setMarks] = useState(() => items.map(() => null)); // null | true | false, as of the last check
   const [hints, setHints] = useState({}); // row index -> hint for its last wrong answer
   const [examples, setExamples] = useState({}); // row index -> worked example { q, steps } after a repeated miss
+  const [solutions, setSolutions] = useState({}); // row index -> Bài giải lines of a story problem answered right
   const [checked, setChecked] = useState(false);
   const sent = useRef({}); // row index -> value last sent to the server (re-checking does not record it twice)
   const pendingRetry = useRef({}); // row index -> similar sum to add once that row is fixed
@@ -439,7 +442,9 @@ function Worksheet({ items, onAllCorrect }) {
       const retry = pendingRetry.current[i];
       if (nextMarks[i] && retry && !added.current.has(i) && room > 0) {
         added.current.add(i);
-        extra.push({ q: retry.q, a: retry.a, s: retry.s, retry: true, easier: retry.easier });
+        extra.push({
+          q: retry.q, a: retry.a, s: retry.s, k: retry.k, w: retry.w, u: retry.u, retry: true, easier: retry.easier,
+        });
         room -= 1;
       }
     });
@@ -456,24 +461,33 @@ function Worksheet({ items, onAllCorrect }) {
     }
 
     const toSend = rows
-      .map((row, i) => ({ i, q: row.q, given: values[i], source: row.retry ? "retry" : "worksheet" }))
+      .map((row, i) => ({
+        i,
+        q: row.q,
+        given: values[i],
+        source: row.w ? "word" : row.retry ? "retry" : "worksheet",
+        k: row.w ? row.k : undefined,
+      }))
       .filter(({ i, given }) => typedNumber(given) !== "" && sent.current[i] !== given);
     if (!toSend.length) return;
     toSend.forEach(({ i, given }) => {
       sent.current[i] = given;
     });
-    checkWorksheet(toSend.map(({ q, given, source }) => ({ q, given, source })))
+    checkWorksheet(toSend.map(({ q, given, source, k }) => ({ q, given, source, k })))
       .then(({ data }) => {
         const nextHints = {};
         const nextExamples = {};
+        const nextSolutions = {};
         data.results.forEach((res, k) => {
           const i = toSend[k].i;
           nextHints[i] = res.error?.hint || null;
           nextExamples[i] = res.example || null;
+          nextSolutions[i] = res.solution || null;
           if (res.retry && !pendingRetry.current[i]) pendingRetry.current[i] = res.retry;
         });
         setHints((h) => ({ ...h, ...nextHints }));
         setExamples((e) => ({ ...e, ...nextExamples }));
+        setSolutions((x) => ({ ...x, ...nextSolutions }));
       })
       .catch(() => {
         // Offline / server error: the instant ✅/❌ above is enough; allow these answers to be sent again.
@@ -495,10 +509,13 @@ function Worksheet({ items, onAllCorrect }) {
           {!it.retry && ITEM_TAGS[it.t] && (
             <span className={`kid-ws-tag kid-ws-tag--${it.t}`}>{ITEM_TAGS[it.t]}</span>
           )}
+          {it.w && (
+            <p className="kid-ws-story">
+              <strong>Bài {i + 1}.</strong> {it.w}
+            </p>
+          )}
           <div className="kid-ws-row">
-            <span className="kid-ws-q">
-              {i + 1}. {it.q} =
-            </span>
+            <span className="kid-ws-q">{it.w ? "Trả lời:" : `${i + 1}. ${it.q} =`}</span>
             <input
               className="kid-ws-input"
               inputMode="numeric"
@@ -509,9 +526,11 @@ function Worksheet({ items, onAllCorrect }) {
                 setMarks((m) => m.map((x, j) => (j === i ? null : x)));
                 setHints((h) => ({ ...h, [i]: null }));
                 setExamples((e) => ({ ...e, [i]: null }));
+                setSolutions((x) => ({ ...x, [i]: null }));
               }}
               aria-label={`Kết quả bài ${i + 1}`}
             />
+            {it.u && <span className="kid-ws-unit">{it.u}</span>}
             {marks[i] !== null && <span aria-hidden="true">{marks[i] ? "✅" : "❌"}</span>}
           </div>
           {marks[i] === false && hints[i] && (
@@ -521,13 +540,29 @@ function Worksheet({ items, onAllCorrect }) {
           )}
           {marks[i] === false && examples[i] && (
             <div className="kid-ws-example" role="note">
-              <p className="kid-ws-example-title">📖 Xem cách làm bài giống vậy: {examples[i].q}</p>
-              <ol>
-                {examples[i].steps.map((step, k) => (
-                  <li key={k}>{step}</li>
-                ))}
-              </ol>
-              <p className="kid-ws-example-tip">Giờ em làm lại bài của mình theo từng bước như trên nhé!</p>
+              {it.w ? (
+                <>
+                  <p className="kid-ws-example-title">📖 Xem cách giải bài giống vậy:</p>
+                  <p className="kid-ws-story">{examples[i].q}</p>
+                  <SolutionLines lines={examples[i].steps} />
+                  <p className="kid-ws-example-tip">Giờ em giải bài của mình theo cách như trên nhé!</p>
+                </>
+              ) : (
+                <>
+                  <p className="kid-ws-example-title">📖 Xem cách làm bài giống vậy: {examples[i].q}</p>
+                  <ol>
+                    {examples[i].steps.map((step, k) => (
+                      <li key={k}>{step}</li>
+                    ))}
+                  </ol>
+                  <p className="kid-ws-example-tip">Giờ em làm lại bài của mình theo từng bước như trên nhé!</p>
+                </>
+              )}
+            </div>
+          )}
+          {marks[i] === true && solutions[i] && (
+            <div className="kid-ws-solution" role="note">
+              <SolutionLines lines={solutions[i]} />
             </div>
           )}
         </div>
@@ -542,6 +577,20 @@ function Worksheet({ items, onAllCorrect }) {
             : `Em đúng ${right}/${rows.length} bài. Đọc gợi ý 💡 rồi sửa các bài ❌, làm thêm bài 🔁 nhé! 💪`}
         </p>
       )}
+    </div>
+  );
+}
+
+// "Bài giải" of a story problem: câu lời giải, phép tính (đơn vị), đáp số.
+function SolutionLines({ lines }) {
+  return (
+    <div className="kid-ws-bai-giai">
+      <p className="kid-ws-bai-giai-head">Bài giải</p>
+      {lines.map((line, k) => (
+        <p key={k} className={k === lines.length - 1 ? "kid-ws-dap-so" : undefined}>
+          {line}
+        </p>
+      ))}
     </div>
   );
 }

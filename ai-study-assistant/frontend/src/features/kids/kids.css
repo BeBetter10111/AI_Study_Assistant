@@ -1642,6 +1642,34 @@
   font-weight: 600;
   font-size: 0.9rem;
 }
+.kid-ws-story {
+  margin: 0;
+  font-size: 1.05rem;
+  line-height: 1.5;
+}
+.kid-ws-unit {
+  font-weight: 600;
+  color: var(--k-muted);
+}
+.kid-ws-solution {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--k-green-bg);
+  color: var(--k-ink);
+  font-size: 0.95rem;
+}
+.kid-ws-bai-giai p {
+  margin: 2px 0;
+}
+.kid-ws-bai-giai-head {
+  font-weight: 800;
+  text-decoration: underline;
+  text-align: center;
+}
+.kid-ws-dap-so {
+  padding-left: 40%;
+  font-weight: 700;
+}
 .kid-ws-hint {
   margin: 0;
   padding: 6px 10px;

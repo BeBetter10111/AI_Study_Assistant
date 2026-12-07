@@ -31,6 +31,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 from sqlalchemy import select
 
 from app.core import database as coredb
+from app.kids import word_problems as wp
 from app.kids import worksheet as ws
 from app.models.models import SkillAttempt
 
@@ -59,7 +60,7 @@ def is_review_request(question: str) -> bool:
 
 
 def wants_worksheet(question: str) -> bool:
-    return ws.is_request(question) or is_review_request(question)
+    return wp.is_request(question) or ws.is_request(question) or is_review_request(question)
 
 
 # --- what the history says ------------------------------------------------------------------------------------------
@@ -215,5 +216,7 @@ async def recent_history(user_id) -> Dict[str, SkillState]:
 
 
 async def reply(question: str, grade: int, user_id) -> str:
+    if wp.is_request(question):   # toán có lời văn: its own sheet (app/kids/word_problems.py)
+        return wp.reply(question, grade)
     plan = personalize(question, grade, await recent_history(user_id))
     return ws.render(plan.items, ws.early_ops(question, grade), plan.notes)

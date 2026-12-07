@@ -11,6 +11,11 @@ and, for each one:
 4. on that second miss in a row, also returns a worked example (app/kids/examples.py): another sum of the same
    skill solved step by step, since the short hint was not enough.
 
+Story problems (toán có lời văn, app/kids/word_problems.py) come with ``source="word"`` and their template ``k``:
+their mistakes include choosing the wrong operation (``word_operation``), the extra problem is another story, a
+right answer returns the "Bài giải" as written in an exercise book, and the worked example is the Bài giải of another
+story of the same kind. A wrong operation does not become a review card (a bare sum would not train it).
+
 The web app still marks ✅/❌ instantly on its own; this call adds the hint and the extra sum, and when it fails
 the worksheet keeps working as before. Every missed sum also becomes a review card (thẻ ghi nhớ).
 
@@ -35,6 +40,7 @@ from app.kids import family as kid_family
 from app.kids import flashcards as fc
 from app.kids import grade_of
 from app.kids import mistakes
+from app.kids import word_problems as wp
 from app.kids import worksheet as ws
 from app.models.models import Flashcard, SkillAttempt, User
 
@@ -47,7 +53,8 @@ _MAX_GIVEN_DIGITS = 12
 class CheckItem(BaseModel):
     q: str = Field(..., max_length=40)
     given: str = Field(..., max_length=32)
-    source: Literal["worksheet", "retry"] = "worksheet"
+    source: Literal["worksheet", "retry", "word"] = "worksheet"
+    k: Optional[str] = Field(None, max_length=32)    # story template, for source="word"
 
 
 class CheckRequest(BaseModel):
@@ -64,6 +71,9 @@ class RetryOut(BaseModel):
     a: int
     s: str
     easier: bool
+    k: Optional[str] = None    # story problems: template, story and unit
+    w: Optional[str] = None
+    u: Optional[str] = None
 
 
 class ExampleOut(BaseModel):
@@ -79,6 +89,7 @@ class ResultOut(BaseModel):
     error: Optional[ErrorOut] = None
     retry: Optional[RetryOut] = None
     example: Optional[ExampleOut] = None
+    solution: Optional[List[str]] = None    # story problems answered right: the Bài giải
 
 
 class CheckResponse(BaseModel):
@@ -123,32 +134,39 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
         if sum_ is None:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 detail=f"Not a worksheet sum: {item.q!r}")
-        parsed.append((item, *sum_))
+        template = None
+        if item.source == "word":
+            template = wp.TEMPLATES.get(item.k or "")
+            if template is None or template.op != sum_[0]:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                    detail=f"Not a story problem: {item.k!r}")
+        parsed.append((item, template, *sum_))
 
-    skills = {ws.classify(op, a, b) for _, op, a, b in parsed}
+    skills = {ws.classify(op, a, b) for _, _, op, a, b in parsed}
     last_wrong = await _last_result_by_skill(db, learner.id, skills)
     rng = random.Random()
-    shown = {ws.format_sum(op, a, b) for _, op, a, b in parsed}
+    shown = {ws.format_sum(op, a, b) for _, _, op, a, b in parsed}
 
     results: List[ResultOut] = []
     missed: Dict[str, tuple] = {}   # front -> (answer, skill): each becomes a review card
-    for item, op, a, b in parsed:
+    for item, template, op, a, b in parsed:
         q = ws.format_sum(op, a, b)
         skill = ws.classify(op, a, b)
         expected = ws.answer_of(op, a, b)
         given = parse_given(item.given)
-        diagnosis = mistakes.diagnose(op, a, b, given)
+        diagnosis = (wp.diagnose(template, a, b, given) if template else mistakes.diagnose(op, a, b, given))
         correct = diagnosis is None
 
-        retry = example = None
+        retry = example = solution = None
+        if correct and template:
+            solution = template.solution(a, b)
         if not correct:
             missed_before = bool(last_wrong.get(skill))
             target = ws.easier_skill(skill) if missed_before else skill
-            extra = ws.generate_for_skill(target, rng, avoid=shown)
-            shown.add(extra["q"])
-            retry = RetryOut(q=extra["q"], a=extra["a"], s=extra["s"], easier=target != skill)
+            retry = _retry(template, target, rng, shown, easier=target != skill)
             if missed_before and diagnosis.code != "not_a_number":
-                example = _worked_example(skill, rng, shown)
+                example = (_story_example(template, skill, rng, shown) if template
+                           else _worked_example(skill, rng, shown))
 
         if given is not None:   # an unreadable entry is not an attempt
             db.add(SkillAttempt(
@@ -156,18 +174,42 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
                 error_code=None if correct else diagnosis.code, source=item.source,
             ))
             last_wrong[skill] = not correct
-            if not correct:
+            if not correct and diagnosis.code != "word_operation":
                 missed[q] = (expected, skill)
 
         results.append(ResultOut(
             q=q, correct=correct, skill=skill, skill_label=ws.skill_label(skill),
             error=None if correct else ErrorOut(code=diagnosis.code, hint=diagnosis.hint),
-            retry=retry, example=example,
+            retry=retry, example=example, solution=solution,
         ))
     await db.commit()
     if missed:
         await _cards_from_mistakes(db, learner.id, missed)
     return CheckResponse(results=results)
+
+
+def _retry(template: Optional[wp.Template], skill: str, rng: random.Random, shown: set, easier: bool) -> RetryOut:
+    """A new sum of ``skill`` to practise again; for a story problem, a story (same kind when its numbers fit)."""
+    if template is not None:
+        for t in [template] + [t for t in wp.TEMPLATES.values() if t.op == template.op and t is not template]:
+            story = wp.problem_for_skill(t, skill, rng, avoid=shown)
+            if story is not None:
+                shown.add(story["q"])
+                return RetryOut(q=story["q"], a=story["a"], s=story["s"], easier=easier,
+                                k=story["k"], w=story["w"], u=story["u"])
+    extra = ws.generate_for_skill(skill, rng, avoid=shown)
+    shown.add(extra["q"])
+    return RetryOut(q=extra["q"], a=extra["a"], s=extra["s"], easier=easier)
+
+
+def _story_example(template: wp.Template, skill: str, rng: random.Random, shown: set) -> Optional[ExampleOut]:
+    """The Bài giải of another story of the same kind (and skill when the numbers fit)."""
+    story = wp.problem_for_skill(template, skill, rng, avoid=shown)
+    if story is None:
+        return None
+    shown.add(story["q"])
+    _, a, b = ws.parse_sum(story["q"])
+    return ExampleOut(q=story["w"], steps=template.solution(a, b))
 
 
 def _worked_example(skill: str, rng: random.Random, shown: set) -> Optional[ExampleOut]:
