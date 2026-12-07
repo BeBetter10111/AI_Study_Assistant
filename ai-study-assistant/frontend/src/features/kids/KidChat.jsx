@@ -6,6 +6,7 @@ import NumberPicture from "./KidVisual";
 import { pictureFor } from "./visual";
 import useVoiceInput from "./useVoiceInput";
 import { KidMascot } from "./KidScenery";
+import { canSpeak, pickVietnameseVoice, speakable } from "./speech";
 
 // Example questions a child can tap instead of typing, per screen and grade band.
 const EXAMPLES = {
@@ -66,25 +67,6 @@ const examplesFor = (mode, grade) => {
   if (mode === "homework") return EXAMPLES.homework[grade] || EXAMPLES.homework[1];
   if (mode === "book") return EXAMPLES.book;
   return grade <= 2 ? EXAMPLES.ask.low : EXAMPLES.ask.high;
-};
-
-// Text for the speech engine: no emoji, no Markdown symbols.
-const speakable = (text) =>
-  (text || "")
-    .replace(/\p{Extended_Pictographic}|‍|️/gu, "")
-    .replace(/[*#`_>|]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
-
-// The browser's Vietnamese voice, best first. Without one, Chrome reads Vietnamese with an English voice, which a
-// child cannot understand, so we never speak without it. Edge's online voices (HoaiMy, NamMinh) sound the best.
-const pickVietnameseVoice = () => {
-  if (!canSpeak) return null;
-  const vi = window.speechSynthesis.getVoices().filter((v) => /^vi([-_]|$)/i.test(v.lang));
-  const score = (v) => (/natural|online|hoaimy|namminh/i.test(v.name) ? 3 : /google/i.test(v.name) ? 2 : 1);
-  return vi.sort((a, b) => score(b) - score(a))[0] || null;
 };
 
 // Shown while waiting, so a long answer (slow model) does not look stuck.

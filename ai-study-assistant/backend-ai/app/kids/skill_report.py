@@ -1,9 +1,9 @@
 """Skill report for parents: which skills the child has, which mistakes keep coming back, what improved.
 
-Built from ``skill_attempts`` (worksheet answers, practise-again sums, review cards, nhẩm nhanh, and chính tả — the
-``tv_*`` skills of app/kids/spelling.py, luyện từ và câu — of app/kids/grammar.py) over the report window and
-the window before it (for the trend), plus the child's review cards. Pure functions over aggregated rows, so the
-wording and thresholds are tested directly; the endpoint (app/api/endpoints/family.py) only runs the queries.
+Built from ``skill_attempts`` (worksheet answers, practise-again sums, review cards, nhẩm nhanh, and the Tiếng Việt
+``tv_*`` skills of app/kids/spelling.py, grammar.py and reading.py) over the report window and the window before it
+(for the trend), plus the child's review cards. Pure functions over aggregated rows, so the wording and thresholds
+are tested directly; the endpoint (app/api/endpoints/family.py) only runs the queries.
 
 A skill is
     strong    >= 5 answers and >= 90 % right
@@ -19,7 +19,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from app.kids import grammar, spelling
+from app.kids import grammar, reading, spelling
 from app.kids import worksheet as ws
 
 STRONG_MIN, STRONG_ACC = 5, 90
@@ -60,7 +60,7 @@ TIPS = {
                       "“nhiều hơn”, “mỗi”, “chia đều”, rồi vẽ sơ đồ hoặc dùng đồ vật thật để con thấy phép tính.",
 }
 
-_TV_TOPICS = {**spelling.TOPICS, **grammar.TOPICS}   # Tiếng Việt skills: label, mistake, tip per topic
+_TV_TOPICS = {**spelling.TOPICS, **grammar.TOPICS, **reading.TOPICS}   # Tiếng Việt skills: label, mistake, tip per topic
 
 _OP_WORD = {"add": "cộng", "sub": "trừ", "mul": "nhân", "div": "chia"}
 

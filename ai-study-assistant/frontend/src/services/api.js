@@ -305,6 +305,8 @@ export const finishDrill = (code, answers) => api.post(`/kids/drill/${code}/fini
 export const listTvTopics = (bank) => api.get(`/kids/${bank}/topics`);
 export const startTvPractice = (bank, topic) => api.post(`/kids/${bank}/start`, { topic: topic || null });
 export const finishTvPractice = (bank, answers) => api.post(`/kids/${bank}/finish`, { answers });
+export const listReadingPassages = () => api.get("/kids/reading/passages");
+export const startReading = (passage) => api.post("/kids/reading/start", { passage: passage || null });
 export const listCardDecks = () => api.get("/kids/cards/decks");
 export const addCardDeck = (code) => api.post(`/kids/cards/decks/${code}`);
 

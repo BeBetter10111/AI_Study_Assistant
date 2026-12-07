@@ -1,5 +1,9 @@
 """Tiếng Việt practice for school learners: chính tả (``spelling``, app/kids/spelling.py) and luyện từ và câu
-(``words``, app/kids/grammar.py), both run by app/kids/tv_practice.py.
+(``words``, app/kids/grammar.py), both run by app/kids/tv_practice.py, and đọc hiểu (``reading``,
+app/kids/reading.py): a passage with its questions, marked and stored the same way.
+
+``GET  /api/kids/reading/passages`` the passages up to the learner's grade, with the last result of each;
+``POST /api/kids/reading/start``    one passage (the one asked for, or the next one to read) with its questions;
 
 ``GET  /api/kids/{bank}/topics``  the topics the learner's grade is taught, with their recent accuracy;
 ``POST /api/kids/{bank}/start``   a session: missed items again first, then weak topics, then the rest;
@@ -21,14 +25,15 @@ from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
 from app.kids import grade_of
-from app.kids import grammar, spelling
+from app.kids import grammar, reading, spelling
 from app.kids import tv_practice as tv
 from app.models.models import SkillAttempt, User
 
 router = APIRouter()
 
-BANKS = {"spelling": spelling.BANK, "words": grammar.BANK}
-BankName = Literal["spelling", "words"]
+BANKS = {"spelling": spelling.BANK, "words": grammar.BANK, "reading": reading.BANK}
+BankName = Literal["spelling", "words"]            # topic-based sessions
+AnyBank = Literal["spelling", "words", "reading"]
 HISTORY_DAYS = 60
 HISTORY_ROWS = 600
 
@@ -51,6 +56,31 @@ class ItemOut(BaseModel):
     options: List[str]
     answer: str
     rule: str
+
+
+class PassageOut(BaseModel):
+    id: str
+    title: str
+    grade: int
+    questions: int
+    last_correct: Optional[int]   # of the latest reading of the passage; None if never read
+    last_total: Optional[int]
+
+
+class ReadingItemOut(ItemOut):
+    evidence: Optional[str]       # the sentence of the passage that answers it, for a detail question
+
+
+class ReadingStartIn(BaseModel):
+    passage: Optional[str] = Field(default=None, max_length=40)
+
+
+class ReadingOut(BaseModel):
+    id: str
+    title: str
+    grade: int
+    text: str
+    items: List[ReadingItemOut]
 
 
 class StartIn(BaseModel):
@@ -102,6 +132,51 @@ async def _history(db: AsyncSession, user_id, bank: tv.Bank) -> List[tuple]:
     return [(skill, question, bool(ok)) for skill, question, ok in rows]
 
 
+def _latest_results(history: List[tuple]) -> dict:
+    """passage id -> (correct, answered) over its latest reading (the answers stored together, newest first)."""
+    out, open_pid, seen = {}, None, set()
+    for _, item_id, ok in history:
+        pid = item_id.split(":", 1)[0]
+        if pid in out and pid != open_pid:
+            continue
+        if pid != open_pid:
+            open_pid, seen = pid, set()
+            out[pid] = [0, 0]
+        if item_id in seen:      # a question met again: an older reading has started
+            open_pid = None
+            continue
+        seen.add(item_id)
+        out[pid][0] += ok
+        out[pid][1] += 1
+    return out
+
+
+@router.get("/reading/passages", response_model=List[PassageOut])
+async def reading_passages(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+    latest = _latest_results(await _history(db, learner.id, reading.BANK))
+    return [PassageOut(id=p.id, title=p.title, grade=p.grade, questions=len(p.questions),
+                       last_correct=latest.get(p.id, (None, None))[0], last_total=latest.get(p.id, (None, None))[1])
+            for p in reading.passages_for_grade(grade_of(learner))]
+
+
+@router.post("/reading/start", response_model=ReadingOut)
+@limiter.limit("30/minute")
+async def reading_start(request: Request, payload: ReadingStartIn, db: AsyncSession = Depends(get_db),
+                        learner: User = Depends(require_learner)):
+    allowed = {p.id: p for p in reading.passages_for_grade(grade_of(learner))}
+    if payload.passage is not None:
+        passage = allowed.get(payload.passage)
+        if passage is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Passage not found.")
+    else:
+        passage = reading.choose(grade_of(learner), await _history(db, learner.id, reading.BANK))
+    rng = random.Random()
+    return ReadingOut(id=passage.id, title=passage.title, grade=passage.grade, text=passage.text, items=[
+        ReadingItemOut(id=q.id, topic=q.skill, ask=None, text=q.text, options=tv.shuffled_options(q, rng),
+                       answer=q.answer, rule=reading.BANK.rule_for(q.skill), evidence=ev)
+        for q, ev in zip(passage.questions, passage.evidence)])
+
+
 @router.get("/{bank_name}/topics", response_model=List[TopicOut])
 async def tv_topics(bank_name: BankName, db: AsyncSession = Depends(get_db),
                     learner: User = Depends(require_learner)):
@@ -136,7 +211,7 @@ async def tv_start(request: Request, bank_name: BankName, payload: StartIn, db: 
 
 @router.post("/{bank_name}/finish", response_model=ResultOut)
 @limiter.limit("20/minute")
-async def tv_finish(request: Request, bank_name: BankName, payload: FinishIn, db: AsyncSession = Depends(get_db),
+async def tv_finish(request: Request, bank_name: AnyBank, payload: FinishIn, db: AsyncSession = Depends(get_db),
                     learner: User = Depends(require_learner)):
     bank = BANKS[bank_name]
     try:

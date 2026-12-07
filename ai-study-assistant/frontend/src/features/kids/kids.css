@@ -2079,3 +2079,91 @@
   padding: 12px 18px;
   font-size: 1.2rem;
 }
+
+/* Đọc hiểu (KidReading.jsx) */
+.kid-rd {
+  max-width: 760px;
+}
+.kid-rd-passage,
+.kid-rd-question {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: var(--k-radius);
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow-soft);
+}
+.kid-rd-question.is-wrong {
+  background: var(--k-pink-bg);
+}
+.kid-rd-text {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.8;
+  color: var(--k-text);
+}
+.kid-rd-mark {
+  padding: 2px 4px;
+  border-radius: 6px;
+  background: #ffe066;
+  color: inherit;
+}
+.kid-rd-listen {
+  padding: 6px 14px;
+  font-size: 0.95rem;
+}
+.kid-rd-ask {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--k-ink);
+}
+.kid-rd-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+.kid-rd-option {
+  width: 100%;
+  padding: 12px 16px;
+  border: var(--k-outline);
+  border-radius: 16px;
+  background: var(--k-surface);
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--k-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.kid-rd-option:hover:not(:disabled),
+.kid-rd-option:focus-visible {
+  background: var(--k-yellow-bg);
+}
+.kid-rd-option:disabled {
+  cursor: default;
+}
+.kid-rd-option.is-right {
+  border-color: var(--k-green);
+  background: var(--k-green-bg);
+}
+.kid-rd-option.is-wrong {
+  border-color: var(--k-red);
+  text-decoration: line-through;
+}
+.kid-rd-question .kid-sp-feedback {
+  align-self: stretch;
+}
+.kid-rd-missed {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.7;
+}
+@media (max-width: 560px) {
+  .kid-rd-text {
+    font-size: 1.1rem;
+  }
+}
