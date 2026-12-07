@@ -1,3 +1,4 @@
+import functools
 import logging
 import mimetypes
 import os
@@ -5,20 +6,24 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_user, get_db
+from app.api.dependencies import get_current_user, get_db, is_admin
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.concurrency import SlotTimeout, upload_slots
 from app.core.database import minio_client
+from app.kids import library
+from app.kids.family import family_member_ids
 from app.models.models import Conversation, Document, QuizAttempt, User
+from app.rag import file_check
 from app.rag.semantic_cache import semantic_cache
 from app.rag.vector_store import vector_store
+from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
 from app.worker.tasks import task_process_document
 
 logger = logging.getLogger(__name__)
@@ -50,7 +55,7 @@ def _check_magic_bytes(extension: str, data: bytes) -> bool:
 
 
 async def _upload_size(file: UploadFile) -> int:
-    """Dung lượng file mà KHÔNG đọc nội dung vào RAM (Starlette đã ghi sẵn ra file tạm)."""
+    """File size WITHOUT reading the content into RAM (Starlette has already spooled it to a temp file)."""
     size = getattr(file, "size", None)
     if size is not None:
         return int(size)
@@ -61,10 +66,13 @@ async def _upload_size(file: UploadFile) -> int:
 
 
 async def _enforce_quota(db: AsyncSession, owner_id, incoming_bytes: int) -> None:
-    """Hạn mức mỗi user: số tài liệu và tổng dung lượng. Tài liệu cũ (size_bytes NULL) tính là 0 byte."""
+    """Per-user quota: number of documents and total size. Old documents (size_bytes NULL) count as 0 bytes.
+
+    Library textbooks an admin uploaded are shared infrastructure and do not count against their personal quota.
+    """
     count, used = (await db.execute(
         select(func.count(Document.id), func.coalesce(func.sum(Document.size_bytes), 0))
-        .where(Document.owner_id == owner_id)
+        .where(Document.owner_id == owner_id, Document.is_library.is_not(True))
     )).one()
     max_docs = settings.max_documents_per_user
     if max_docs > 0 and int(count) >= max_docs:
@@ -81,8 +89,16 @@ async def _enforce_quota(db: AsyncSession, owner_id, incoming_bytes: int) -> Non
         )
 
 
+async def _readable(db: AsyncSession, user: User):
+    """Which documents ``user`` may read: administrators manage everything; everyone else reads their own
+    documents, those of their family (parent + children) and the shared textbook library of their grade."""
+    if is_admin(user):
+        return true()
+    return library.readable_document_clause(user, await family_member_ids(db, user))
+
+
 def _store_object(storage_path: str, fileobj, size: int, mime_type: str) -> None:
-    """Ghi file lên MinIO (đồng bộ — gọi trong threadpool). Truyền thẳng file tạm, không nạp cả file vào RAM."""
+    """Write the file to MinIO (synchronous — call in a threadpool). Pass the temp file straight through without loading it all into RAM."""
     if not minio_client.bucket_exists(settings.minio_bucket):
         minio_client.make_bucket(settings.minio_bucket)
     fileobj.seek(0)
@@ -91,14 +107,44 @@ def _store_object(storage_path: str, fileobj, size: int, mime_type: str) -> None
     )
 
 
+def _library_meta(
+    user: User, library_book: bool, grade_level: Optional[int], subject: Optional[str], series: Optional[str],
+) -> Optional[dict]:
+    """Validate the textbook fields of an upload. None = a normal personal document."""
+    if not library_book:
+        return None
+    if not is_admin(user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only administrators can add textbooks.")
+    if grade_level is None or not 1 <= grade_level <= 12:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="grade_level must be 1–12.")
+    if subject not in library.SUBJECTS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown subject. Choose one of: {', '.join(library.SUBJECTS)}.",
+        )
+    series = (series or "").strip() or library.SHARED_SERIES
+    if series not in library.SERIES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown textbook series. Choose one of: {', '.join(library.SERIES)}.",
+        )
+    return {"grade": grade_level, "subject": subject, "series": series}
+
+
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
 @limiter.limit("20/minute")
 async def upload_document(
     request: Request,
     file: UploadFile = File(...),
+    # Shared textbook library (admins only): the book is searchable by every learner of that grade / series.
+    library_book: bool = Form(False),
+    grade_level: Optional[int] = Form(None),
+    subject: Optional[str] = Form(None),
+    textbook_series: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    library_meta = _library_meta(current_user, library_book, grade_level, subject, textbook_series)
     filename = file.filename or ""
     if not filename.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Filename is empty.")
@@ -137,15 +183,28 @@ async def upload_document(
             ),
         )
 
+    # Open the file the way ingestion will: a cut-off download passes the magic-byte check but has no pages.
+    if settings.upload_check_readable:
+        try:
+            await run_in_threadpool(file_check.check_readable, file.file, extension)
+        except file_check.UnreadableDocument as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
     owner_id = current_user.id
-    await _enforce_quota(db, owner_id, size)
-    await db.commit()
+    if library_meta is None:  # textbooks are shared infrastructure, not the admin's personal storage
+        await _enforce_quota(db, owner_id, size)
+        await db.commit()
 
     try:
         async with upload_slots.slot(settings.upload_slot_wait_s):
             document = Document(
                 owner_id=owner_id, filename=filename, mime_type=mime_type, status="pending", size_bytes=size,
             )
+            if library_meta is not None:
+                document.is_library = True
+                document.grade_level = library_meta["grade"]
+                document.subject = library_meta["subject"]
+                document.textbook_series = library_meta["series"]
             db.add(document)
             await db.commit()
             await db.refresh(document)
@@ -173,10 +232,15 @@ async def upload_document(
     # Pass owner_id to Celery so the worker can store it in every Qdrant point.
     # .delay() makes a synchronous network call to the Redis broker: run it in a thread pool, and
     # return a clear 503 if the broker fails (previously: 500 after the file was saved, leaving the document "pending").
+    # Library textbooks get a higher priority so a backlog of large personal PDFs does not hold them up.
     try:
         await run_in_threadpool(
-            task_process_document.delay,
-            str(document.id), storage_path, mime_type, str(owner_id),
+            functools.partial(
+                task_process_document.apply_async,
+                args=(str(document.id), storage_path, mime_type, str(owner_id)),
+                kwargs={} if library_meta is None else {"library_meta": library_meta},
+                priority=PRIORITY_PERSONAL if library_meta is None else PRIORITY_LIBRARY,
+            )
         )
     except Exception as exc:
         logger.exception("Could not enqueue processing for document %s", document.id)
@@ -191,7 +255,9 @@ async def upload_document(
 
 
 @router.get("/{document_id}/status")
+@limiter.limit("120/minute")
 async def get_document_status(
+    request: Request,
     document_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -209,7 +275,7 @@ async def get_document_status(
         ) from exc
 
     result = await db.execute(
-        select(Document).where(Document.id == doc_uuid, Document.owner_id == current_user.id)
+        select(Document).where(Document.id == doc_uuid, await _readable(db, current_user))
     )
     document = result.scalar_one_or_none()
     if document is None:
@@ -220,7 +286,77 @@ async def get_document_status(
         "document_id": str(document.id),
         "filename": document.filename,
         "status": document.status,
+        "error": _error_of(document),
     }
+
+
+class MindmapNode(BaseModel):
+    id: str
+    name: str
+    type: str = "concept"
+    chunk_indices: List[int] = []
+
+
+class MindmapEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    relation: str
+    weight: float = 1.0
+    chunk_index: Optional[int] = None
+
+
+class MindmapResponse(BaseModel):
+    document_id: str
+    enabled: bool
+    nodes: List[MindmapNode]
+    edges: List[MindmapEdge]
+    stats: dict
+
+
+@router.get("/{document_id}/mindmap", response_model=MindmapResponse)
+@limiter.limit("30/minute")
+async def get_document_mindmap(
+    request: Request,
+    document_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Knowledge-graph mindmap for one readable document (own, or a library textbook of the learner's grade).
+
+    Empty when KG is off or not built yet.
+    """
+    try:
+        doc_uuid = uuid.UUID(document_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="document_id is not a valid UUID."
+        ) from exc
+
+    document = (await db.execute(
+        select(Document).where(Document.id == doc_uuid, await _readable(db, current_user))
+    )).scalar_one_or_none()
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    if not settings.kg_enabled:
+        return MindmapResponse(
+            document_id=str(document.id), enabled=False, nodes=[], edges=[], stats={"nodes": 0, "edges": 0},
+        )
+
+    from app.rag import knowledge_graph
+
+    # The graph is stored under the document's owner (the admin, for a library textbook).
+    graph = await run_in_threadpool(
+        knowledge_graph.mindmap_for_document, str(document.id), str(document.owner_id),
+    )
+    return MindmapResponse(
+        document_id=str(document.id),
+        enabled=True,
+        nodes=[MindmapNode(**n) for n in graph.get("nodes") or []],
+        edges=[MindmapEdge(**e) for e in graph.get("edges") or []],
+        stats=graph.get("stats") or {"nodes": 0, "edges": 0},
+    )
 
 
 # List & delete documents
@@ -229,28 +365,116 @@ LIST_LIMIT = 200
 STUCK_PENDING_AFTER = timedelta(minutes=30)
 
 
+def _error_of(document: Document) -> Optional[str]:
+    """Why processing failed (only for failed documents; older failures have no stored reason)."""
+    return (document.error_message or None) if document.status == "failed" else None
+
+
 class DocumentOut(BaseModel):
     id: str
     filename: str
     status: str
+    error: Optional[str] = None        # why processing failed, for status "failed"
     created_at: Optional[datetime] = None
+    owner_name: Optional[str] = None   # set for documents of another family member / (admin view) any user
+    shared: bool = False               # True = belongs to another member of my family (read-only for me)
 
 
-@router.get("", response_model=List[DocumentOut])
-async def list_documents(
+class LibraryDocumentOut(DocumentOut):
+    grade_level: int
+    subject: str
+    subject_name: str
+    textbook_series: Optional[str] = None
+    series_name: Optional[str] = None
+
+
+@router.get("/library", response_model=List[LibraryDocumentOut])
+@limiter.limit("120/minute")
+async def list_library(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Tài liệu của người dùng hiện tại, mới nhất trước (để giao diện khôi phục danh sách sau khi tải lại)."""
+    """Textbooks of the shared library.
+
+    Administrators see every book (any status, to manage them). Learners see the ready books of their grade and
+    series; adults without a grade get an empty list.
+    """
+    query = select(Document).where(Document.is_library.is_(True))
+    if not is_admin(current_user):
+        scope = library.scope_for(current_user)
+        if scope is None:
+            return []
+        query = query.where(library.readable_document_clause(current_user), Document.status == "embedded")
     rows = (await db.execute(
-        select(Document)
-        .where(Document.owner_id == current_user.id)
-        .order_by(Document.created_at.desc())
-        .limit(LIST_LIMIT)
+        query.order_by(Document.grade_level, Document.subject, Document.filename).limit(LIST_LIMIT)
     )).scalars().all()
     return [
-        DocumentOut(id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at)
+        LibraryDocumentOut(
+            id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            error=_error_of(d),
+            grade_level=d.grade_level or 0, subject=d.subject or "khac",
+            subject_name=library.SUBJECTS.get(d.subject or "", d.subject or ""),
+            textbook_series=d.textbook_series, series_name=library.SERIES.get(d.textbook_series or ""),
+        )
         for d in rows
+    ]
+
+
+@router.get("", response_model=List[DocumentOut])
+@limiter.limit("120/minute")
+async def list_documents(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The current user's documents plus those of the rest of their family, newest first (so the UI can restore the
+    list after a reload). Documents of unrelated accounts are never listed.
+
+    Library textbooks are listed by GET /documents/library instead (also for the admin who uploaded them).
+    """
+    members = await family_member_ids(db, current_user)
+    rows = (await db.execute(
+        select(Document, User.username)
+        .join(User, User.id == Document.owner_id)
+        .where(Document.owner_id.in_(members), Document.is_library.is_not(True))
+        .order_by(Document.created_at.desc())
+        .limit(LIST_LIMIT)
+    )).all()
+    return [
+        DocumentOut(
+            id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            error=_error_of(d),
+            owner_name=None if d.owner_id == current_user.id else name, shared=d.owner_id != current_user.id,
+        )
+        for d, name in rows
+    ]
+
+
+@router.get("/admin/all", response_model=List[DocumentOut])
+@limiter.limit("60/minute")
+async def list_all_documents(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Administrators only: every user's personal documents, so they can review and remove them."""
+    if not is_admin(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
+    rows = (await db.execute(
+        select(Document, User.username)
+        .join(User, User.id == Document.owner_id)
+        .where(Document.is_library.is_not(True))
+        .order_by(Document.created_at.desc())
+        .limit(LIST_LIMIT)
+    )).all()
+    return [
+        DocumentOut(
+            id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
+            error=_error_of(d),
+            owner_name=name, shared=d.owner_id != current_user.id,
+        )
+        for d, name in rows
     ]
 
 
@@ -270,11 +494,11 @@ async def delete_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Xóa tài liệu và MỌI dấu vết của nó: vector (Qdrant), file gốc (MinIO), bản ghi (Postgres).
+    """Delete the document and EVERY trace of it: vectors (Qdrant), original file (MinIO), record (Postgres).
 
-    Thứ tự được chọn để lỗi nào cũng không để lại thứ gì không dọn được:
-    vector trước (lỗi => dừng, báo 502, thử lại được) -> bản ghi DB -> file MinIO (lỗi chỉ ghi log).
-    Câu trả lời đã cache của user cũng bị vô hiệu vì có thể trích dẫn tài liệu này.
+    The order is chosen so that no failure leaves anything that cannot be cleaned up:
+    vectors first (failure => stop, report 502, retry is possible) -> DB record -> MinIO file (failure is only logged).
+    The user's cached answers are also invalidated because they may cite this document.
     """
     try:
         doc_uuid = uuid.UUID(document_id)
@@ -283,11 +507,18 @@ async def delete_document(
             status_code=status.HTTP_400_BAD_REQUEST, detail="document_id is not a valid UUID."
         ) from exc
 
-    document = (await db.execute(
-        select(Document).where(Document.id == doc_uuid, Document.owner_id == current_user.id)
-    )).scalar_one_or_none()
+    # Only the owner deletes a document (family members only read it); administrators may delete any document.
+    query = select(Document).where(Document.id == doc_uuid)
+    if not is_admin(current_user):
+        query = query.where(Document.owner_id == current_user.id)
+    document = (await db.execute(query)).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    doc_owner = await db.get(User, document.owner_id)
+    # Cached answers of every family member may cite this document, not only the owner's.
+    family_ids = (
+        [str(i) for i in await family_member_ids(db, doc_owner)] if doc_owner is not None else [str(document.owner_id)]
+    )
 
     if document.status == "pending" and _is_recent(document.created_at):
         # The worker is embedding this document: deleting it now would leave orphaned vectors written afterward.
@@ -296,7 +527,7 @@ async def delete_document(
             detail="Document is still being processed. Please try again in a moment.",
         )
 
-    owner_id = str(current_user.id)
+    owner_id = str(document.owner_id)   # the document's owner (an admin may be deleting someone else's file)
     try:
         await run_in_threadpool(vector_store.delete_document, str(document.id), owner_id)
     except Exception as exc:
@@ -321,5 +552,8 @@ async def delete_document(
         except Exception:  # noqa: BLE001 - The record is already deleted; an orphaned file is harmless, just log it.
             logger.warning("Could not remove object %s from MinIO", storage_path, exc_info=True)
 
-    await semantic_cache.invalidate_owner(owner_id)
+    for member in dict.fromkeys([owner_id, *family_ids]):
+        await semantic_cache.invalidate_owner(member)
+    if document.is_library:  # learners' cached answers may cite this textbook
+        await semantic_cache.invalidate_owner(library.CACHE_OWNER)
     return None

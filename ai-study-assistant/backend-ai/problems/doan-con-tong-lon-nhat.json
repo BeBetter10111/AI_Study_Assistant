@@ -1,0 +1,63 @@
+{
+  "slug": "doan-con-tong-lon-nhat",
+  "title": "Most profitable stretch",
+  "difficulty": "medium",
+  "topics": [
+    "arrays",
+    "dynamic-programming",
+    "greedy"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "checker": "tokens",
+  "statement_md": "The club's drink stand records its profit/loss over $n$ consecutive days: day $i$ earns $a_i$ (negative means a loss).\n\nThe committee wants to choose **a non-empty stretch of consecutive days** with the largest total profit for a summary article. Print that largest total profit.",
+  "input_format": "Line 1: the integer n.\nLine 2: n integers a1, a2, ..., an.",
+  "output_format": "One integer: the largest sum of a non-empty contiguous subarray.",
+  "constraints_md": "- 1 ≤ n ≤ 2·10^5\n- -10^9 ≤ ai ≤ 10^9",
+  "reference_solution": "import sys\ndata = sys.stdin.buffer.read().split()\nn = int(data[0])\nbest = cur = int(data[1])\nfor x in map(int, data[2:n + 1]):\n    cur = max(x, cur + x)\n    best = max(best, cur)\nprint(best)\n",
+  "generator": "def generate(rng, size):\n    n = max(1, min(size, 200000))\n    lo = -10 ** 9 if size > 50 else -9\n    hi = 10 ** 9 if size > 50 else 9\n    vals = [rng.randint(lo, hi) for _ in range(n)]\n    return f\"{n}\\n{' '.join(map(str, vals))}\\n\"\n",
+  "tests": [
+    {
+      "input": "6\n-2 3 -1 4 -6 2\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "6\n"
+    },
+    {
+      "input": "1\n5\n",
+      "tag": "single"
+    },
+    {
+      "input": "1\n-5\n",
+      "tag": "single"
+    },
+    {
+      "input": "4\n-3 -1 -7 -2\n",
+      "tag": "negative"
+    },
+    {
+      "input": "5\n0 0 0 0 0\n",
+      "tag": "zero"
+    },
+    {
+      "input": "3\n1000000000 1000000000 1000000000\n",
+      "tag": "max"
+    },
+    {
+      "input": "5\n5 -10 3 -1 4\n",
+      "tag": "edge"
+    }
+  ],
+  "random_tests": [
+    {
+      "size": 12,
+      "count": 2,
+      "tag": "random"
+    },
+    {
+      "size": 200000,
+      "count": 2,
+      "tag": "large"
+    }
+  ]
+}

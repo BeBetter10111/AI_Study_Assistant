@@ -1,4 +1,4 @@
-"""Logic thuần của app/rag/evaluation.py — không cần ragas/LLM."""
+"""Pure logic of app/rag/evaluation.py — no ragas/LLM needed."""
 import json
 
 import pytest

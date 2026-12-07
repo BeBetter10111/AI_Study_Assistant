@@ -1,4 +1,4 @@
-"""Liệt kê/xóa tài liệu, lịch sử hội thoại (CRUD + lưu qua streaming), kiểm tra JWT_SECRET."""
+"""List/delete documents, conversation history (CRUD + saving via streaming), JWT_SECRET check."""
 import json
 import sys
 import uuid

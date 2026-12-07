@@ -1,4 +1,4 @@
-"""Luồng quên mật khẩu: forgot -> verify code -> reset -> login lại."""
+"""Forgot-password flow: forgot -> verify code -> reset -> log in again."""
 import uuid
 from datetime import timedelta
 
@@ -12,6 +12,11 @@ from app.models.models import PasswordResetToken
 OLD_PW = "oldpassword1"
 NEW_PW = "brandnewpass2"
 EMAIL = "reset@example.com"
+
+
+@pytest.fixture(autouse=True)
+def _limits_off(no_rate_limit):
+    """Rate limiting has its own tests (test_abuse_limits.py); here it would only add up across tests."""
 
 
 @pytest.fixture
@@ -31,7 +36,7 @@ async def _register(client, email=EMAIL, username="resetuser"):
 
 
 async def _protected_call(client, token):
-    """Gọi một endpoint cần đăng nhập (quiz submit); 401 nếu token bị từ chối."""
+    """Call an endpoint that requires login (quiz submit); 401 if the token is rejected."""
     return await client.post(
         f"/api/quiz/{uuid.uuid4()}/submit",
         headers={"Authorization": f"Bearer {token}"},

@@ -1,8 +1,15 @@
-"""Test tích hợp qua HTTP thật (httpx.AsyncClient + ASGITransport), DB SQLite
-trong bộ nhớ. Đây chính là các trường hợp biên đã từng gây lỗi thật trong
-quá trình phát triển — giữ lại làm regression test để không tái diễn.
+"""Integration tests over real HTTP (httpx.AsyncClient + ASGITransport), SQLite DB
+in memory. These are the edge cases that caused real bugs during
+development — kept as regression tests so they do not recur.
 """
 import uuid
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _limits_off(no_rate_limit):
+    pass
 
 
 async def test_health_check(app_client):
@@ -64,33 +71,44 @@ async def test_upload_rejects_unsupported_extension(app_client):
     assert response.status_code == 415
 
 
-async def test_document_status_rejects_invalid_uuid(app_client):
-    response = await app_client.get("/api/documents/not-a-uuid/status")
+@pytest.mark.parametrize("method,path", [
+    ("get", f"/api/documents/{uuid.uuid4()}/status"),
+    ("post", "/api/chat/query"),
+    ("post", "/api/quiz/generate"),
+])
+async def test_ai_endpoints_require_login(app_client, method, path):
+    kwargs = {"json": {"question": "x", "topic": "x"}} if method == "post" else {}
+    response = await getattr(app_client, method)(path, **kwargs)
+    assert response.status_code == 401
+
+
+async def test_document_status_rejects_invalid_uuid(app_client, auth_headers):
+    response = await app_client.get("/api/documents/not-a-uuid/status", headers=auth_headers)
     assert response.status_code == 400
 
 
-async def test_document_status_404_for_unknown_document(app_client):
-    response = await app_client.get(f"/api/documents/{uuid.uuid4()}/status")
+async def test_document_status_404_for_unknown_document(app_client, auth_headers):
+    response = await app_client.get(f"/api/documents/{uuid.uuid4()}/status", headers=auth_headers)
     assert response.status_code == 404
 
 
-async def test_chat_query_rejects_empty_question(app_client):
-    response = await app_client.post("/api/chat/query", json={"question": "   "})
+async def test_chat_query_rejects_empty_question(app_client, auth_headers):
+    response = await app_client.post("/api/chat/query", json={"question": "   "}, headers=auth_headers)
     assert response.status_code == 400
 
 
-async def test_chat_query_answers_gracefully_with_no_documents(app_client):
+async def test_chat_query_answers_gracefully_with_no_documents(app_client, auth_headers):
     response = await app_client.post(
-        "/api/chat/query", json={"question": "What is in the syllabus?"}
+        "/api/chat/query", json={"question": "What is in the syllabus?"}, headers=auth_headers
     )
     assert response.status_code == 200
     body = response.json()
     assert body["citations"] == []
 
 
-async def test_quiz_generate_404_without_matching_context(app_client):
+async def test_quiz_generate_404_without_matching_context(app_client, auth_headers):
     response = await app_client.post(
-        "/api/quiz/generate", json={"topic": "OOP", "num_questions": 3}
+        "/api/quiz/generate", json={"topic": "OOP", "num_questions": 3}, headers=auth_headers
     )
     assert response.status_code == 404
 

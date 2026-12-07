@@ -1,0 +1,64 @@
+{
+  "slug": "len-cau-thang",
+  "title": "Climbing the hall stairs",
+  "difficulty": "hard",
+  "topics": [
+    "dynamic-programming",
+    "prefix-sums"
+  ],
+  "time_limit_ms": 2000,
+  "memory_mb": 256,
+  "checker": "tokens",
+  "statement_md": "The hall's staircase has $n$ steps. With each move you can climb from $1$ to $m$ steps. In how many ways can you go from the bottom of the stairs (step 0) to exactly step $n$?\n\nSince the result can be very large, print the remainder when divided by $10^9 + 7$.",
+  "input_format": "One line with two integers n and m.",
+  "output_format": "One integer: the number of ways, modulo 1000000007.",
+  "constraints_md": "- 1 ≤ n ≤ 10^5\n- 1 ≤ m ≤ 10^5",
+  "reference_solution": "import sys\nMOD = 10 ** 9 + 7\nn, m = map(int, sys.stdin.read().split())\nways = [0] * (n + 1)\nprefix = [0] * (n + 2)\nways[0] = 1\nprefix[1] = 1\nfor i in range(1, n + 1):\n    lo = max(0, i - m)\n    ways[i] = (prefix[i] - prefix[lo]) % MOD\n    prefix[i + 1] = (prefix[i] + ways[i]) % MOD\nprint(ways[n])\n",
+  "generator": "def generate(rng, size):\n    n = max(1, min(size, 100000))\n    m = rng.randint(1, max(1, min(n, 100000)))\n    return f\"{n} {m}\\n\"\n",
+  "tests": [
+    {
+      "input": "4 2\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "5\n"
+    },
+    {
+      "input": "3 3\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "4\n"
+    },
+    {
+      "input": "1 1\n",
+      "tag": "min"
+    },
+    {
+      "input": "5 1\n",
+      "tag": "edge"
+    },
+    {
+      "input": "10 100000\n",
+      "tag": "edge"
+    },
+    {
+      "input": "100000 1\n",
+      "tag": "max"
+    },
+    {
+      "input": "100000 100000\n",
+      "tag": "max"
+    }
+  ],
+  "random_tests": [
+    {
+      "size": 8,
+      "count": 2,
+      "tag": "random"
+    },
+    {
+      "size": 100000,
+      "count": 2,
+      "tag": "large"
+    }
+  ]
+}

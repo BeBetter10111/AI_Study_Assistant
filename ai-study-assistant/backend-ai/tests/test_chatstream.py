@@ -1,4 +1,4 @@
-"""/api/chat/query/stream — bước xử lý, token streaming, semantic cache, lỗi, hủy khi client ngắt."""
+"""/api/chat/query/stream — processing steps, token streaming, semantic cache, errors, cancellation when the client disconnects."""
 import json
 import threading
 import types
@@ -38,7 +38,7 @@ async def _login(client, name="alice"):
     return {"Authorization": f"Bearer {res.json()['access_token']}"}
 
 
-def _fake_stream(tokens=("Answer ", "[1]"), error=None, record=None):
+def _fake_stream(tokens=("Answer ", "[1]"), error=None, record=None, stats=None):
     def fake(prompt, system_prompt, *a, **k):
         if record is not None:
             record.append(prompt)
@@ -49,7 +49,7 @@ def _fake_stream(tokens=("Answer ", "[1]"), error=None, record=None):
                 return
             for t in tokens:
                 yield {"token": t}
-            yield {"done": True}
+            yield {"done": True, **(stats or {})}
 
         return gen()
 
@@ -80,6 +80,7 @@ async def test_stream_reports_real_steps_tokens_then_result(app_client, monkeypa
         ("intent", "running"), ("intent", "done"),
         ("search", "running"), ("search", "done"),
         ("generate", "running"), ("generate", "done"),
+        ("verify", "running"), ("verify", "done"),     # post-generation groundedness check
     ]
     search_done = next(e for e in events if e.get("id") == "search" and e["status"] == "done")
     assert "Page 3" in search_done["detail"]
@@ -89,9 +90,36 @@ async def test_stream_reports_real_steps_tokens_then_result(app_client, monkeypa
     assert events[-1]["data"]["answer"] == "Answer [1]"
     assert events[-1]["data"]["cached"] is False
     assert events[-1]["data"]["citations"][0]["page_number"] == 3
+    assert events[-1]["data"]["ttft_ms"] is not None and events[-1]["data"]["ttft_ms"] >= 0
+    assert events[-1]["data"]["ttft_ms"] <= events[-1]["data"]["latency_ms"]
+    assert events[-1]["data"]["tokens_per_s"] is None      # backend reported no eval stats
     # Tokens arrive BEFORE the result (this is what makes text appear progressively in the UI).
     kinds = [e["type"] for e in events]
     assert kinds.index("token") < kinds.index("result")
+
+
+async def test_stream_result_reports_tokens_per_s_when_backend_gives_eval_stats(app_client, monkeypatch):
+    headers = await _login(app_client)
+    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    stats = {"eval_count": 50, "eval_duration": 2_000_000_000}     # 50 tokens in 2 s (ns)
+    monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(stats=stats))
+
+    events = _events(await _ask(app_client, headers))
+
+    assert events[-1]["data"]["tokens_per_s"] == pytest.approx(25.0)
+    assert events[-1]["data"]["ttft_ms"] >= 0
+
+
+async def test_slow_first_token_logs_ttft_warning(app_client, monkeypatch, caplog):
+    headers = await _login(app_client)
+    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
+    monkeypatch.setattr(settings, "max_ttft_ms", -1)
+
+    with caplog.at_level("WARNING", logger=chat_module.logger.name):
+        await _ask(app_client, headers)
+
+    assert any("TTFT" in r.getMessage() for r in caplog.records)
 
 
 async def test_no_hits_skips_generation(app_client, monkeypatch):

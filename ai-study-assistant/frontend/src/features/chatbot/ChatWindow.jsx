@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "../../components/Icons";
+import MindmapPanel from "../mindmap/MindmapPanel";
+import ConfidenceBadge from "./ConfidenceBadge";
 import { askQuestionStream, createConversation, getErrorMessage } from "../../services/api";
 
 // conversationId / initialMessages: saved conversation (null + [] = new conversation). App changes this component's `key`
 // when the user opens a different conversation, so these values only need to be read during initialization.
 export default function ChatWindow({
   documentId = null,
-  scopeLabel = "Tất cả tài liệu",
+  scopeLabel = "All documents",
   hasDocuments = false,
   conversationId = null,
   initialMessages = [],
@@ -23,6 +25,8 @@ export default function ChatWindow({
   const scrollRef = useRef(null);
   const wasLoading = useRef(false);
   const abortRef = useRef(null);
+  const [showMindmap, setShowMindmap] = useState(false);
+  const [speakingIndex, setSpeakingIndex] = useState(null);
 
   // The input grows with its content (up to ~6 lines).
   useEffect(() => {
@@ -38,7 +42,29 @@ export default function ChatWindow({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, steps, error]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    if (typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel();
+  }, []);
+
+  // Read text aloud with the browser's Web Speech API (pronunciation practice for language answers).
+  const speak = (text, index) => {
+    const synth = typeof window !== "undefined" ? window.speechSynthesis : null;
+    if (!synth || !text) return;
+    if (speakingIndex === index) {
+      synth.cancel();
+      setSpeakingIndex(null);
+      return;
+    }
+    synth.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    // Heuristic: Vietnamese diacritics -> vi-VN, otherwise English.
+    utter.lang = /[à-ỹđ]/i.test(text) ? "vi-VN" : "en-US";
+    utter.onend = () => setSpeakingIndex(null);
+    utter.onerror = () => setSpeakingIndex(null);
+    setSpeakingIndex(index);
+    synth.speak(utter);
+  };
 
   useEffect(() => {
     if (wasLoading.current && !isLoading) textareaRef.current?.focus();
@@ -55,8 +81,9 @@ export default function ChatWindow({
 
   const handleStop = () => abortRef.current?.abort();
 
-  const handleSend = async () => {
-    const question = input.trim();
+  // `preset`: a quick reply (e.g. "Gợi ý tiếp" under a homework hint); otherwise the text box is sent.
+  const handleSend = async (preset) => {
+    const question = (typeof preset === "string" ? preset : input).trim();
     if (!question || isLoading) return;
 
     const history = buildHistory();
@@ -77,14 +104,14 @@ export default function ChatWindow({
         console.warn("Could not create a conversation; this chat will not be saved:", err?.message);
         // Conversation limit reached (403): the assistant can still respond, but explain why this conversation was not saved.
         if (err?.response?.status === 403) {
-          saveWarning = `${getErrorMessage(err, "")} Cuộc trò chuyện này sẽ không được lưu.`.trim();
+          saveWarning = `${getErrorMessage(err, "")} This conversation will not be saved.`.trim();
         }
       }
     }
 
     const userMessage = { role: "user", content: question };
     setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+    if (typeof preset !== "string") setInput(""); // a quick reply keeps whatever is being typed
     setIsLoading(true);
     setError(saveWarning);
     setSteps([]);
@@ -128,8 +155,15 @@ export default function ChatWindow({
             }
           } else if (event.type === "result") {
             answered = true;
-            const { answer, citations, intent, cached } = event.data;
-            const finalMsg = { role: "assistant", content: answer, citations, intent, cached, steps: collected };
+            const {
+              answer, citations, intent, cached, domain, tts_text: ttsText, tool_used: toolUsed,
+              confidence, confidence_label: confidenceLabel, unsupported_claims: unsupportedClaims,
+              invalid_citations: invalidCitations,
+            } = event.data;
+            const finalMsg = {
+              role: "assistant", content: answer, citations, intent, cached, domain, ttsText, toolUsed, steps: collected,
+              confidence, confidenceLabel, unsupportedClaims, invalidCitations,
+            };
             const wasStreaming = streamingStarted;
             setMessages((prev) => (wasStreaming ? [...prev.slice(0, -1), finalMsg] : [...prev, finalMsg]));
           } else if (event.type === "error") {
@@ -142,7 +176,7 @@ export default function ChatWindow({
       );
       if (!answered && !failed) {
         markPartial();
-        setError("Trợ lý không trả về câu trả lời. Vui lòng thử lại.");
+        setError("The assistant did not return an answer. Please try again.");
       }
     } catch (err) {
       markPartial();
@@ -172,11 +206,11 @@ export default function ChatWindow({
       <div className="chat-scroll" ref={scrollRef}>
         {isEmpty ? (
           <div className="hero">
-            <h1 className="hero-title">Hôm nay bạn muốn ôn gì?</h1>
+            <h1 className="hero-title">What would you like to study today?</h1>
             <p className="hero-sub">
               {hasDocuments
-                ? "Hỏi bất kỳ điều gì về tài liệu đã tải lên."
-                : "Tải tài liệu lên ở thanh bên rồi đặt câu hỏi về nội dung."}
+                ? "Ask anything about the documents you uploaded."
+                : "Upload documents from the sidebar, then ask questions about their content."}
             </p>
           </div>
         ) : (
@@ -189,19 +223,40 @@ export default function ChatWindow({
               ) : (
                 <div key={index}>
                   <div className="msg-ai">{message.content}</div>
-                  {message.partial && <p className="msg-extra">Câu trả lời chưa hoàn chỉnh (đã dừng hoặc bị gián đoạn).</p>}
+                  <ConfidenceBadge
+                    confidence={message.confidence}
+                    label={message.confidenceLabel}
+                    unsupportedClaims={message.unsupportedClaims}
+                    invalidCitations={message.invalidCitations}
+                  />
+                  {message.ttsText && typeof window !== "undefined" && window.speechSynthesis && (
+                    <button type="button" className="msg-action" onClick={() => speak(message.ttsText, index)}>
+                      {speakingIndex === index ? "Stop reading" : "Listen to pronunciation"}
+                    </button>
+                  )}
+                  {message.intent === "homework_hint" && index === messages.length - 1 && !isLoading && (
+                    // Homework coach: the learner asks for the next hint or answers in the text box.
+                    <div className="msg-extra">
+                      <button type="button" className="msg-action" onClick={() => handleSend("Gợi ý tiếp")}>
+                        💡 Gợi ý tiếp
+                      </button>{" "}
+                      <span>hoặc gõ câu trả lời của bạn vào ô bên dưới ✏️</span>
+                    </div>
+                  )}
+                  {message.toolUsed && <p className="msg-extra">Tool used: {message.toolUsed}</p>}
+                  {message.partial && <p className="msg-extra">The answer is incomplete (stopped or interrupted).</p>}
                   {message.cached && (
-                    <p className="msg-extra">Trả lời từ một câu hỏi tương tự đã hỏi trước đó.</p>
+                    <p className="msg-extra">Answer from a previously asked, similar question.</p>
                   )}
                   {message.steps && message.steps.length > 0 && (
                     <details className="msg-extra">
-                      <summary>Xem các bước xử lý</summary>
+                      <summary>View processing steps</summary>
                       <StepList steps={message.steps} />
                     </details>
                   )}
                   {message.citations && message.citations.length > 0 && (
                     <details className="msg-extra">
-                      <summary>Nguồn trích dẫn ({message.citations.length})</summary>
+                      <summary>Citations ({message.citations.length})</summary>
                       <ul className="sources">
                         {message.citations.map((citation, cIndex) => (
                           <li key={cIndex} className="source">
@@ -220,7 +275,7 @@ export default function ChatWindow({
               <div className="live msg-extra" role="status">
                 {steps.length === 0 ? (
                   <span className="step">
-                    <span className="spinner" /> Đang bắt đầu…
+                    <span className="spinner" /> Starting…
                   </span>
                 ) : (
                   <StepList steps={steps} />
@@ -237,14 +292,17 @@ export default function ChatWindow({
       </div>
 
       <div className="composer-wrap">
+        {showMindmap && documentId && (
+          <MindmapPanel documentId={documentId} onClose={() => setShowMindmap(false)} />
+        )}
         <div className="composer">
           <textarea
             ref={textareaRef}
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Đặt câu hỏi về tài liệu của bạn…"
-            aria-label="Câu hỏi"
+            placeholder="Ask a question about your documents…"
+            aria-label="Question"
             rows={1}
             disabled={isLoading}
           />
@@ -252,8 +310,13 @@ export default function ChatWindow({
             <span className="scope" title={scopeLabel}>
               {scopeLabel}
             </span>
+            {documentId && (
+              <button type="button" className="msg-action" onClick={() => setShowMindmap((v) => !v)} aria-pressed={showMindmap}>
+                Mind map
+              </button>
+            )}
             {isLoading ? (
-              <button type="button" className="send" onClick={handleStop} aria-label="Dừng trả lời" title="Dừng">
+              <button type="button" className="send" onClick={handleStop} aria-label="Stop answer" title="Stop">
                 <Icon name="stop" size={17} />
               </button>
             ) : (
@@ -262,7 +325,7 @@ export default function ChatWindow({
                 className="send"
                 onClick={handleSend}
                 disabled={!input.trim()}
-                aria-label="Gửi câu hỏi"
+                aria-label="Send question"
               >
                 <Icon name="send" size={17} />
               </button>

@@ -1,4 +1,4 @@
-"""Test thuần logic — không cần DB/API, chạy cực nhanh trong CI."""
+"""Pure-logic tests — no DB/API needed, run extremely fast in CI."""
 import pytest
 
 from app.rl import agent
@@ -28,21 +28,49 @@ def test_reward_is_always_clamped_between_0_and_1():
     assert 0.0 <= compute_reward(False, 1000.0, 100) <= 1.0
 
 
-def test_difficulty_promotes_after_consecutive_correct_answers():
-    user_id = "test-user-promote"
+@pytest.fixture
+def memory_store(monkeypatch):
+    """The agent persists through Redis + Postgres (state_store); here a dict stands in so the test checks the
+    promotion/demotion policy itself, not the storage."""
+    states = {}
+
+    async def load(user_id, db):
+        return dict(states.get(user_id, {"difficulty_index": 0, "reward_history": []}))
+
+    async def save(user_id, state, db):
+        states[user_id] = dict(state)
+
+    monkeypatch.setattr(agent, "load_state", load)
+    monkeypatch.setattr(agent, "save_state", save)
+    return states
+
+
+async def test_difficulty_promotes_after_consecutive_correct_answers(memory_store):
     difficulty = "easy"
     for _ in range(5):
-        difficulty = agent.update_state(
-            user_id, {"is_correct": True, "response_time_s": 1.0, "hints_used": 0}
+        difficulty = await agent.update_state(
+            "test-user-promote", {"is_correct": True, "response_time_s": 1.0, "hints_used": 0}, db=None
         )
     assert difficulty == "hard"
+    assert len(memory_store["test-user-promote"]["reward_history"]) == 5
 
 
-def test_difficulty_demotes_after_consecutive_wrong_answers():
-    user_id = "test-user-demote"
+async def test_difficulty_demotes_after_consecutive_wrong_answers(memory_store):
+    memory_store["test-user-demote"] = {"difficulty_index": 1, "reward_history": []}  # start at medium
     difficulty = "medium"
     for _ in range(5):
-        difficulty = agent.update_state(
-            user_id, {"is_correct": False, "response_time_s": 40.0, "hints_used": 3}
+        difficulty = await agent.update_state(
+            "test-user-demote", {"is_correct": False, "response_time_s": 40.0, "hints_used": 3}, db=None
         )
     assert difficulty == "easy"
+
+
+async def test_current_difficulty_reads_state_without_changing_it(memory_store):
+    memory_store["u"] = {"difficulty_index": 2, "reward_history": [0.9]}
+    assert await agent.get_current_difficulty("u", db=None) == "hard"
+    assert memory_store["u"]["reward_history"] == [0.9]
+
+
+async def test_update_state_requires_user_id(memory_store):
+    with pytest.raises(ValueError):
+        await agent.update_state("", {"is_correct": True}, db=None)

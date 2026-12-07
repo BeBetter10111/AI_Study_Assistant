@@ -12,7 +12,22 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
-from app.api.endpoints import auth, chat, conversations, documents, quiz
+from app.api.endpoints import (
+    auth,
+    chat,
+    conversations,
+    documents,
+    exams,
+    family,
+    kids_practice,
+    kids_vietnamese,
+    kids_writing,
+    lecturer,
+    practice,
+    practice_admin,
+    quiz,
+    speech,
+)
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core import conversation_store
@@ -22,6 +37,7 @@ from app.core.llm_engine import llm_engine
 from app.core.request_limits import UploadSizeLimitMiddleware
 from app.core.schema import ensure_schema
 from app.core.security_check import enforce_jwt_secret
+from app.practice.authoring import jobs as authoring_jobs
 from app.rag import vector_store as vs
 
 logger = logging.getLogger(__name__)
@@ -62,14 +78,14 @@ ALLOWED_ORIGINS = _expand_local_origins(
 
 
 class UnhandledErrorMiddleware:
-    """Biến exception chưa được xử lý thành JSON 500 *nằm bên trong* CORS.
+    """Turn an unhandled exception into a JSON 500 that sits *inside* CORS.
 
-    Starlette đặt ServerErrorMiddleware ở lớp NGOÀI CÙNG, bên ngoài
-    CORSMiddleware, nên một lỗi 500 bất ngờ (DB/Redis lỗi, bug...) được trả về
-    KHÔNG có header Access-Control-Allow-Origin. Trình duyệt chặn response đó
-    và axios chỉ thấy "Network Error" — che mất lỗi thật. Middleware này bắt lỗi
-    ở lớp trong để CORS vẫn gắn header, giúp frontend đọc được 500 và backend
-    log đầy đủ traceback.
+    Starlette places ServerErrorMiddleware at the OUTERMOST layer, outside
+    CORSMiddleware, so an unexpected 500 error (DB/Redis failure, bug...) is returned
+    WITHOUT an Access-Control-Allow-Origin header. The browser blocks that response
+    and axios only sees "Network Error" — hiding the real error. This middleware catches the error
+    in the inner layer so CORS still attaches the header, letting the frontend read the 500 and the backend
+    log the full traceback.
     """
 
     def __init__(self, app):
@@ -110,8 +126,8 @@ async def lifespan(_app):
     # Fail fast: with a default/weak JWT_SECRET, anyone can forge tokens. This must run BEFORE anything else.
     enforce_jwt_secret(settings.jwt_secret, settings.app_env)
 
-    # A pre-existing database may lack columns/tables required by the current code (init_db.sql only runs when
-    # the volume is empty) -> user queries raise UndefinedColumnError and registration/login return HTTP 500.
+    # A pre-existing database may lack columns/tables required by the current code (Postgres only runs the
+    # migrations itself when the volume is empty) -> user queries raise UndefinedColumnError and login returns 500.
     if settings.auto_migrate_schema:
         try:
             await ensure_schema(engine)
@@ -128,6 +144,16 @@ async def lifespan(_app):
             logger.info("Removed %d stale empty conversation(s).", removed)
     except Exception:  # noqa: BLE001
         logger.warning("Could not purge stale empty conversations", exc_info=True)
+
+    # Problem-generation jobs run on a thread inside this process: any job left queued/running by a previous
+    # process can never finish, so mark it failed (the board can simply generate again).
+    try:
+        async with coredb.async_session() as session:
+            interrupted = await authoring_jobs.recover_interrupted(session)
+        if interrupted:
+            logger.warning("Marked %d interrupted problem-generation job(s) as failed.", interrupted)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not recover problem-generation jobs", exc_info=True)
 
     def _warm():
         try:
@@ -154,8 +180,8 @@ app.state.limiter = limiter
 
 
 def _retry_after_seconds(exc: RateLimitExceeded) -> int | None:
-    """Độ dài cửa sổ giới hạn (giây). slowapi KHÔNG có thuộc tính ``retry_after``
-    (code cũ dùng getattr nên header Retry-After không bao giờ được gửi)."""
+    """Length of the rate-limit window (seconds). slowapi has NO ``retry_after`` attribute
+    (the old code used getattr, so the Retry-After header was never sent)."""
     try:
         return int(exc.limit.limit.get_expiry())
     except Exception:  # noqa: BLE001 - Do not let a secondary error break the 429 response.
@@ -182,6 +208,13 @@ app.add_middleware(
     path="/api/documents/upload",
     max_body_bytes=documents.MAX_UPLOAD_SIZE_BYTES + 1024 * 1024,  # +1 MB for multipart overhead.
 )
+# Audio uploads for speaking practice are small; reject oversized bodies before Starlette spools them to disk.
+for _speech_path in ("/api/speech/transcribe", "/api/speech/practice"):
+    app.add_middleware(
+        UploadSizeLimitMiddleware,
+        path=_speech_path,
+        max_body_bytes=settings.stt_max_audio_mb * 1024 * 1024 + 1024 * 1024,
+    )
 app.add_middleware(UnhandledErrorMiddleware)
 
 # CORS — explicit allow-list instead of wildcard "*".
@@ -198,6 +231,15 @@ app.include_router(documents.router, prefix="/api/documents", tags=["documents"]
 app.include_router(chat.router, prefix="/api/chat", tags=["chat"])
 app.include_router(conversations.router, prefix="/api/conversations", tags=["conversations"])
 app.include_router(quiz.router, prefix="/api/quiz", tags=["quiz"])
+app.include_router(exams.router, prefix="/api/exams", tags=["exams"])
+app.include_router(lecturer.router, prefix="/api/lecturer", tags=["lecturer"])
+app.include_router(speech.router, prefix="/api/speech", tags=["speech"])
+app.include_router(family.router, prefix="/api/family", tags=["family"])
+app.include_router(kids_practice.router, prefix="/api/kids", tags=["kids"])
+app.include_router(kids_vietnamese.router, prefix="/api/kids", tags=["kids"])
+app.include_router(kids_writing.router, prefix="/api/kids", tags=["kids"])
+app.include_router(practice.router, prefix="/api/practice", tags=["practice"])
+app.include_router(practice_admin.router, prefix="/api/practice/admin", tags=["practice-admin"])
 
 @app.get("/health")
 async def health(response: Response, db: AsyncSession = Depends(get_db)):

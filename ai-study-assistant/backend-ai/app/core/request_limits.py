@@ -1,9 +1,9 @@
-"""Chặn request upload QUÁ LỚN trước khi bị đọc.
+"""Block OVERSIZED upload requests before they are read.
 
-Starlette phân tích multipart và ghi TOÀN BỘ body ra file tạm TRƯỚC khi hàm endpoint được gọi, nên kiểm tra
-kích thước trong endpoint là quá muộn: một request 20 GB đã ngốn xong 20 GB ổ đĩa. Middleware này đứng ngoài
-cùng và từ chối sớm — theo header ``Content-Length`` nếu có, còn nếu client gửi kiểu chunked (không có header)
-thì đếm byte lúc nhận và cắt khi vượt ngưỡng.
+Starlette parses multipart and writes the ENTIRE body to a temp file BEFORE the endpoint function is called, so checking
+the size inside the endpoint is too late: a 20 GB request has already consumed 20 GB of disk. This middleware sits outermost
+and rejects early — by the ``Content-Length`` header if present, and if the client sends chunked (no header)
+it counts bytes as they arrive and cuts off past the limit.
 """
 from __future__ import annotations
 

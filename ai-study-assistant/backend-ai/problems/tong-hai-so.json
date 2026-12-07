@@ -1,0 +1,64 @@
+{
+  "slug": "tong-hai-so",
+  "title": "Sum of two numbers",
+  "difficulty": "easy",
+  "topics": [
+    "io",
+    "math"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "checker": "tokens",
+  "statement_md": "The club's warm-up problem: given two integers $a$ and $b$, print their sum.\n\nDon't forget that numbers can be **negative** and very **large**.",
+  "input_format": "One line with two integers a and b, separated by a space.",
+  "output_format": "Print a single integer: a + b.",
+  "constraints_md": "- -10^18 ≤ a, b ≤ 10^18",
+  "reference_solution": "import sys\na, b = map(int, sys.stdin.read().split())\nprint(a + b)\n",
+  "generator": "def generate(rng, size):\n    bound = min(10 ** 18, 10 ** min(18, size))\n    return f\"{rng.randint(-bound, bound)} {rng.randint(-bound, bound)}\\n\"\n",
+  "tests": [
+    {
+      "input": "3 5\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "8\n"
+    },
+    {
+      "input": "-7 2\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "-5\n"
+    },
+    {
+      "input": "0 0\n",
+      "tag": "zero"
+    },
+    {
+      "input": "-1 1\n",
+      "tag": "edge"
+    },
+    {
+      "input": "1000000000000000000 1000000000000000000\n",
+      "tag": "max"
+    },
+    {
+      "input": "-1000000000000000000 -1000000000000000000\n",
+      "tag": "min"
+    },
+    {
+      "input": "999999999999999999 -1\n",
+      "tag": "edge"
+    }
+  ],
+  "random_tests": [
+    {
+      "size": 9,
+      "count": 2,
+      "tag": "random"
+    },
+    {
+      "size": 18,
+      "count": 1,
+      "tag": "large"
+    }
+  ]
+}

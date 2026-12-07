@@ -1,4 +1,4 @@
-"""Logic thuần của hybrid search (app/rag/hybrid.py) — không cần Qdrant/model."""
+"""Pure logic of hybrid search (app/rag/hybrid.py) — no Qdrant/model needed."""
 from app.rag import hybrid
 
 

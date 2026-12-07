@@ -1,0 +1,58 @@
+{
+  "slug": "dem-so-chan",
+  "title": "Count even numbers",
+  "difficulty": "easy",
+  "topics": [
+    "loops",
+    "arrays"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "checker": "tokens",
+  "statement_md": "The club treasurer records the amounts (in thousands of dong, negative for expenses) of $n$ transactions. A transaction is considered *round* if its amount is an **even** number.\n\nCount the round transactions.",
+  "input_format": "Line 1: the integer n.\nLine 2: n integers a1, a2, ..., an.",
+  "output_format": "One integer: the number of even values.",
+  "constraints_md": "- 1 ≤ n ≤ 2·10^5\n- -10^9 ≤ ai ≤ 10^9",
+  "reference_solution": "import sys\ndata = sys.stdin.buffer.read().split()\nn = int(data[0])\nprint(sum(1 for x in data[1:n + 1] if int(x) % 2 == 0))\n",
+  "generator": "def generate(rng, size):\n    n = max(1, min(size, 200000))\n    vals = [rng.randint(-10 ** 9, 10 ** 9) for _ in range(n)]\n    return f\"{n}\\n{' '.join(map(str, vals))}\\n\"\n",
+  "tests": [
+    {
+      "input": "5\n1 2 3 4 6\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "3\n"
+    },
+    {
+      "input": "1\n7\n",
+      "tag": "single"
+    },
+    {
+      "input": "1\n0\n",
+      "tag": "zero"
+    },
+    {
+      "input": "4\n-2 -3 -4 -5\n",
+      "tag": "negative"
+    },
+    {
+      "input": "3\n1 3 5\n",
+      "tag": "edge"
+    },
+    {
+      "input": "3\n1000000000 -1000000000 999999999\n",
+      "tag": "max"
+    }
+  ],
+  "random_tests": [
+    {
+      "size": 10,
+      "count": 2,
+      "tag": "random"
+    },
+    {
+      "size": 200000,
+      "count": 1,
+      "tag": "large"
+    }
+  ]
+}

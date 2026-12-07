@@ -19,6 +19,8 @@ from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.email import send_password_reset_email
 from app.core.login_throttle import login_throttle
+from app.kids.library import SERIES as LIBRARY_SERIES
+from app.kids.library import SHARED_SERIES
 from app.models.models import PasswordResetToken, User
 
 logger = logging.getLogger(__name__)
@@ -26,8 +28,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# Dummy hash to ensure login always takes bcrypt time, even when the user does not exist -> do not reveal
-# whether an account exists through response timing.
 _DUMMY_HASH = pwd_context.hash("timing-equalisation-only")
 
 MAX_PASSWORD_LENGTH = 72
@@ -41,6 +41,22 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     phone: Optional[str] = Field(default=None, max_length=30)
     password: str = Field(min_length=8, max_length=MAX_PASSWORD_LENGTH)
+    # School grade 1–12 (child mode in chat; grade 1–5 also gets the kids screen); null = adult learner.
+    grade_level: Optional[int] = Field(default=None, ge=1, le=12)
+    # Textbook series of the learner's school (app.kids.library.SERIES); only kept when a grade is given.
+    textbook_series: Optional[str] = Field(default=None, max_length=32)
+
+
+def _check_series(series: Optional[str]) -> Optional[str]:
+    """A school series code, or None. The shared "every series" tag is for books only, not for a learner."""
+    series = (series or "").strip() or None
+    if series is not None and (series not in LIBRARY_SERIES or series == SHARED_SERIES):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown textbook series. Choose one of: "
+                   f"{', '.join(s for s in LIBRARY_SERIES if s != SHARED_SERIES)}.",
+        )
+    return series
 
 
 class LoginRequest(BaseModel):
@@ -60,6 +76,10 @@ def _create_access_token(user_id: str) -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
+# A phone number may be shared by several accounts (e.g. a family), so only username and e-mail must be unique.
+REGISTER_CONFLICT_MESSAGE = "Username or email is already registered."
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
 async def register(request: Request, payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
@@ -67,18 +87,14 @@ async def register(request: Request, payload: RegisterRequest, db: AsyncSession 
         User.username == payload.username,
         User.email == payload.email,
     ]
-    if payload.phone:
-        filters.append(User.phone == payload.phone)
 
-    result = await db.execute(select(User).where(or_(*filters)))
-    existing = result.scalar_one_or_none()
+    # first(), not scalar_one_or_none(): the username and the e-mail may each belong to a different account.
+    result = await db.execute(select(User.id).where(or_(*filters)).limit(1))
+    existing = result.first()
 
     if existing is not None:
-        if existing.username == payload.username:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username is already taken.")
-        if existing.email == payload.email:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.")
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Phone number is already registered.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=REGISTER_CONFLICT_MESSAGE)
+    series = _check_series(payload.textbook_series) if payload.grade_level else None
 
     # Security: role is ALWAYS forced to the default unprivileged role at public
     # registration — never read from the client payload.  An Admin must use the
@@ -89,20 +105,20 @@ async def register(request: Request, payload: RegisterRequest, db: AsyncSession 
         username=payload.username,
         full_name=payload.full_name,
         email=payload.email,
-        phone=payload.phone or None,
+        phone=(payload.phone or "").strip() or None,
         hashed_password=hashed_password,
         role=PUBLIC_SELF_REGISTER_ROLE,
+        grade_level=payload.grade_level,
+        textbook_series=series,
     )
     db.add(user)
     try:
         await db.commit()
     except IntegrityError as exc:
-        # If Sign up is clicked twice / two requests run concurrently, both can pass the duplicate check
-        # above; the second then violates UNIQUE -> previously this returned HTTP 500.
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Username, email or phone number is already registered.",
+            detail=REGISTER_CONFLICT_MESSAGE,
         ) from exc
     await db.refresh(user)
 
@@ -131,6 +147,8 @@ async def login(request: Request, payload: LoginRequest, db: AsyncSession = Depe
         )
     )
     user = result.scalar_one_or_none()
+    if user is not None and user.parent_id is not None:
+        user = None  # child accounts sign in with avatar + PIN on a family device (POST /family/child-login)
 
     stored_hash = user.hashed_password if user is not None else _DUMMY_HASH
     password_ok = await run_in_threadpool(pwd_context.verify, payload.password, stored_hash)
@@ -155,7 +173,14 @@ class UserProfile(BaseModel):
     email: str
     phone: Optional[str] = None
     role: str
+    grade_level: Optional[int] = None
+    textbook_series: Optional[str] = None
     created_at: Optional[datetime] = None
+    # Family accounts (app/api/endpoints/family.py): a child account is managed by a parent.
+    is_child: bool = False
+    avatar: Optional[str] = None
+    kid_stars: int = 0
+    daily_limit_min: Optional[int] = None
 
     model_config = {"from_attributes": True}
 
@@ -167,6 +192,10 @@ class UpdateProfileRequest(BaseModel):
     username: Optional[str] = Field(default=None, max_length=150)
     full_name: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=30)
+    # School grade 1–12; null = adult learner. Any grade turns on child mode in chat (app/kids).
+    grade_level: Optional[int] = Field(default=None, ge=1, le=12)
+    # Textbook series of the learner's school (app.kids.library.SERIES); null = any series of their grade.
+    textbook_series: Optional[str] = Field(default=None, max_length=32)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -183,7 +212,8 @@ class ChangePasswordRequest(BaseModel):
 
 
 @router.get("/me", response_model=UserProfile)
-async def read_me(current_user: User = Depends(get_current_user)):
+@limiter.limit("120/minute")
+async def read_me(request: Request, current_user: User = Depends(get_current_user)):
     return current_user
 
 
@@ -195,6 +225,9 @@ async def update_me(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.parent_id is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="A parent manages this profile (Family page of the parent account).")
     sent = payload.model_fields_set
     changes: dict = {}
 
@@ -210,6 +243,10 @@ async def update_me(
         changes["full_name"] = (payload.full_name or "").strip() or None
     if "phone" in sent:
         changes["phone"] = (payload.phone or "").strip() or None
+    if "grade_level" in sent:
+        changes["grade_level"] = payload.grade_level
+    if "textbook_series" in sent:
+        changes["textbook_series"] = _check_series(payload.textbook_series)
 
     if changes.get("username") and changes["username"] != current_user.username:
         taken = await db.execute(
@@ -217,14 +254,6 @@ async def update_me(
         )
         if taken.first() is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username is already taken.")
-    if changes.get("phone") and changes["phone"] != current_user.phone:
-        taken = await db.execute(
-            select(User.id).where(User.phone == changes["phone"], User.id != current_user.id)
-        )
-        if taken.first() is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="Phone number is already registered."
-            )
 
     for field, value in changes.items():
         setattr(current_user, field, value)
@@ -237,7 +266,7 @@ async def update_me(
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Username or phone number is already registered.",
+            detail="Username is already taken.",
         ) from exc
     await db.refresh(user)
     return user
@@ -251,6 +280,8 @@ async def change_password(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if current_user.parent_id is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Child accounts sign in with a PIN.")
     if payload.new_password != payload.confirm_password:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Passwords do not match.")
 
@@ -326,7 +357,8 @@ def _hash_code(code: str) -> str:
 
 async def _find_user_by_email(db: AsyncSession, email: str) -> Optional[User]:
     result = await db.execute(select(User).where(func.lower(User.email) == email.lower()))
-    return result.scalar_one_or_none()
+    user = result.scalar_one_or_none()
+    return None if user is not None and user.parent_id is not None else user  # child accounts have no e-mail
 
 
 @router.post("/forgot-password", response_model=MessageResponse)

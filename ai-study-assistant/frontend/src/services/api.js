@@ -1,7 +1,16 @@
 import axios from "axios";
 
+// Where the backend lives. VITE_API_BASE_URL is baked in at build time; when it is missing (e.g. a production
+// build without frontend/.env.local), default to the page's host on port 8000 — the backend port published by
+// docker-compose. Without this default every request went to the frontend server itself, nginx answered with
+// index.html (HTTP 200), that HTML string reached React state and the app crashed into a blank page.
+const defaultApiBase = () =>
+  typeof window === "undefined" ? "/api" : `${window.location.protocol}//${window.location.hostname}:8000/api`;
+
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").trim() || defaultApiBase();
+
 export const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL,
+  baseURL: API_BASE_URL,
 });
 
 export const setAuthToken = (token) => {
@@ -17,22 +26,41 @@ export const setUnauthorizedHandler = (handler) => {
   unauthorizedHandler = handler;
 };
 
-const notifyUnauthorized = () => {
+export const notifyUnauthorized = () => {
   if (api.defaults.headers.common.Authorization && unauthorizedHandler) unauthorizedHandler();
 };
 
+// An API answers JSON. A web page instead means the request never reached the backend (wrong API URL, or an SPA
+// fallback / proxy page). Turn it into a normal error with a clear message instead of handing HTML to the UI.
+const htmlInsteadOfJson = (response) => {
+  const type = String(response?.headers?.["content-type"] || "");
+  return typeof response?.data === "string" && type.includes("text/html");
+};
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (!htmlInsteadOfJson(response)) return response;
+    const detail =
+      `The API at ${response.config?.baseURL || "(not set)"} returned a web page instead of JSON. ` +
+      "Check VITE_API_BASE_URL and that the backend is running.";
+    console.error(detail, response.config?.url);
+    const error = new Error(detail);
+    error.config = response.config;
+    error.response = { status: 502, data: { detail }, headers: response.headers, config: response.config };
+    return Promise.reject(error);
+  },
   (error) => {
     const url = error?.config?.url || "";
-    if (error?.response?.status === 401 && !url.startsWith("/auth/")) notifyUnauthorized();
+    // A wrong PIN / parent password / stale family device is a 401 too, but not an expired session.
+    const ownsItsErrors = url.startsWith("/auth/") || /^\/family\/(child-login|device\/profiles|kid\/unlock)/.test(url);
+    if (error?.response?.status === 401 && !ownsItsErrors) notifyUnauthorized();
     return Promise.reject(error);
   }
 );
 
 // FastAPI returns `detail` as a string (HTTPException) or an ARRAY (422 validation error). Rendering an array
 // of objects directly in JSX crashes React -> blank page, so always convert it to a string.
-const formatDetail = (detail) => {
+export const formatDetail = (detail) => {
   if (typeof detail === "string" && detail) return detail;
   if (Array.isArray(detail) && detail.length) {
     return detail.map((d) => d?.msg || JSON.stringify(d)).join("; ");
@@ -85,6 +113,9 @@ export const listDocuments = () => api.get("/documents");
 
 export const deleteDocument = (id) => api.delete(`/documents/${id}`);
 
+// Admin only: every user's personal documents (to review / remove them).
+export const listAllDocuments = () => api.get("/documents/admin/all");
+
 export const listConversations = () => api.get("/conversations");
 
 export const createConversation = (documentId = null) =>
@@ -102,8 +133,26 @@ export const uploadDocument = (file) => {
   return api.post("/documents/upload", form);
 };
 
+// Shared textbook library. Learners get the ready books of their grade/series; admins get every book.
+export const listLibrary = () => api.get("/documents/library");
+
+// Admin only: add a textbook for every learner of `grade` (series = bộ sách, "chung" = every series).
+export const uploadLibraryBook = (file, { grade, subject, series }) => {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("library_book", "true");
+  form.append("grade_level", String(grade));
+  form.append("subject", subject);
+  if (series) form.append("textbook_series", series);
+  return api.post("/documents/upload", form, { timeout: 600000 });
+};
+
 export const getDocumentStatus = (documentId) =>
   api.get(`/documents/${documentId}/status`);
+
+// Knowledge-graph mindmap for one document: { enabled, nodes, edges, ... } (backend: GET /documents/{id}/mindmap).
+export const getDocumentMindmap = (documentId) =>
+  api.get(`/documents/${documentId}/mindmap`);
 
 export const askQuestion = (question, documentId = null, topK = 4) =>
   api.post("/chat/query", {
@@ -122,10 +171,51 @@ export const generateQuiz = (topic, numQuestions = 10, documentId = null) =>
 export const submitQuizResult = (quizId, result) =>
   api.post(`/quiz/${quizId}/submit`, result);
 
+// Exam-prep mode
+export const generateExam = (data) => api.post("/exams/generate", data, { timeout: 300000 });
+export const listExams = () => api.get("/exams");
+export const getExam = (id) => api.get(`/exams/${id}`);
+export const submitExam = (id, answers, durationS) =>
+  api.post(`/exams/${id}/submit`, { answers, duration_s: durationS });
+export const deleteExam = (id) => api.delete(`/exams/${id}`);
+export const getWeakTopics = () => api.get("/exams/report/weak-topics");
+
+// Lecturer mode
+export const generateBankItems = (data) => api.post("/lecturer/bank/generate", data, { timeout: 300000 });
+export const listBankItems = (params) => api.get("/lecturer/bank", { params });
+export const patchBankItem = (id, data) => api.patch(`/lecturer/bank/${id}`, data);
+export const deleteBankItem = (id) => api.delete(`/lecturer/bank/${id}`);
+export const gradeBankAnswer = (id, answer) => api.post(`/lecturer/bank/${id}/grade`, { answer }, { timeout: 180000 });
+export const composePaper = (data) => api.post("/lecturer/papers", data);
+export const listPapers = () => api.get("/lecturer/papers");
+export const deletePaper = (id) => api.delete(`/lecturer/papers/${id}`);
+export const downloadPaper = (id, format, includeAnswers) =>
+  api.get(`/lecturer/papers/${id}/export`, {
+    params: { format, include_answers: includeAnswers },
+    responseType: "blob",
+  });
+
+// Speaking practice (Whisper)
+export const getSpeechStatus = () => api.get("/speech/status");
+// Speech to text only (child mode: a learner says the question instead of typing it).
+export const transcribeSpeech = (blob, filename, language = "vi") => {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  form.append("language", language);
+  return api.post("/speech/transcribe", form, { timeout: 120000 });
+};
+export const practiceSpeech = (blob, filename, language, referenceText) => {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  form.append("language", language);
+  if (referenceText) form.append("reference_text", referenceText);
+  return api.post("/speech/practice", form, { timeout: 180000 });
+};
+
 // Streams the RAG pipeline as Server-Sent Events so the UI can show each real
 // step ("Searching your document", ...). axios cannot stream in the browser,
 // so this uses fetch. Calls onEvent({type: "step"|"result"|"error", ...}).
-const parseSseFrame = (frame) => {
+export const parseSseFrame = (frame) => {
   const data = frame
     .split("\n")
     .filter((line) => line.startsWith("data:"))
@@ -198,3 +288,48 @@ export const askQuestionStream = async (
   buffer += decoder.decode();
   if (buffer.trim()) flush([buffer]); // The final frame has no trailing blank line.
 };
+
+// --- Family accounts (backend: app/api/endpoints/family.py) -------------------------------------------------------
+// Worksheet answers -> per-skill record, a hint for each mistake and a similar sum to practise again.
+export const checkWorksheet = (items) => api.post("/kids/worksheet/check", { items });
+
+// Review cards (thẻ ghi nhớ, Leitner boxes): today's due cards, one review each, built-in decks.
+export const getTodayCards = () => api.get("/kids/cards/today");
+export const reviewCard = (id, given) => api.post(`/kids/cards/${id}/review`, { given });
+
+// Nhẩm nhanh: one-minute timed rounds on a built-in deck (best score per deck; wrong / slow facts become cards).
+export const listDrillDecks = () => api.get("/kids/drill/decks");
+export const startDrill = (code) => api.post(`/kids/drill/${code}/start`);
+export const finishDrill = (code, answers) => api.post(`/kids/drill/${code}/finish`, { answers });
+// Tiếng Việt practice; bank is "spelling" (chính tả) or "words" (luyện từ và câu).
+export const listTvTopics = (bank) => api.get(`/kids/${bank}/topics`);
+export const startTvPractice = (bank, topic) => api.post(`/kids/${bank}/start`, { topic: topic || null });
+export const finishTvPractice = (bank, answers) => api.post(`/kids/${bank}/finish`, { answers });
+export const listReadingPassages = () => api.get("/kids/reading/passages");
+export const startReading = (passage) => api.post("/kids/reading/start", { passage: passage || null });
+export const listWritingPrompts = () => api.get("/kids/writing/prompts");
+export const checkWriting = (prompt, text) => api.post("/kids/writing/check", { prompt, text });
+export const finishWriting = (prompt, text) => api.post("/kids/writing/done", { prompt, text });
+export const listCardDecks = () => api.get("/kids/cards/decks");
+export const addCardDeck = (code) => api.post(`/kids/cards/decks/${code}`);
+
+export const listChildren = () => api.get("/family/children");
+export const createChild = (data) => api.post("/family/children", data);
+export const updateChild = (id, data) => api.patch(`/family/children/${id}`, data);
+export const deleteChild = (id) => api.delete(`/family/children/${id}`);
+export const getChildReport = (id, days = 7) => api.get(`/family/children/${id}/report`, { params: { days } });
+export const markChildAlertsSeen = (id) => api.post(`/family/children/${id}/alerts/seen`);
+export const startChildSession = (id) => api.post(`/family/children/${id}/session`);
+export const setupFamilyDevice = () => api.post("/family/device");
+export const getDeviceProfiles = (deviceToken) => api.post("/family/device/profiles", { device_token: deviceToken });
+export const childLogin = (deviceToken, childId, pin) =>
+  api.post("/family/child-login", { device_token: deviceToken, child_id: childId, pin });
+export const getKidStatus = () => api.get("/family/kid/status");
+export const kidHeartbeat = () => api.post("/family/kid/heartbeat");
+export const parentUnlock = (password) => api.post("/family/kid/unlock", { password });
+
+// The family device token lives on the shared device so children can sign in with their avatar + PIN.
+const DEVICE_KEY = "family_device";
+export const getFamilyDevice = () => localStorage.getItem(DEVICE_KEY);
+export const setFamilyDevice = (token) =>
+  token ? localStorage.setItem(DEVICE_KEY, token) : localStorage.removeItem(DEVICE_KEY);

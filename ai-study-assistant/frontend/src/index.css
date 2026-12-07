@@ -1143,88 +1143,6 @@ p {
   letter-spacing: -0.03em;
 }
 
-.flip {
-  perspective: 1200px;
-  height: 280px;
-}
-
-.flip-inner {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  transition: transform 0.45s ease;
-  transform-style: preserve-3d;
-}
-
-.flip[data-flipped="true"] .flip-inner {
-  transform: rotateY(180deg);
-}
-
-.flip-face {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 28px;
-  overflow-y: auto;
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  background: var(--surface);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  text-align: center;
-  cursor: pointer;
-}
-
-.flip-face p {
-  margin: auto;
-  font-family: var(--font-serif);
-  font-size: 21px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.flip-face--back {
-  transform: rotateY(180deg);
-  background: var(--surface-2);
-}
-
-.flip-hint {
-  margin-top: 10px;
-  color: var(--muted);
-  font-size: 13px;
-  text-align: center;
-}
-
-.rating {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  margin-top: 16px;
-}
-
-.summary {
-  display: grid;
-  gap: 0;
-  margin: 18px 0 22px;
-  padding: 0;
-  list-style: none;
-}
-
-.summary li {
-  display: flex;
-  justify-content: space-between;
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
-}
-
-.summary li:first-child {
-  border-top: 0;
-}
-
-
 /* List rows (conversations / documents) show the delete button on hover or keyboard focus. */
 .row {
   position: relative;
@@ -1364,4 +1282,101 @@ p {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+/* Streak counter on the "Code practice" nav item (practice room). */
+.nav-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+.nav-streak.is-lit {
+  color: #d9622b;
+}
+
+[data-theme="dark"] .nav-streak.is-lit {
+  color: #f08a52;
+}
+
+/* ---- Mind map (knowledge graph of one document) ---- */
+.mindmap {
+  max-width: min(1100px, 100%);
+  margin: 0 auto 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  font-family: var(--font-sans);
+}
+.mindmap-head { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.mindmap-stats { color: var(--muted); font-size: 12.5px; }
+.mindmap-close {
+  margin-left: auto; border: 0; background: none; color: var(--muted);
+  font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; border-radius: 6px;
+}
+.mindmap-close:hover { background: var(--hover); color: var(--text); }
+.mindmap-canvas {
+  margin-top: 8px; max-height: 58vh; overflow: auto;
+  background: var(--surface-2); border-radius: 10px;
+}
+.mindmap-svg { display: block; margin: 0 auto; }
+.mindmap-edge { stroke: var(--border-strong); stroke-width: 1.2; }
+.mindmap-link.is-active .mindmap-edge { stroke: var(--accent); stroke-width: 1.8; }
+.mindmap-link.is-dim { opacity: 0.25; }
+.mindmap-rel { font-size: 10.5px; fill: var(--accent); paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; }
+.mindmap-item { cursor: pointer; }
+.mindmap-item.is-dim { opacity: 0.3; }
+.mindmap-node { fill: var(--muted); stroke: var(--surface); stroke-width: 1.5; }
+.mindmap-item:hover .mindmap-node, .mindmap-item.is-sel .mindmap-node { fill: var(--accent); }
+.mindmap-label {
+  font-size: 11.5px; fill: var(--text); pointer-events: none;
+  paint-order: stroke; stroke: var(--surface-2); stroke-width: 3px; stroke-linejoin: round;
+}
+.mindmap-item.is-sel .mindmap-label { font-weight: 600; }
+.mindmap-detail { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.mindmap-detail b { color: var(--text); }
+.mindmap-detail ul { margin: 6px 0 0; padding-left: 18px; }
+
+/* Boot placeholder while the profile loads (decides between the kids screen and the full app). */
+.boot {
+  height: 100%;
+  background: var(--bg);
+}
+
+/* Full app opened by a grown-up from the kids screen (src/features/kids): way back to it. */
+.kid-return {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  padding: 10px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.kid-return:hover {
+  background: var(--surface-2);
+}
+
+/* Admin library: why a document failed (LibraryAdminPage StatusCell). */
+.lib-status-failed {
+  color: var(--danger);
+  font-weight: 600;
+}
+.lib-status-reason {
+  display: block;
+  max-width: 320px;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
 }

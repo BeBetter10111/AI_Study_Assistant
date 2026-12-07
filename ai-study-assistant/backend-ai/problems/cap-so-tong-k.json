@@ -1,0 +1,58 @@
+{
+  "slug": "cap-so-tong-k",
+  "title": "Tournament pairing",
+  "difficulty": "medium",
+  "topics": [
+    "hashing",
+    "counting"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "checker": "tokens",
+  "statement_md": "The club's chess tournament pairs players by rating: two players $i < j$ are paired if $a_i + a_j = k$.\n\nCount the number of pairs $(i, j)$ with $i < j$ that satisfy this.",
+  "input_format": "Line 1: two integers n and k.\nLine 2: n integers a1, ..., an.",
+  "output_format": "One integer: the number of pairs that satisfy the condition.",
+  "constraints_md": "- 1 ≤ n ≤ 2·10^5\n- -10^9 ≤ ai, k ≤ 10^9",
+  "reference_solution": "import sys\nfrom collections import Counter\ndata = sys.stdin.buffer.read().split()\nn, k = int(data[0]), int(data[1])\nseen = Counter()\nans = 0\nfor x in map(int, data[2:n + 2]):\n    ans += seen[k - x]\n    seen[x] += 1\nprint(ans)\n",
+  "generator": "def generate(rng, size):\n    n = max(1, min(size, 200000))\n    span = 5 if size < 50 else 1000\n    vals = [rng.randint(-span, span) for _ in range(n)]\n    k = rng.randint(-span, span)\n    return f\"{n} {k}\\n{' '.join(map(str, vals))}\\n\"\n",
+  "tests": [
+    {
+      "input": "5 6\n1 5 3 3 2\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "2\n"
+    },
+    {
+      "input": "1 2\n1\n",
+      "tag": "single"
+    },
+    {
+      "input": "4 4\n2 2 2 2\n",
+      "tag": "edge"
+    },
+    {
+      "input": "3 0\n-5 5 0\n",
+      "tag": "negative"
+    },
+    {
+      "input": "3 10\n1 2 3\n",
+      "tag": "edge"
+    },
+    {
+      "input": "2 2000000000\n1000000000 1000000000\n",
+      "tag": "max"
+    }
+  ],
+  "random_tests": [
+    {
+      "size": 10,
+      "count": 2,
+      "tag": "random"
+    },
+    {
+      "size": 200000,
+      "count": 2,
+      "tag": "large"
+    }
+  ]
+}

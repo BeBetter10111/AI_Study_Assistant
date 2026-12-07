@@ -1,0 +1,59 @@
+{
+  "slug": "chuoi-doi-xung",
+  "title": "Palindromic password",
+  "difficulty": "easy",
+  "topics": [
+    "strings"
+  ],
+  "time_limit_ms": 1000,
+  "memory_mb": 256,
+  "checker": "tokens",
+  "statement_md": "The club room uses a digital lock whose password is a string of lowercase letters. The technical lead only accepts **palindromic** passwords (the same read forwards or backwards).\n\nGiven a string $s$, print `YES` if $s$ is a palindrome, otherwise print `NO`.",
+  "input_format": "One line containing the string s.",
+  "output_format": "Print YES or NO (uppercase).",
+  "constraints_md": "- 1 ≤ |s| ≤ 10^5\n- s consists only of lowercase letters a-z",
+  "reference_solution": "s = input().strip()\nprint(\"YES\" if s == s[::-1] else \"NO\")\n",
+  "generator": "def generate(rng, size):\n    n = max(1, min(size, 100000))\n    half = ''.join(rng.choice('abc') for _ in range(n // 2))\n    mid = rng.choice('abc') if n % 2 else ''\n    s = half + mid + half[::-1]\n    if rng.random() < 0.5 and n > 1:\n        i = rng.randrange(n)\n        s = s[:i] + ('x' if s[i] != 'x' else 'y') + s[i + 1:]\n    return s + '\\n'\n",
+  "tests": [
+    {
+      "input": "abba\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "YES\n"
+    },
+    {
+      "input": "abc\n",
+      "tag": "sample",
+      "is_sample": true,
+      "expected": "NO\n"
+    },
+    {
+      "input": "a\n",
+      "tag": "single"
+    },
+    {
+      "input": "ab\n",
+      "tag": "edge"
+    },
+    {
+      "input": "racecar\n",
+      "tag": "basic"
+    },
+    {
+      "input": "abca\n",
+      "tag": "edge"
+    }
+  ],
+  "random_tests": [
+    {
+      "size": 7,
+      "count": 2,
+      "tag": "random"
+    },
+    {
+      "size": 100000,
+      "count": 2,
+      "tag": "large"
+    }
+  ]
+}

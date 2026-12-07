@@ -1,11 +1,11 @@
 """Persistent RL state store — Redis (L1 cache) + PostgreSQL (L2 ground truth).
 
-Kiến trúc 2 lớp:
-  L1 Redis:      đọc/ghi nhanh trong request cycle, TTL 120 ngày.
-  L2 PostgreSQL: bền vững qua restart / multi-instance, là source of truth.
+Two-layer architecture:
+  L1 Redis:      fast reads/writes within the request cycle, TTL 120 days.
+  L2 PostgreSQL: durable across restarts / multiple instances, the source of truth.
 
-Nếu Redis không khả dụng, module tự fallback đọc/ghi thẳng DB — không
-crash service. Nếu DB cũng lỗi, trả về state mặc định (easy, history=[]).
+If Redis is unavailable, the module falls back to reading/writing the DB directly — it does not
+crash the service. If the DB also fails, it returns the default state (easy, history=[]).
 """
 from __future__ import annotations
 
@@ -38,12 +38,12 @@ def _make_redis() -> aioredis.Redis:
 
 
 def _default_state() -> dict[str, Any]:
-    return {"difficulty_index": 0, "reward_history": []}
+    return {"difficulty_index": 0, "reward_history": [], "answers_at_level": 0}
 
 
 # Public API
 async def load_state(user_id: str, db: AsyncSession) -> dict[str, Any]:
-    """Đọc trạng thái RL. Thử Redis trước, fallback PostgreSQL."""
+    """Read the RL state. Try Redis first, fall back to PostgreSQL."""
     try:
         async with _make_redis() as r:
             raw = await r.get(_redis_key(user_id))
@@ -56,7 +56,7 @@ async def load_state(user_id: str, db: AsyncSession) -> dict[str, Any]:
 
 
 async def save_state(user_id: str, state: dict[str, Any], db: AsyncSession) -> None:
-    """Ghi state vào Redis và PostgreSQL."""
+    """Write the state to Redis and PostgreSQL."""
     # Trim the history before saving
     history = state.get("reward_history", [])
     if len(history) > _MAX_HISTORY:
@@ -86,6 +86,7 @@ async def _db_load(user_id: str, db: AsyncSession) -> dict[str, Any]:
         return {
             "difficulty_index": row.difficulty_index,
             "reward_history": json.loads(row.reward_history_json or "[]"),
+            "answers_at_level": row.answers_at_level or 0,
         }
     except Exception as exc:  # noqa: BLE001
         logger.error("RL state: DB read failed (%s)", exc)
@@ -101,12 +102,14 @@ async def _db_save(user_id: str, state: dict[str, Any], db: AsyncSession) -> Non
                 user_id=uid,
                 difficulty_index=state["difficulty_index"],
                 reward_history_json=json.dumps(state.get("reward_history", [])),
+                answers_at_level=int(state.get("answers_at_level", 0)),
             )
             .on_conflict_do_update(
                 index_elements=["user_id"],
                 set_={
                     "difficulty_index": state["difficulty_index"],
                     "reward_history_json": json.dumps(state.get("reward_history", [])),
+                    "answers_at_level": int(state.get("answers_at_level", 0)),
                 },
             )
         )

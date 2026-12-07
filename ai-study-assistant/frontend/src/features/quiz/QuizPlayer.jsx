@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { generateQuiz, getErrorMessage, submitQuizResult } from "../../services/api";
 
 const STATUS = {
@@ -10,13 +10,17 @@ const STATUS = {
 };
 
 const DIFFICULTY_LABEL = {
-  easy: { text: "Dễ", tone: "ok" },
-  medium: { text: "Trung bình", tone: "warn" },
-  hard: { text: "Khó", tone: "err" },
+  easy: { text: "Easy", tone: "ok" },
+  medium: { text: "Medium", tone: "warn" },
+  hard: { text: "Hard", tone: "err" },
 };
 
-export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả tài liệu" }) {
+export default function QuizPlayer({ documentId = null, scopeLabel = "All documents", prefillTopic = "" }) {
   const [topic, setTopic] = useState("");
+  // Exam-prep mode can send the user here with a weak topic to practise.
+  useEffect(() => {
+    if (prefillTopic) setTopic(prefillTopic);
+  }, [prefillTopic]);
   const [numQuestions, setNumQuestions] = useState(5);
   const [status, setStatus] = useState(STATUS.IDLE);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -48,7 +52,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
       const { quiz_id, questions: generatedQuestions, difficulty } = response.data;
 
       if (!generatedQuestions || generatedQuestions.length === 0) {
-        throw new Error("Không có câu hỏi nào được tạo ra cho chủ đề này.");
+        throw new Error("No questions could be generated for this topic.");
       }
 
       setQuizId(quiz_id);
@@ -63,7 +67,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
       setStatus(STATUS.PLAYING);
     } catch (err) {
       const detail =
-        getErrorMessage(err, err.message || "Không thể tạo quiz.");
+        getErrorMessage(err, err.message || "Could not generate the quiz.");
       setErrorMessage(detail);
       setStatus(STATUS.ERROR);
     }
@@ -104,7 +108,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
         setNextDifficulty(res.data.next_difficulty);
       }
     } catch {
-      console.warn("Không thể gửi kết quả quiz lên server.");
+      console.warn("Could not send quiz results to the server.");
     }
   };
 
@@ -137,8 +141,8 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
     return (
       <div className="page">
         <header className="page-head">
-          <h1 className="page-title">Tạo bộ câu hỏi trắc nghiệm</h1>
-          <p className="page-sub">Nhập chủ đề, câu hỏi sẽ được tạo từ nội dung tài liệu của bạn.</p>
+          <h1 className="page-title">Create a multiple-choice quiz</h1>
+          <p className="page-sub">Enter a topic and questions will be generated from your documents.</p>
         </header>
 
         <form
@@ -151,12 +155,12 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
         >
           <div className="field">
             <label className="label" htmlFor="quiz-topic">
-              Chủ đề
+              Topic
             </label>
             <input
               id="quiz-topic"
               className="input"
-              placeholder="Ví dụ: Cấu trúc dữ liệu Stack"
+              placeholder="Example: Stack data structure"
               value={topic}
               onChange={(event) => setTopic(event.target.value)}
               disabled={isLoading}
@@ -164,7 +168,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
           </div>
           <div className="field">
             <label className="label" htmlFor="quiz-count">
-              Số câu hỏi
+              Number of questions
             </label>
             <input
               id="quiz-count"
@@ -178,7 +182,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
             />
           </div>
           <p className="field-hint">
-            Phạm vi: {scopeLabel}. Độ khó tự điều chỉnh theo kết quả làm bài của bạn.
+            Scope: {scopeLabel}. Difficulty automatically adjusts based on your results.
           </p>
           {errorMessage && (
             <p className="note note--err" role="alert">
@@ -187,7 +191,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
           )}
           <div className="actions">
             <button type="submit" className="btn btn--primary btn--lg" disabled={isLoading || !topic.trim()}>
-              {isLoading ? "Đang tạo…" : "Tạo quiz"}
+              {isLoading ? "Generating…" : "Generate quiz"}
             </button>
           </div>
         </form>
@@ -204,24 +208,24 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
     return (
       <div className="page">
         <header className="page-head">
-          <h1 className="page-title">Kết quả</h1>
-          <p className="page-sub">Bạn đã hoàn thành bộ câu hỏi.</p>
+          <h1 className="page-title">Results</h1>
+          <p className="page-sub">You completed the quiz.</p>
         </header>
         <section className="card card-pad" style={{ display: "grid", gap: 16 }}>
           <div>
             <div className="result-score">
               {score}/{questions.length}
             </div>
-            <p className="page-sub">Trả lời đúng {pct}% số câu.</p>
+            <p className="page-sub">You answered {pct}% correctly.</p>
           </div>
           {next && (
             <p>
-              Độ khó tiếp theo: <span className={`badge badge--${next.tone}`}>{next.text}</span>
+              Next difficulty: <span className={`badge badge--${next.tone}`}>{next.text}</span>
             </p>
           )}
           <div className="actions">
             <button type="button" className="btn btn--primary btn--lg" onClick={handleRestart}>
-              Làm bộ câu hỏi khác
+              Create another quiz
             </button>
           </div>
         </section>
@@ -239,11 +243,11 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
     <div className="page">
       <div className="quiz-meta">
         <span>
-          Câu {currentIndex + 1}/{questions.length}
+          Question {currentIndex + 1}/{questions.length}
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
           {diffLabel && <span className={`badge badge--${diffLabel.tone}`}>{diffLabel.text}</span>}
-          Điểm: {score}
+          Score: {score}
         </span>
       </div>
       <div
@@ -290,10 +294,10 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
           {nextDifficulty && (
             <p className="field-hint" style={{ marginTop: 10 }}>
               {nextDifficulty === currentDifficulty
-                ? `Giữ nguyên độ khó: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`
+                ? `Difficulty unchanged: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`
                 : nextDifficulty === "hard" || DIFFICULTY_LEVELS.indexOf(nextDifficulty) > DIFFICULTY_LEVELS.indexOf(currentDifficulty)
-                  ? `Tăng lên: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`
-                  : `Giảm xuống: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`}
+                  ? `Increased: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`
+                  : `Decreased: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`}
             </p>
           )}
         </>
@@ -302,7 +306,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
       <div className="quiz-actions">
         {!isAnswerRevealed && (
           <button type="button" className="btn btn--lg" onClick={handleUseHint}>
-            Dùng gợi ý ({hintsUsedThisQuestion})
+            Use hint ({hintsUsedThisQuestion})
           </button>
         )}
         {!isAnswerRevealed ? (
@@ -312,11 +316,11 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "Tất cả
             onClick={handleSubmitAnswer}
             disabled={selectedOption === null}
           >
-            Trả lời
+            Submit answer
           </button>
         ) : (
           <button type="button" className="btn btn--primary btn--lg" onClick={handleNext}>
-            {currentIndex + 1 >= questions.length ? "Xem kết quả" : "Câu tiếp theo"}
+            {currentIndex + 1 >= questions.length ? "View results" : "Next question"}
           </button>
         )}
       </div>

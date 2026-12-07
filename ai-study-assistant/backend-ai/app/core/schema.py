@@ -1,13 +1,16 @@
-"""Tự nâng cấp schema Postgres (chỉ THÊM, không bao giờ xoá dữ liệu) khi backend khởi động.
+"""Bring the Postgres schema up to date at backend start-up by applying ``scripts/migrations/*.sql``.
 
-Vì sao cần: ``scripts/init_db.sql`` chỉ chạy khi volume Postgres còn TRỐNG. Mỗi lần code thêm cột
-(``full_name``, ``phone``, ``password_changed_at``...) hoặc bảng mới, database đã tồn tại từ trước
-không có chúng, và MỌI truy vấn ``users`` nổ ``UndefinedColumnError`` -> HTTP 500 ở đăng ký lẫn
-đăng nhập. Tất cả câu lệnh ở đây đều idempotent (``IF NOT EXISTS``) nên chạy nhiều lần vẫn an toàn.
+Single source of DDL: the migration files. The same files, in file-name order, also initialise an empty Postgres
+volume (docker-compose mounts the directory into ``/docker-entrypoint-initdb.d``) and can be run by hand when
+``AUTO_MIGRATE_SCHEMA=false``. This module holds no table definitions of its own.
 
-Tắt bằng biến môi trường ``AUTO_MIGRATE_SCHEMA=false`` nếu bạn muốn tự quản lý migration.
+Why it runs at every start: an existing database does not get new columns/tables by itself; without them EVERY
+``users`` query fails with ``UndefinedColumnError`` -> HTTP 500 on sign-up and login. Every statement in the
+migration files is idempotent (``IF NOT EXISTS`` / ``IF EXISTS``) and never deletes user data, so running them
+repeatedly is safe. Each statement runs on its own: one failing statement is logged and does not block the rest.
 """
 import logging
+from pathlib import Path
 
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -16,114 +19,82 @@ logger = logging.getLogger(__name__)
 
 _LOCK_KEY = 727_274_001  # Advisory lock: prevent multiple backend instances from running this concurrently at startup.
 
-# Create any missing tables; definitions match scripts/init_db.sql.
-_CREATE_TABLES: list[tuple[str, str]] = [
-    ("users", """
-        CREATE TABLE IF NOT EXISTS users (
-            id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-            username      VARCHAR(150) UNIQUE NOT NULL,
-            full_name     VARCHAR(255),
-            email         VARCHAR(255) UNIQUE NOT NULL,
-            phone         VARCHAR(30)  UNIQUE,
-            hashed_password VARCHAR(255) NOT NULL,
-            role          VARCHAR(50)  NOT NULL DEFAULT 'Staff',
-            created_at    TIMESTAMPTZ  DEFAULT now(),
-            password_changed_at TIMESTAMPTZ
-        )"""),
-    ("documents", """
-        CREATE TABLE IF NOT EXISTS documents (
-            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            owner_id UUID REFERENCES users(id),
-            filename VARCHAR(512) NOT NULL,
-            mime_type VARCHAR(128),
-            status VARCHAR(32) DEFAULT 'pending',
-            storage_path VARCHAR(512),
-            created_at TIMESTAMPTZ DEFAULT now()
-        )"""),
-    ("quiz_attempts", """
-        CREATE TABLE IF NOT EXISTS quiz_attempts (
-            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            user_id UUID REFERENCES users(id),
-            document_id UUID REFERENCES documents(id),
-            quiz_id UUID,
-            is_correct BOOLEAN,
-            response_time_s FLOAT,
-            hints_used INT DEFAULT 0,
-            created_at TIMESTAMPTZ DEFAULT now()
-        )"""),
-    ("user_rl_states", """
-        CREATE TABLE IF NOT EXISTS user_rl_states (
-            user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-            difficulty_index INT NOT NULL DEFAULT 0,
-            reward_history_json TEXT NOT NULL DEFAULT '[]',
-            updated_at TIMESTAMPTZ DEFAULT now()
-        )"""),
-    ("conversations", """
-        CREATE TABLE IF NOT EXISTS conversations (
-            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            title VARCHAR(200) NOT NULL DEFAULT '',
-            document_id UUID REFERENCES documents(id) ON DELETE SET NULL,
-            created_at TIMESTAMPTZ DEFAULT now(),
-            updated_at TIMESTAMPTZ DEFAULT now()
-        )"""),
-    ("chat_messages", """
-        CREATE TABLE IF NOT EXISTS chat_messages (
-            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-            conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-            role VARCHAR(16) NOT NULL,
-            content TEXT NOT NULL,
-            citations_json TEXT,
-            intent VARCHAR(32),
-            cached BOOLEAN NOT NULL DEFAULT false,
-            created_at TIMESTAMPTZ DEFAULT now()
-        )"""),
-]
+MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "scripts" / "migrations"
 
-_PASSWORD_RESET_DDL = """
-    CREATE TABLE password_reset_tokens (
-        id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-        user_id         UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        token_hash      VARCHAR(64) NOT NULL,
-        expires_at      TIMESTAMPTZ NOT NULL,
-        verified_at     TIMESTAMPTZ,
-        used            BOOLEAN     NOT NULL DEFAULT false,
-        failed_attempts INT         NOT NULL DEFAULT 0,
-        created_at      TIMESTAMPTZ DEFAULT now()
-    )"""
-_PASSWORD_RESET_COLUMNS = {
-    "id", "user_id", "token_hash", "expires_at", "verified_at", "used", "failed_attempts", "created_at",
-}
 
-# Columns may be missing from older databases. These columns are nullable or have a DEFAULT,
-# so ADD COLUMN cannot fail because of existing data. (UNIQUE applies only when a column is newly added.)
-_ADD_COLUMNS: list[tuple[str, str, str]] = [
-    ("users", "full_name", "VARCHAR(255)"),
-    ("users", "phone", "VARCHAR(30) UNIQUE"),
-    ("users", "role", "VARCHAR(50) NOT NULL DEFAULT 'Staff'"),
-    ("users", "created_at", "TIMESTAMPTZ DEFAULT now()"),
-    ("users", "password_changed_at", "TIMESTAMPTZ"),
-    ("documents", "owner_id", "UUID REFERENCES users(id)"),
-    ("documents", "mime_type", "VARCHAR(128)"),
-    ("documents", "status", "VARCHAR(32) DEFAULT 'pending'"),
-    ("documents", "storage_path", "VARCHAR(512)"),
-    ("documents", "size_bytes", "BIGINT"),
-    ("documents", "created_at", "TIMESTAMPTZ DEFAULT now()"),
-    ("quiz_attempts", "user_id", "UUID REFERENCES users(id)"),
-    ("quiz_attempts", "document_id", "UUID REFERENCES documents(id)"),
-    ("quiz_attempts", "quiz_id", "UUID"),
-    ("quiz_attempts", "is_correct", "BOOLEAN"),
-    ("quiz_attempts", "response_time_s", "FLOAT"),
-    ("quiz_attempts", "hints_used", "INT DEFAULT 0"),
-    ("quiz_attempts", "created_at", "TIMESTAMPTZ DEFAULT now()"),
-]
+def split_sql(sql: str) -> list[str]:
+    """Split a SQL script into statements on top-level ``;``, dropping comments.
 
-_INDEXES = [
-    "CREATE INDEX IF NOT EXISTS idx_prt_token_hash ON password_reset_tokens(token_hash)",
-    "CREATE INDEX IF NOT EXISTS idx_prt_user_id ON password_reset_tokens(user_id)",
-    "CREATE INDEX IF NOT EXISTS idx_conversations_owner ON conversations(owner_id, updated_at DESC)",
-    "CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, created_at)",
-]
+    Understands single-quoted strings (``''`` escape), double-quoted identifiers, ``--`` and ``/* */`` comments and
+    dollar-quoted bodies (``$$ ... $$`` / ``$tag$ ... $tag$``, used by ``DO`` blocks), so a ``;`` inside any of
+    them does not end the statement.
+    """
+    statements: list[str] = []
+    buf: list[str] = []
+    i, n = 0, len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "-" and sql.startswith("--", i):
+            end = sql.find("\n", i)
+            i = n if end == -1 else end  # keep the newline as whitespace
+            continue
+        if ch == "/" and sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            buf.append(" ")
+            continue
+        if ch in ("'", '"'):
+            j = i + 1
+            while j < n:
+                if sql[j] == ch:
+                    if j + 1 < n and sql[j + 1] == ch:  # doubled quote = escaped quote
+                        j += 2
+                        continue
+                    break
+                j += 1
+            buf.append(sql[i:j + 1])
+            i = j + 1
+            continue
+        if ch == "$":
+            j = i + 1
+            while j < n and (sql[j].isalnum() or sql[j] == "_"):
+                j += 1
+            if j < n and sql[j] == "$" and not sql[i + 1:j][:1].isdigit():
+                tag = sql[i:j + 1]
+                end = sql.find(tag, j + 1)
+                end = n if end == -1 else end + len(tag)
+                buf.append(sql[i:end])
+                i = end
+                continue
+        if ch == ";":
+            stmt = "".join(buf).strip()
+            if stmt:
+                statements.append(stmt)
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    stmt = "".join(buf).strip()
+    if stmt:
+        statements.append(stmt)
+    return statements
+
+
+def migration_files(directory: Path = MIGRATIONS_DIR) -> list[Path]:
+    """All migration files, in the order they must run (file name)."""
+    return sorted(directory.glob("*.sql"), key=lambda p: p.name)
+
+
+def migration_statements(directory: Path = MIGRATIONS_DIR) -> list[tuple[str, str]]:
+    """``(file name, statement)`` for every statement of every migration file, in order."""
+    files = migration_files(directory)
+    if not files:
+        logger.error("No migration files found in %s — the schema cannot be upgraded.", directory)
+    out: list[tuple[str, str]] = []
+    for path in files:
+        out += [(path.name, stmt) for stmt in split_sql(path.read_text(encoding="utf-8"))]
+    return out
 
 
 async def _snapshot(conn) -> dict[str, set[str]]:
@@ -134,50 +105,37 @@ async def _snapshot(conn) -> dict[str, set[str]]:
     return await conn.run_sync(read)
 
 
-async def _run(conn, sql: str, what: str) -> None:
-    """Mỗi câu lệnh chạy độc lập: một câu lỗi chỉ ghi cảnh báo, không chặn các câu còn lại."""
+async def _run(conn, sql: str, what: str) -> bool:
+    """Each statement runs independently: a failing one only logs a warning and does not block the rest."""
     try:
         await conn.execute(text(sql))
+        return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("Schema upgrade: %s failed: %s", what, str(exc).splitlines()[0])
+        return False
 
 
 async def ensure_schema(engine: AsyncEngine) -> list[str]:
-    """Đưa database về đúng schema mà code mong đợi. Trả về danh sách thay đổi đã áp dụng."""
+    """Bring the database to the schema the code expects. Returns the list of changes that were applied."""
     if engine.dialect.name != "postgresql":
         return []
 
+    statements = migration_statements()
     async with engine.connect() as raw:
         conn = await raw.execution_options(isolation_level="AUTOCOMMIT")
         await conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _LOCK_KEY})
         try:
             before = await _snapshot(conn)
-
-            for name, ddl in _CREATE_TABLES:
-                await _run(conn, ddl, f"create table {name}")
-
-            # The legacy password-reset table (with an unused `token` VARCHAR(36) column) cannot
-            # hold a hash, so recreate it. It only stores temporary codes that expire within minutes.
-            have = (await _snapshot(conn)).get("password_reset_tokens")
-            if have is None:
-                await _run(conn, _PASSWORD_RESET_DDL, "create table password_reset_tokens")
-            elif not _PASSWORD_RESET_COLUMNS <= have:
-                await _run(conn, "DROP TABLE password_reset_tokens", "drop outdated password_reset_tokens")
-                await _run(conn, _PASSWORD_RESET_DDL, "recreate password_reset_tokens")
-
-            for table, column, definition in _ADD_COLUMNS:
-                await _run(
-                    conn,
-                    f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {definition}",
-                    f"add column {table}.{column}",
-                )
-            for ddl in _INDEXES:
-                await _run(conn, ddl, ddl)
-
+            failed = 0
+            for name, stmt in statements:
+                ok = await _run(conn, stmt, f"{name}: {' '.join(stmt.split())[:80]}")
+                failed += not ok
             after = await _snapshot(conn)
         finally:
             await conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _LOCK_KEY})
 
+    if failed:
+        logger.warning("Schema upgrade: %d of %d statement(s) failed (see warnings above).", failed, len(statements))
     changes = [f"created table {t}" for t in sorted(after.keys() - before.keys())]
     changes += [
         f"added column {t}.{c}"

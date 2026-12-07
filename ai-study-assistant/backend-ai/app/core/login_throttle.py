@@ -1,16 +1,3 @@
-"""Làm chậm việc dò mật khẩu THEO TỪNG TÀI KHOẢN (rate limit theo IP không chặn được kẻ dùng nhiều IP).
-
-Cơ chế "khóa mềm" (không khóa cứng, để kẻ xấu không dùng nó khóa người khác):
-
-* Each FAILED login increments the account counter (which expires after ``login_fail_window_s``).
-* When the counter reaches ``login_fail_threshold``, the account gets only ONE attempt per ``login_soft_lock_interval_s``
-  giây, bất kể từ IP nào: dò mật khẩu bị chặn ở mức vài lần/phút, còn chủ tài khoản chỉ phải chờ vài giây.
-* A blocked attempt does NOT check the password (so it does not become a "password correctness oracle" for attackers) and does not increment the counter.
-* A successful login clears the counter.
-* This also applies to NONEXISTENT accounts (keyed by the identifier string), so account existence is not revealed.
-
-Lưu trong Redis (đúng với nhiều worker); Redis lỗi => dùng bộ nhớ trong tiến trình thay vì bỏ trống phòng thủ.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -36,7 +23,7 @@ def _key(identifier: str) -> str:
 
 
 class _Memory:
-    """Bản đồng bộ trong tiến trình, cùng ngữ nghĩa với phần Redis."""
+    """In-process synchronous version, with the same semantics as the Redis part."""
 
     def __init__(self) -> None:
         self._fails: Dict[str, Tuple[int, float]] = {}   # key -> (failed-attempt count, expiration time)
@@ -107,7 +94,7 @@ class LoginThrottle:
         return settings.login_fail_threshold > 0
 
     async def check(self, identifier: str) -> int:
-        """0 = được thử; >0 = số giây phải chờ (tài khoản đang bị khóa mềm)."""
+        """0 = may try; >0 = seconds to wait (the account is soft-locked)."""
         if not self.enabled:
             return 0
         key = _key(identifier)
@@ -147,7 +134,7 @@ class LoginThrottle:
         self._memory.add_failure(key, window)
 
     async def reset(self, identifier: str) -> None:
-        """Đăng nhập đúng: xóa bộ đếm và chỗ chờ."""
+        """Successful login: clear the counter and the wait."""
         if not self.enabled:
             return
         key = _key(identifier)

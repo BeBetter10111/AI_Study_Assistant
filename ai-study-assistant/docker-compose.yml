@@ -1,5 +1,6 @@
 # AI Study Assistant — dev stack
-# Services: FastAPI backend, ReactJS frontend, PostgreSQL, Qdrant, MinIO, Redis, Celery worker
+# Services: FastAPI backend, ReactJS frontend, PostgreSQL, Qdrant, MinIO, Redis, Celery workers,
+#           and the code judge (nsjail sandbox) for the practice room.
 services:
   postgres:
     image: postgres:16
@@ -12,9 +13,11 @@ services:
       - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./backend-ai/scripts/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql
+      # Single source of DDL: an empty volume is initialised by running every migration in file-name order.
+      # Existing databases are upgraded by the backend at start-up (app/core/schema.py) from the same files.
+      - ./backend-ai/scripts/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asa}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asa} -d ${POSTGRES_DB:-asa_db}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -68,6 +71,8 @@ services:
     build: ./backend-ai
     image: asa_backend:latest
     container_name: asa_backend
+    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
+    init: true
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     env_file: .env
     environment:
@@ -85,6 +90,8 @@ services:
       - "8000:8000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # judge_net: the API calls the judge when the board imports a problem or runs the AI problem pipeline.
+    networks: [default, judge_net]
     volumes:
       - ./backend-ai:/app
       # The backend runs as an unprivileged user (uid 10001): writable directories (ONNX models, Hugging Face cache) are named
@@ -102,7 +109,12 @@ services:
     build: ./backend-ai
     image: asa_backend:latest
     container_name: asa_worker
-    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=1
+    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
+    init: true
+    # Parallel document-ingestion processes. Each process loads its own embedding model (~0.3-1 GB RAM), so raise
+    # INGEST_WORKER_CONCURRENCY with the available RAM. --max-tasks-per-child recycles processes to release memory
+    # held by large PDFs/OCR.
+    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=${INGEST_WORKER_CONCURRENCY:-2} --max-tasks-per-child=20
     env_file: .env
     depends_on:
       redis:
@@ -113,6 +125,59 @@ services:
       - ./backend-ai:/app
       - onnx_models:/home/app/models
       - hf_cache:/home/app/.cache/huggingface
+
+  # Practice room: judges submissions (queue "practice"), separate from document ingestion so a long PDF
+  # never delays a verdict. Talks to the judge over the internal judge_net network.
+  practice-worker:
+    build: ./backend-ai
+    image: asa_backend:latest
+    container_name: asa_practice_worker
+    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
+    init: true
+    command: celery -A app.worker.celery_app worker -Q practice -n practice@%h --loglevel=info --concurrency=${PRACTICE_WORKER_CONCURRENCY:-4}
+    env_file: .env
+    networks: [default, judge_net]
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend-ai:
+        condition: service_healthy
+      judge:
+        condition: service_healthy
+    volumes:
+      - ./backend-ai:/app
+      - onnx_models:/home/app/models
+      - hf_cache:/home/app/.cache/huggingface
+
+  # Code judge: runs untrusted code (submissions, AI-written solutions/generators) inside nsjail.
+  # - Image contains only backend-ai/judge/ (no DB credentials, no models); its only secret is JUDGE_TOKEN.
+  # - Attached ONLY to judge_net, which is `internal: true` => no route to the internet, Postgres, Redis or MinIO.
+  # - privileged: nsjail needs to create user/PID/mount/network namespaces and map the sandbox uid (99999).
+  #   Sandboxed programs never run as root and see only a read-only /usr + /lib, a tmpfs /tmp, no /proc, no network.
+  #   Verify after every deploy:  docker compose exec judge python -m judge.selftest
+  judge:
+    build:
+      context: ./backend-ai
+      dockerfile: Dockerfile.judge
+    image: asa_judge:latest
+    container_name: asa_judge
+    privileged: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    environment:
+      JUDGE_TOKEN: ${JUDGE_TOKEN:?Set JUDGE_TOKEN in .env (e.g. openssl rand -hex 32)}
+      JUDGE_MAX_PARALLEL: ${JUDGE_MAX_PARALLEL:-4}
+    networks: [judge_net]
+    pids_limit: 1024
+    mem_limit: 4g
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8080/health', timeout=3).status == 200 else sys.exit(1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
 
   frontend:
     build: ./frontend
@@ -132,6 +197,11 @@ services:
       timeout: 5s
       retries: 10
       start_period: 15s
+
+networks:
+  default: {}
+  judge_net:
+    internal: true
 
 volumes:
   pg_data:

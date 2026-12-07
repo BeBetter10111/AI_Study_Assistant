@@ -1,26 +1,3 @@
-"""Semantic cache trên Redis: câu hỏi tương tự câu đã trả lời => trả lại câu trả lời, bỏ qua
-tìm kiếm + re-rank + LLM.
-
-Chạy trên Redis thường (``redis:7-alpine`` trong docker-compose) — không cần RediSearch/Redis Stack.
-Mỗi phạm vi chỉ giữ vài trăm mục nên so cosine bằng numpy là đủ nhanh (vài ms).
-
-An toàn dữ liệu (quan trọng hơn tốc độ)
----------------------------------------
-* The cache key includes ``owner_id`` => one user's answer is never returned to another user.
-* The key also includes the selected documents, intent (qa/explanation/summarization), ``top_k``, and a "fingerprint"
-  của model (LLM + embedding + re-ranker): đổi model là cache cũ tự không còn khớp.
-* ``generation`` is tracked per user: increment it after a new document is embedded => old answers (based on
-  tập tài liệu cũ) không bị dùng lại. Mục cũ tự hết hạn theo TTL.
-* Two questions that differ only by a NUMBER ("slide 3" vs "slide 4", "chapter 2" vs "chapter 5") are NEVER
-  được coi là trùng, dù embedding rất giống nhau.
-* Only COMPLETE answers with citations are cached. Errors and "no content found" responses are not cached,
-  hay câu trả lời bị ngắt giữa chừng.
-
-Chịu lỗi (fail-open)
---------------------
-Redis chậm / chết => bỏ qua cache (log cảnh báo) và chat vẫn chạy bình thường. Sau một lỗi, cache bị
-tạm tắt ``_COOLDOWN_S`` giây để không phải chờ timeout ở mỗi request.
-"""
 from __future__ import annotations
 
 import asyncio
@@ -29,6 +6,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
@@ -49,6 +27,17 @@ def _numbers(text: str) -> frozenset:
     return frozenset(_DIGITS.findall(text))
 
 
+# Negation words (longest first so "không phải" is one token). Cosine similarity can match a question with its negation.
+_NEGATION = re.compile(
+    r"(?<!\w)(not|no|never|cannot|without|except|không phải|không|chưa|chẳng|đừng)(?!\w)|(?<=\w)(n't)(?!\w)"
+)
+
+
+def _negations(text: str) -> frozenset:
+    norm = unicodedata.normalize("NFC", text).lower().replace("\u2019", "'")
+    return frozenset(m.group(1) or m.group(2) for m in _NEGATION.finditer(norm))
+
+
 def _normalise(vec: np.ndarray) -> np.ndarray:
     vec = np.asarray(vec, dtype=np.float32).reshape(-1)
     norm = float(np.linalg.norm(vec))
@@ -67,7 +56,7 @@ class CacheHit:
 
 
 class CacheSession:
-    """Một lượt hỏi: giữ embedding + khóa đã tính để lookup() rồi store() không phải tính lại."""
+    """One query turn: holds the embedding + key already computed so lookup() then store() don't recompute them."""
 
     def __init__(self, cache: "SemanticCache", embedding: np.ndarray, query: str, index_key: str):
         self._cache = cache
@@ -144,9 +133,14 @@ class SemanticCache:
 
     # ---- API ----------------------------------------------------------------------
     async def open(
-        self, owner_id: str, document_id: Optional[str], intent: str, top_k: int, query: str
+        self, owner_id: str, document_id: Optional[str], intent: str, top_k: int, query: str,
+        shared_owner: Optional[str] = None,
     ) -> Optional[CacheSession]:
-        """Chuẩn bị một lượt tra cứu. Trả None nếu cache tắt/không dùng được."""
+        """Prepare a lookup. Returns None if the cache is off/unusable.
+
+        ``shared_owner``: a second generation counter the answers also depend on (the shared textbook library for
+        school learners) — bumping it invalidates these entries too.
+        """
         if not self._available() or not query.strip():
             return None
         try:
@@ -154,12 +148,16 @@ class SemanticCache:
                 lambda: (_normalise(self._embed(query)), self._fingerprint())
             )
             generation = int(await self._redis().get(generation_key(owner_id)) or 0)
+            shared_generation = (
+                int(await self._redis().get(generation_key(shared_owner)) or 0) if shared_owner else 0
+            )
         except Exception as exc:  # noqa: BLE001 - The cache must NOT break chat.
             self._trip(exc)
             return None
-        scope = hashlib.sha1(
-            f"{document_id or '*'}|{intent}|{top_k}|{fingerprint}".encode("utf-8")
-        ).hexdigest()[:16]
+        raw_scope = f"{document_id or '*'}|{intent}|{top_k}|{fingerprint}"
+        if shared_owner:  # unchanged key for everyone else, so existing entries stay valid
+            raw_scope += f"|{shared_owner}:{shared_generation}"
+        scope = hashlib.sha1(raw_scope.encode("utf-8")).hexdigest()[:16]
         return CacheSession(self, embedding, query, f"{PREFIX}:idx:{owner_id}:{generation}:{scope}")
 
     async def _lookup(self, session: CacheSession) -> Optional[CacheHit]:
@@ -175,6 +173,7 @@ class SemanticCache:
             rows = await pipe.execute()
 
             query_numbers = _numbers(session.query)
+            query_negations = _negations(session.query)
             best_id, best_sim, best_q = None, -1.0, ""
             stale: List[bytes] = []
             for entry_id, (emb, q) in zip(ids, rows):
@@ -186,7 +185,7 @@ class SemanticCache:
                     continue  # Embedding model has a different dimension -> skip this entry.
                 sim = float(np.dot(vec, session.embedding))
                 matched = q.decode("utf-8") if isinstance(q, (bytes, bytearray)) else str(q or "")
-                if sim > best_sim and _numbers(matched) == query_numbers:
+                if sim > best_sim and _numbers(matched) == query_numbers and _negations(matched) == query_negations:
                     best_id, best_sim, best_q = entry_id, sim, matched
             if stale:
                 await r.zrem(session.index_key, *stale)
@@ -243,9 +242,9 @@ class SemanticCache:
         return f"{PREFIX}:e:{entry_id}"
 
     async def invalidate_owner(self, owner_id: str) -> None:
-        """Vô hiệu toàn bộ cache của một user (tăng generation; mục cũ tự hết hạn theo TTL).
+        """Invalidate all of a user's cache (bump the generation; old entries expire by TTL).
 
-        Cache tắt hoặc Redis đang lỗi (breaker) => không làm gì, để xóa tài liệu không phải chờ Redis.
+        Cache off or Redis failing (breaker) => do nothing, so deleting a document doesn't have to wait for Redis.
         """
         if not self._available():
             return
@@ -256,9 +255,9 @@ class SemanticCache:
 
 
 def invalidate_owner_sync(owner_id: str) -> None:
-    """Bản đồng bộ cho Celery worker: gọi sau khi tài liệu mới được nhúng xong.
+    """Synchronous version for the Celery worker: call it after a new document has been embedded.
 
-    Không bao giờ ném lỗi — nếu Redis không có thì cache cũng không hoạt động, và mục cũ tự hết hạn.
+    Never raises — if Redis is unavailable the cache is not active either, and old entries expire by themselves.
     """
     if not settings.semantic_cache_enabled or not owner_id:
         return

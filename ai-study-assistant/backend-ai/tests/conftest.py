@@ -1,13 +1,13 @@
-"""Fixture dùng chung cho test suite.
+"""Shared fixtures for the test suite.
 
-Các thư viện AI nặng (torch, vllm, outlines, qdrant-client,
+The heavy AI libraries (torch, vllm, outlines, qdrant-client,
 sentence-transformers, langchain-text-splitters, PyMuPDF, python-docx,
-python-pptx) được "giả" (stub) trước khi bất kỳ module nào trong `app`
-được import, vì CI không có GPU và không đủ thời gian/dung lượng để cài
-các gói này (xem requirements-ci.txt). Test suite vẫn kiểm tra được toàn
-bộ logic thật của API (auth, upload, chat, quiz, RL) vì các module đó chỉ
-GỌI đến những thư viện này qua các hàm mỏng — hành vi thật được test riêng
-thủ công / kiểm thử tích hợp trên môi trường có GPU thật trước khi release.
+python-pptx) are stubbed out before any module in `app`
+is imported, because CI has no GPU and not enough time/disk space to install
+these packages (see requirements-ci.txt). The test suite can still check all
+of the API's real logic (auth, upload, chat, quiz, RL) because those modules only
+CALL these libraries through thin functions — the real behaviour is tested separately
+manually / by integration tests on an environment with a real GPU before release.
 """
 import sys
 import types
@@ -57,7 +57,7 @@ def _install_heavy_stubs() -> None:
         @staticmethod
         def json(model, schema_class):
             def _gen(prompt, temperature=0.1):
-                raise RuntimeError("stub generator — không dùng trong test")
+                raise RuntimeError("stub generator — not used in tests")
 
             return _gen
 
@@ -92,6 +92,7 @@ def _install_heavy_stubs() -> None:
         Filter=lambda *a, **k: None,
         FieldCondition=lambda *a, **k: None,
         MatchValue=lambda *a, **k: None,
+        MatchAny=lambda *a, **k: None,
     )
     qdrant_client.http = qdrant_http
 
@@ -126,10 +127,19 @@ def _install_heavy_stubs() -> None:
 _install_heavy_stubs()
 
 
+@pytest.fixture(autouse=True)
+def _skip_upload_readability_check(monkeypatch):
+    """Most upload tests send tiny fake files (b"%PDF-1.4 ..."); the real readability check (app/rag/file_check.py,
+    real PyMuPDF) is switched back on and tested in tests/test_file_check.py."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "upload_check_readable", False)
+
+
 @pytest.fixture
 async def app_client():
-    """AsyncClient gắn thẳng vào FastAPI app, dùng SQLite trong bộ nhớ thay
-    cho Postgres thật — đủ để kiểm tra logic route/DB mà không cần Docker.
+    """AsyncClient attached directly to the FastAPI app, using in-memory SQLite instead
+    of real Postgres — enough to check the route/DB logic without Docker.
     """
     from httpx import ASGITransport, AsyncClient
 
@@ -154,3 +164,27 @@ async def app_client():
         yield client
 
     await test_engine.dispose()
+
+
+@pytest.fixture
+def no_rate_limit(monkeypatch):
+    """The slowapi counter is process-wide (in memory when Redis is absent): without this, unrelated tests that
+    call the same endpoint add up and start getting 429."""
+    from app.api.security.rate_limiter import limiter
+
+    monkeypatch.setattr(limiter, "enabled", False)
+
+
+@pytest.fixture
+async def auth_headers(app_client, no_rate_limit):
+    """Bearer header of a freshly registered user (most endpoints require login)."""
+    res = await app_client.post(
+        "/api/auth/register",
+        json={"username": "testuser", "email": "testuser@example.com", "password": "hunter22"},
+    )
+    assert res.status_code == 201, res.text
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
+# Practice-room integration fixture (shared SQLite file between the async API and the sync worker).
+from tests.practice_fixtures import practice  # noqa: E402,F401
