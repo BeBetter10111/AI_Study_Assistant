@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
 import KidDrill from "./KidDrill";
+import KidSpelling from "./KidSpelling";
 import KidReview from "./KidReview";
 import KidScenery, { KidMascot } from "./KidScenery";
 import { BADGES } from "./stars";
@@ -37,6 +38,7 @@ const TILES = [
   { view: "stars", emoji: "⭐", title: "Sao của em", sub: "Xem sao và huy hiệu", tone: "yellow" },
   { view: "review", emoji: "🃏", title: "Thẻ ghi nhớ", sub: "Ôn lại mỗi ngày một chút", tone: "purple" },
   { view: "drill", emoji: "⚡", title: "Nhẩm nhanh", sub: "Thi tính nhanh 1 phút", tone: "pink" },
+  { view: "spelling", emoji: "🔤", title: "Chính tả", sub: "Tiếng Việt: viết đúng từng chữ", tone: "blue", wide: true },
 ];
 
 const BOOK_TONES = ["green", "blue", "orange", "pink", "purple"];
@@ -49,8 +51,9 @@ const TITLES = {
   stars: "Sao của em",
   review: "Thẻ ghi nhớ",
   drill: "Nhẩm nhanh",
+  spelling: "Chính tả",
 };
-const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill"]); // no fresh conversation needed
+const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "spelling"]); // no fresh conversation needed
 
 const firstName = (profile) => {
   const full = (profile?.full_name || "").trim();
@@ -203,6 +206,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
         {!timeUp && view === "stars" && <StarsPage stars={stars} onHomework={() => open("homework")} />}
         {!timeUp && view === "review" && <KidReview grade={grade} onStar={earnStar} />}
         {!timeUp && view === "drill" && <KidDrill onStar={earnStar} />}
+        {!timeUp && view === "spelling" && <KidSpelling onStar={earnStar} />}
       </div>
 
       {grownUp &&

@@ -1962,3 +1962,102 @@
   background: var(--k-yellow-bg);
   font-weight: 700;
 }
+
+/* Chính tả (KidSpelling.jsx) */
+.kid-sp-mix {
+  align-self: center;
+}
+.kid-deck.is-weak {
+  background: var(--k-yellow-bg);
+}
+.kid-sp-card {
+  padding: 18px;
+}
+.kid-sp-phrase {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--k-ink);
+  text-align: center;
+  line-height: 1.5;
+}
+.kid-sp-gap {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 6px;
+  border-bottom: 4px dashed var(--k-primary);
+  color: var(--k-primary-dark);
+  text-align: center;
+}
+.kid-sp-gap.is-right {
+  border-bottom-style: solid;
+  border-bottom-color: var(--k-green);
+  color: var(--k-green);
+}
+.kid-sp-gap.is-fixed {
+  border-bottom-style: solid;
+  border-bottom-color: var(--k-red);
+  color: var(--k-red);
+}
+.kid-sp-options {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.kid-sp-option {
+  min-width: 110px;
+  padding: 14px 22px;
+  border: var(--k-outline);
+  border-radius: var(--k-radius);
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow);
+  font: inherit;
+  font-size: 1.8rem;
+  font-weight: 800;
+  color: var(--k-ink);
+  cursor: pointer;
+  transition: transform 0.15s var(--k-bounce);
+}
+.kid-sp-option:hover,
+.kid-sp-option:focus-visible {
+  transform: translateY(-3px);
+}
+.kid-sp-option:active {
+  transform: translateY(3px);
+  box-shadow: none;
+}
+.kid-sp-feedback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  text-align: center;
+  font-size: 1.15rem;
+}
+.kid-sp-feedback p {
+  margin: 0;
+}
+.kid-sp-feedback.is-right {
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: var(--k-green);
+}
+.kid-sp-rule {
+  margin: 4px 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--k-blue-bg);
+  text-align: left;
+  font-size: 1rem;
+}
+@media (max-width: 560px) {
+  .kid-sp-phrase {
+    font-size: 1.5rem;
+  }
+  .kid-sp-option {
+    min-width: 90px;
+    font-size: 1.5rem;
+  }
+}

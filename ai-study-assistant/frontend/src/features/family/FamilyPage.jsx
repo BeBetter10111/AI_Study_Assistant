@@ -498,18 +498,18 @@ const TREND = {
   new: { icon: "", text: "", cls: "" },
 };
 
-// Arithmetic skills from worksheets, practise-again sums and review cards (app/kids/skill_report.py): what the child
-// does well, which mistake keeps coming back, and a tip a parent can use at home.
+// Skills from worksheets, review cards, nhẩm nhanh and chính tả (app/kids/skill_report.py): what the child does well,
+// which mistake keeps coming back, and a tip a parent can use at home.
 function SkillsSection({ skills }) {
   if (!skills) return null;
   const { cards } = skills;
   return (
     <section className="card card-pad">
-      <h2 className="card-title">Kỹ năng toán</h2>
+      <h2 className="card-title">Kỹ năng toán và chính tả</h2>
       <p className="card-sub">
         {skills.answered > 0
-          ? `7 ngày qua: con làm ${skills.answered} bài tính, đúng ${skills.correct} bài.`
-          : "7 ngày qua con chưa làm bài tính nào."}
+          ? `7 ngày qua: con làm ${skills.answered} bài, đúng ${skills.correct} bài.`
+          : "7 ngày qua con chưa làm bài tính hay bài chính tả nào."}
         {cards.total > 0 &&
           ` Thẻ ghi nhớ: đã thuộc ${cards.mastered}/${cards.total} thẻ, ôn ${cards.reviewed} lượt, hôm nay cần ôn ${cards.due_today} thẻ.`}
       </p>

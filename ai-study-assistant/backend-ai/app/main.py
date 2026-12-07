@@ -20,6 +20,7 @@ from app.api.endpoints import (
     exams,
     family,
     kids_practice,
+    kids_vietnamese,
     lecturer,
     practice,
     practice_admin,
@@ -234,6 +235,7 @@ app.include_router(lecturer.router, prefix="/api/lecturer", tags=["lecturer"])
 app.include_router(speech.router, prefix="/api/speech", tags=["speech"])
 app.include_router(family.router, prefix="/api/family", tags=["family"])
 app.include_router(kids_practice.router, prefix="/api/kids", tags=["kids"])
+app.include_router(kids_vietnamese.router, prefix="/api/kids", tags=["kids"])
 app.include_router(practice.router, prefix="/api/practice", tags=["practice"])
 app.include_router(practice_admin.router, prefix="/api/practice/admin", tags=["practice-admin"])
 

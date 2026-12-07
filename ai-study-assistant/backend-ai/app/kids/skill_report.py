@@ -1,6 +1,7 @@
-"""Skill report for parents: which arithmetic skills the child has, which mistakes keep coming back, what improved.
+"""Skill report for parents: which skills the child has, which mistakes keep coming back, what improved.
 
-Built from ``skill_attempts`` (worksheet answers, practise-again sums and review cards) over the report window and
+Built from ``skill_attempts`` (worksheet answers, practise-again sums, review cards, nhẩm nhanh, and chính tả — the
+``tv_*`` skills of app/kids/spelling.py) over the report window and
 the window before it (for the trend), plus the child's review cards. Pure functions over aggregated rows, so the
 wording and thresholds are tested directly; the endpoint (app/api/endpoints/family.py) only runs the queries.
 
@@ -18,6 +19,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from app.kids import spelling
 from app.kids import worksheet as ws
 
 STRONG_MIN, STRONG_ACC = 5, 90
@@ -93,7 +95,13 @@ class SkillReport:
     highlights: List[str]
 
 
+def skill_label(skill: str) -> str:
+    return spelling.TOPICS[skill].label if spelling.is_skill(skill) else ws.skill_label(skill)
+
+
 def mistake_label(code: str, skill: str) -> str:
+    if spelling.is_skill(skill):
+        return f"viết sai {spelling.TOPICS[skill].label[len('Chính tả: '):]}"
     op = _OP_WORD.get(skill.split("_")[0], "tính")
     return MISTAKE_LABELS.get(code, MISTAKE_LABELS["unknown"]).format(op=op)
 
@@ -137,9 +145,10 @@ def build(rows: Iterable[Tuple[str, bool, Optional[str], bool, int]]) -> SkillRe
         top = None
         if t.mistakes:
             code, count = t.mistakes.most_common(1)[0]
-            top = {"code": code, "label": mistake_label(code, skill), "count": count, "tip": TIPS.get(code)}
+            tip = spelling.TOPICS[skill].parent_tip if spelling.is_skill(skill) else TIPS.get(code)
+            top = {"code": code, "label": mistake_label(code, skill), "count": count, "tip": tip}
         lines.append(SkillLine(
-            skill=skill, label=ws.skill_label(skill), answered=t.answered, correct=t.correct, accuracy=t.accuracy,
+            skill=skill, label=skill_label(skill), answered=t.answered, correct=t.correct, accuracy=t.accuracy,
             status=_status(t), trend=_trend(t, prev),
             previous_accuracy=prev.accuracy if prev and prev.answered else None, top_mistake=top,
         ))
@@ -156,7 +165,7 @@ def build(rows: Iterable[Tuple[str, bool, Optional[str], bool, int]]) -> SkillRe
 
 def _highlights(lines: List[SkillLine]) -> List[str]:
     if not lines:
-        return ["Trong thời gian này con chưa làm bài tính nào trên phiếu bài tập hay thẻ ghi nhớ."]
+        return ["Trong thời gian này con chưa làm bài tính hay bài chính tả nào."]
     out: List[str] = []
     for s in [s for s in lines if s.status == "weak"][:2]:
         label = s.label[0].lower() + s.label[1:]
@@ -178,5 +187,5 @@ def _highlights(lines: List[SkillLine]) -> List[str]:
     if not out:
         total = sum(s.answered for s in lines)
         right = sum(s.correct for s in lines)
-        out.append(f"Con đã làm {total} bài tính, đúng {right} bài. Cần thêm bài để thấy rõ điểm mạnh, điểm yếu.")
+        out.append(f"Con đã làm {total} bài, đúng {right} bài. Cần thêm bài để thấy rõ điểm mạnh, điểm yếu.")
     return out[:MAX_HIGHLIGHTS]

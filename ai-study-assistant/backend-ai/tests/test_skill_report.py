@@ -31,7 +31,7 @@ def _rows(skill, right, wrong, code=None, current=True):
 def test_nothing_answered():
     report = sr.build([])
     assert report.answered == 0 and report.skills == []
-    assert "chưa làm bài tính nào" in report.highlights[0]
+    assert "chưa làm bài tính hay bài chính tả nào" in report.highlights[0]
 
 
 def test_weak_skill_with_its_frequent_mistake_comes_first():

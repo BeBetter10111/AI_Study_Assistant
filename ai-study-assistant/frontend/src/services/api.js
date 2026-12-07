@@ -301,6 +301,9 @@ export const reviewCard = (id, given) => api.post(`/kids/cards/${id}/review`, { 
 export const listDrillDecks = () => api.get("/kids/drill/decks");
 export const startDrill = (code) => api.post(`/kids/drill/${code}/start`);
 export const finishDrill = (code, answers) => api.post(`/kids/drill/${code}/finish`, { answers });
+export const listSpellingTopics = () => api.get("/kids/spelling/topics");
+export const startSpelling = (topic) => api.post("/kids/spelling/start", { topic: topic || null });
+export const finishSpelling = (answers) => api.post("/kids/spelling/finish", { answers });
 export const listCardDecks = () => api.get("/kids/cards/decks");
 export const addCardDeck = (code) => api.post(`/kids/cards/decks/${code}`);
 
