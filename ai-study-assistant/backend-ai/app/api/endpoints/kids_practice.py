@@ -21,6 +21,9 @@ the worksheet keeps working as before. Every missed sum also becomes a review ca
 
 Review cards (``/api/kids/cards/...``, schedule in app/kids/flashcards.py): today's due cards, one review per card
 (graded here; the answer is only revealed after a wrong try), and built-in decks the learner can add.
+
+Nhẩm nhanh (``/api/kids/drill/...``, app/kids/drill.py): one-minute rounds on a built-in deck, best score per deck;
+answers are re-checked here, wrong facts become review cards and slow (not yet automatic) facts get one too.
 """
 import random
 import uuid
@@ -35,6 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.api.security.rate_limiter import limiter
+from app.kids import drill
 from app.kids import examples
 from app.kids import family as kid_family
 from app.kids import flashcards as fc
@@ -42,7 +46,7 @@ from app.kids import grade_of
 from app.kids import mistakes
 from app.kids import word_problems as wp
 from app.kids import worksheet as ws
-from app.models.models import Flashcard, SkillAttempt, User
+from app.models.models import DrillRun, Flashcard, SkillAttempt, User
 
 router = APIRouter()
 
@@ -390,3 +394,131 @@ async def add_deck(request: Request, code: str, db: AsyncSession = Depends(get_d
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Deck is being added already.") from exc
     return AddDeckOut(added=len(new), due_today=await _due_count(db, learner.id, today))
+
+
+# --- Nhẩm nhanh: one-minute timed rounds (app/kids/drill.py) -------------------------------------------------------
+class DrillDeckOut(BaseModel):
+    code: str
+    title: str
+    size: int
+    best: Optional[int] = None
+    rounds: int = 0
+
+
+class DrillFactOut(BaseModel):
+    q: str
+    a: int
+
+
+class DrillRoundOut(BaseModel):
+    deck: str
+    title: str
+    seconds: int
+    slow_ms: int
+    items: List[DrillFactOut]
+
+
+class DrillAnswerIn(BaseModel):
+    q: str = Field(..., max_length=40)
+    given: str = Field("", max_length=32)
+    ms: int = Field(..., ge=0, le=10 * 60 * 1000)
+
+
+class DrillFinishIn(BaseModel):
+    answers: List[DrillAnswerIn] = Field(..., max_length=drill.MAX_ANSWERS)
+
+
+class DrillMissOut(BaseModel):
+    q: str
+    a: int
+
+
+class DrillResultOut(BaseModel):
+    correct: int
+    answered: int
+    best_before: Optional[int] = None
+    new_best: bool
+    message: str
+    missed: List[DrillMissOut]
+    slow: List[str]
+
+
+def _drill_deck(code: str, learner: User) -> fc.Deck:
+    deck = drill.deck_for(code, grade_of(learner))
+    if deck is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deck not found.")
+    return deck
+
+
+@router.get("/drill/decks", response_model=List[DrillDeckOut])
+async def drill_decks(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+    stats = {deck: (best, rounds) for deck, best, rounds in (await db.execute(
+        select(DrillRun.deck, func.max(DrillRun.correct), func.count(DrillRun.id))
+        .where(DrillRun.user_id == learner.id).group_by(DrillRun.deck)
+    )).all()}
+    return [DrillDeckOut(code=d.code, title=d.title, size=len(d.sums), best=stats.get(d.code, (None, 0))[0],
+                         rounds=stats.get(d.code, (None, 0))[1])
+            for d in fc.decks_for_grade(grade_of(learner))]
+
+
+@router.post("/drill/{code}/start", response_model=DrillRoundOut)
+@limiter.limit("30/minute")
+async def drill_start(request: Request, code: str, learner: User = Depends(require_learner)):
+    deck = _drill_deck(code, learner)
+    return DrillRoundOut(deck=deck.code, title=deck.title, seconds=drill.ROUND_SECONDS, slow_ms=drill.SLOW_MS,
+                         items=[DrillFactOut(**it) for it in drill.build_round(deck)])
+
+
+@router.post("/drill/{code}/finish", response_model=DrillResultOut)
+@limiter.limit("20/minute")
+async def drill_finish(request: Request, code: str, payload: DrillFinishIn, db: AsyncSession = Depends(get_db),
+                       learner: User = Depends(require_learner)):
+    deck = _drill_deck(code, learner)
+    try:
+        result = drill.score(deck, [drill.Answer(a.q, parse_given(a.given), a.ms) for a in payload.answers])
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+
+    best_before = (await db.execute(
+        select(func.max(DrillRun.correct)).where(DrillRun.user_id == learner.id, DrillRun.deck == deck.code)
+    )).scalar_one_or_none()
+    if result.answered:
+        db.add(DrillRun(user_id=learner.id, deck=deck.code, correct=result.correct, answered=result.answered))
+    for s in result.answers:
+        if s.given is None:   # skipped / blank: not an attempt
+            continue
+        diagnosis = None if s.correct else mistakes.diagnose(s.op, s.a, s.b, s.given)
+        db.add(SkillAttempt(
+            user_id=learner.id, skill=ws.classify(s.op, s.a, s.b), question=s.q, given=s.given, expected=s.expected,
+            is_correct=s.correct, error_code=diagnosis.code if diagnosis else None, source="drill",
+        ))
+    await db.commit()
+    if result.missed:
+        await _cards_from_mistakes(db, learner.id, {
+            q: (a, ws.classify(*ws.parse_sum(q))) for q, a in result.missed})
+    if result.slow:
+        await _cards_for_slow_facts(db, learner.id, result.slow)
+    return DrillResultOut(
+        correct=result.correct, answered=result.answered, best_before=best_before,
+        new_best=bool(result.answered) and result.correct > 0 and (best_before is None or result.correct > best_before),
+        message=drill.message(result.correct, best_before),
+        missed=[DrillMissOut(q=q, a=a) for q, a in result.missed], slow=result.slow,
+    )
+
+
+async def _cards_for_slow_facts(db: AsyncSession, user_id: uuid.UUID, fronts: List[str]) -> None:
+    """A fact answered right but slowly gets a review card due tomorrow, unless it already has one."""
+    have = set((await db.execute(
+        select(Flashcard.front).where(Flashcard.user_id == user_id, Flashcard.front.in_(fronts))
+    )).scalars())
+    tomorrow = kid_family.today() + timedelta(days=1)
+    for front in fronts:
+        if front in have:
+            continue
+        op, a, b = ws.parse_sum(front)
+        db.add(Flashcard(user_id=user_id, kind="sum", front=front, answer=ws.answer_of(op, a, b),
+                         skill=ws.classify(op, a, b), source="drill", box=1, due_on=tomorrow))
+    try:
+        await db.commit()
+    except IntegrityError:   # created by a parallel request: it exists, which is all we need
+        await db.rollback()

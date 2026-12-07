@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "../../components/Markdown";
 import { celebrate } from "../practice/celebrate";
 import { askQuestionStream, checkWorksheet, createConversation } from "../../services/api";
+import NumberPicture from "./KidVisual";
+import { pictureFor } from "./visual";
 import useVoiceInput from "./useVoiceInput";
 import { KidMascot } from "./KidScenery";
 
@@ -298,6 +300,7 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
                 <AssistantMessage
                   key={i}
                   message={m}
+                  grade={grade}
                   isLast={i === lastIndex && !isLoading}
                   speaking={speakingIndex === i}
                   onSpeak={() => speak(m.content, i)}
@@ -412,13 +415,18 @@ const ITEM_TAGS = { weak: "🎯 Ôn phần em hay sai", up: "🚀 Thử thách" 
 // Answers are whole numbers; accept "12.345", "12,345" or "12 345" (thousands separators).
 const typedNumber = (value) => String(value).replace(/[\s.,]/g, "");
 
-function Worksheet({ items, onAllCorrect }) {
+// Lớp 1–2: a sum that can be drawn has a "👀 Xem hình" button (que tính / chấm theo nhóm, see KidVisual.jsx).
+const PICTURE_MAX_GRADE = 2;
+
+function Worksheet({ items, grade, onAllCorrect }) {
   const [rows, setRows] = useState(() => items.map((it) => ({ ...it, retry: false })));
   const [values, setValues] = useState(() => items.map(() => ""));
   const [marks, setMarks] = useState(() => items.map(() => null)); // null | true | false, as of the last check
   const [hints, setHints] = useState({}); // row index -> hint for its last wrong answer
   const [examples, setExamples] = useState({}); // row index -> worked example { q, steps } after a repeated miss
   const [solutions, setSolutions] = useState({}); // row index -> Bài giải lines of a story problem answered right
+  const [pictures, setPictures] = useState({}); // row index -> picture shown
+  const canPicture = (it) => grade != null && grade <= PICTURE_MAX_GRADE && !it.w && pictureFor(it.q) !== null;
   const [checked, setChecked] = useState(false);
   const sent = useRef({}); // row index -> value last sent to the server (re-checking does not record it twice)
   const pendingRetry = useRef({}); // row index -> similar sum to add once that row is fixed
@@ -532,7 +540,18 @@ function Worksheet({ items, onAllCorrect }) {
             />
             {it.u && <span className="kid-ws-unit">{it.u}</span>}
             {marks[i] !== null && <span aria-hidden="true">{marks[i] ? "✅" : "❌"}</span>}
+            {canPicture(it) && marks[i] !== true && (
+              <button
+                type="button"
+                className={`kid-ws-pic-btn${marks[i] === false ? " is-help" : ""}`}
+                onClick={() => setPictures((p) => ({ ...p, [i]: !p[i] }))}
+                aria-expanded={Boolean(pictures[i])}
+              >
+                {pictures[i] ? "🙈 Ẩn hình" : "👀 Xem hình"}
+              </button>
+            )}
           </div>
+          {pictures[i] && canPicture(it) && marks[i] !== true && <NumberPicture {...pictureFor(it.q)} />}
           {marks[i] === false && hints[i] && (
             <p className="kid-ws-hint" role="note">
               💡 {hints[i]}
@@ -595,7 +614,7 @@ function SolutionLines({ lines }) {
   );
 }
 
-function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAnswer, onStar }) {
+function AssistantMessage({ message, grade, isLast, speaking, onSpeak, onMoreHint, onAnswer, onStar }) {
   const { intent } = message;
   const wsMatch = intent === "homework_worksheet" ? WS_RE.exec(message.content || "") : null;
   let worksheet = null;
@@ -641,7 +660,7 @@ function AssistantMessage({ message, isLast, speaking, onSpeak, onMoreHint, onAn
               .map((line, i) => (
                 <p key={i}>{line}</p>
               ))}
-            <Worksheet items={worksheet} onAllCorrect={onStar} />
+            <Worksheet items={worksheet} grade={grade} onAllCorrect={onStar} />
           </>
         ) : (
           <Markdown text={body || ""} className="kid-md" />

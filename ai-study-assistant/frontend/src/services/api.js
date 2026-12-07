@@ -296,6 +296,11 @@ export const checkWorksheet = (items) => api.post("/kids/worksheet/check", { ite
 // Review cards (thẻ ghi nhớ, Leitner boxes): today's due cards, one review each, built-in decks.
 export const getTodayCards = () => api.get("/kids/cards/today");
 export const reviewCard = (id, given) => api.post(`/kids/cards/${id}/review`, { given });
+
+// Nhẩm nhanh: one-minute timed rounds on a built-in deck (best score per deck; wrong / slow facts become cards).
+export const listDrillDecks = () => api.get("/kids/drill/decks");
+export const startDrill = (code) => api.post(`/kids/drill/${code}/start`);
+export const finishDrill = (code, answers) => api.post(`/kids/drill/${code}/finish`, { answers });
 export const listCardDecks = () => api.get("/kids/cards/decks");
 export const addCardDeck = (code) => api.post(`/kids/cards/decks/${code}`);
 

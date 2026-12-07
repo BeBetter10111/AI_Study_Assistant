@@ -513,3 +513,17 @@ class Flashcard(Base):
     lapses           = Column(Integer, nullable=False, default=0)
     last_reviewed_at = Column(DateTime(timezone=True), nullable=True)
     created_at       = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class DrillRun(Base):
+    """One finished timed round of mental maths (nhẩm nhanh, app/kids/drill.py) on a built-in deck."""
+
+    __tablename__ = "drill_runs"
+    __table_args__ = (Index("idx_drill_runs_user_deck", "user_id", "deck"),)
+
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id    = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    deck       = Column(String(32), nullable=False)
+    correct    = Column(Integer, nullable=False)
+    answered   = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

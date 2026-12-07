@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
 import { addCardDeck, getErrorMessage, getTodayCards, listCardDecks, reviewCard } from "../../services/api";
 import { KidMascot } from "./KidScenery";
+import NumberPicture from "./KidVisual";
+import { pictureFor } from "./visual";
 
 // Thẻ ghi nhớ: today's review cards (Leitner boxes, scheduled and graded on the server — app/kids/flashcards.py).
 // One card at a time: the learner types the answer; the first answer is what counts for the schedule. After a
@@ -18,7 +20,7 @@ const BOXES = [
 
 const typedNumber = (value) => String(value).replace(/[\s.,]/g, "");
 
-export default function KidReview({ onStar }) {
+export default function KidReview({ grade, onStar }) {
   const [state, setState] = useState({ loading: true, error: "", cards: [], dueTotal: 0, total: 0, mastered: 0 });
   const [index, setIndex] = useState(0);
   const [value, setValue] = useState("");
@@ -148,6 +150,9 @@ export default function KidReview({ onStar }) {
           {feedback && feedback.correct === false && (
             <div className="kid-flashcard-msg is-wrong">
               <p className="kid-ws-hint">💡 {feedback.hint}</p>
+              {!feedback.revealed && grade != null && grade <= 2 && pictureFor(card.front) && (
+                <NumberPicture {...pictureFor(card.front)} />
+              )}
               {feedback.revealed && (
                 <p>
                   {feedback.secondTry === "right" ? "👏 Em sửa đúng rồi! " : ""}
