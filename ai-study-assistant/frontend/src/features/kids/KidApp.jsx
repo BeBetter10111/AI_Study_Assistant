@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
 import KidDrill from "./KidDrill";
 import KidReading from "./KidReading";
+import KidWriting from "./KidWriting";
 import KidTvPractice from "./KidTvPractice";
 import KidReview from "./KidReview";
 import KidScenery, { KidMascot } from "./KidScenery";
@@ -42,6 +43,7 @@ const TILES = [
   { view: "spelling", emoji: "🔤", title: "Chính tả", sub: "Tiếng Việt: viết đúng từng chữ", tone: "blue" },
   { view: "words", emoji: "📖", title: "Từ và câu", sub: "Tiếng Việt: từ loại, kiểu câu, dấu câu", tone: "green", minGrade: 2 },
   { view: "reading", emoji: "📚", title: "Đọc hiểu", sub: "Tiếng Việt: đọc bài, trả lời câu hỏi", tone: "orange" },
+  { view: "writing", emoji: "✍️", title: "Viết đoạn văn", sub: "Tiếng Việt: em tự viết, cô nhận xét", tone: "purple", minGrade: 2 },
 ];
 
 const BOOK_TONES = ["green", "blue", "orange", "pink", "purple"];
@@ -57,8 +59,9 @@ const TITLES = {
   spelling: "Chính tả",
   words: "Luyện từ và câu",
   reading: "Đọc hiểu",
+  writing: "Viết đoạn văn",
 };
-const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "spelling", "words", "reading"]); // no fresh conversation needed
+const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
 
 const firstName = (profile) => {
   const full = (profile?.full_name || "").trim();
@@ -215,6 +218,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
           <KidTvPractice key={view} bank={view} onStar={earnStar} />
         )}
         {!timeUp && view === "reading" && <KidReading onStar={earnStar} />}
+        {!timeUp && view === "writing" && <KidWriting onStar={earnStar} />}
       </div>
 
       {grownUp &&

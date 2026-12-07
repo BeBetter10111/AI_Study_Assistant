@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
 import { finishTvPractice, getErrorMessage, listReadingPassages, startReading } from "../../services/api";
 import { KidMascot } from "./KidScenery";
-import { canSpeak, speakVietnamese, stopSpeaking } from "./speech";
+import ListenButton from "./ListenButton";
 
 // Đọc hiểu (app/kids/reading.py): a short passage for the grade, then its questions one at a time, the passage staying
 // on screen. After a wrong answer the sentence of the passage that answers it is highlighted ("look back in the
@@ -10,40 +10,6 @@ import { canSpeak, speakVietnamese, stopSpeaking } from "./speech";
 // can be read aloud for children who are still learning to read. Answers are re-checked and stored by the server.
 
 const RIGHT_PAUSE_MS = 800;
-const NO_VOICE =
-  "Máy này chưa có giọng đọc tiếng Việt. Nhờ bố mẹ bấm nút 👨‍👩‍👧 ở góc trên để xem cách cài nhé!";
-
-function ListenButton({ text, label }) {
-  const [speaking, setSpeaking] = useState(false);
-  const [note, setNote] = useState("");
-  const mine = useRef(false); // stop on leaving only what this button started
-  useEffect(() => () => mine.current && stopSpeaking(), []);
-  if (!canSpeak) return null;
-  const toggle = () => {
-    if (speaking) {
-      stopSpeaking();
-      setSpeaking(false);
-      return;
-    }
-    const done = () => {
-      mine.current = false;
-      setSpeaking(false);
-    };
-    if (speakVietnamese(text, done)) {
-      mine.current = true;
-      setNote("");
-      setSpeaking(true);
-    } else setNote(NO_VOICE);
-  };
-  return (
-    <>
-      <button type="button" className="kid-btn kid-btn--ghost kid-rd-listen" onClick={toggle}>
-        {speaking ? "⏹ Dừng đọc" : `🔊 ${label}`}
-      </button>
-      {note && <p className="kid-muted">{note}</p>}
-    </>
-  );
-}
 
 // The passage, with one sentence highlighted.
 function PassageText({ text, highlight }) {

@@ -2167,3 +2167,89 @@
     font-size: 1.1rem;
   }
 }
+
+/* Viết đoạn văn (KidWriting.jsx) */
+.kid-wr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.kid-wr-ideas {
+  margin: 0;
+  padding-left: 22px;
+  font-size: 1.1rem;
+  line-height: 1.7;
+  color: var(--k-text);
+}
+.kid-wr-label {
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--k-ink);
+}
+.kid-wr-text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 200px;
+  padding: 14px 16px;
+  border: var(--k-outline);
+  border-radius: 16px;
+  background: var(--k-surface);
+  font: inherit;
+  font-size: 1.2rem;
+  line-height: 1.8;
+  color: var(--k-text);
+  resize: vertical;
+}
+.kid-wr-text:focus-visible {
+  outline: 3px solid var(--k-yellow-bg);
+  outline-offset: 2px;
+}
+.kid-wr-count {
+  margin: 0;
+  color: var(--k-text);
+}
+.kid-wr-count.is-ok b {
+  color: var(--k-green);
+}
+.kid-wr-feedback {
+  align-items: stretch;
+}
+.kid-wr-h {
+  margin: 6px 0 0;
+  font-size: 1.15rem;
+  color: var(--k-ink);
+}
+.kid-wr-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kid-wr-checks > li {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--k-green-bg);
+}
+.kid-wr-checks > li.is-todo {
+  background: var(--k-yellow-bg);
+}
+.kid-wr-check-title {
+  font-weight: 800;
+  color: var(--k-ink);
+}
+.kid-wr-notes {
+  margin: 6px 0;
+  padding-left: 22px;
+  line-height: 1.6;
+}
+.kid-wr-safety {
+  white-space: pre-line;
+}
+@media (max-width: 560px) {
+  .kid-wr-text {
+    font-size: 1.05rem;
+  }
+}
