@@ -37,6 +37,7 @@ from app.core.llm_engine import llm_engine
 from app.core.request_limits import UploadSizeLimitMiddleware
 from app.core.schema import ensure_schema
 from app.core.security_check import enforce_jwt_secret
+from app.document_index.catalog import dispatch_forever
 from app.practice.authoring import jobs as authoring_jobs
 from app.rag import vector_store as vs
 
@@ -125,6 +126,9 @@ class UnhandledErrorMiddleware:
 async def lifespan(_app):
     # Fail fast: with a default/weak JWT_SECRET, anyone can forge tokens. This must run BEFORE anything else.
     enforce_jwt_secret(settings.jwt_secret, settings.app_env)
+    index_enabled = settings.index_service_url or settings.index_jobs_enabled or settings.index_relay_enabled
+    if index_enabled and not settings.index_service_token:
+        raise RuntimeError("Set INDEX_SERVICE_TOKEN before enabling the document index service")
 
     # A pre-existing database may lack columns/tables required by the current code (Postgres only runs the
     # migrations itself when the volume is empty) -> user queries raise UndefinedColumnError and login returns 500.
@@ -157,20 +161,24 @@ async def lifespan(_app):
 
     def _warm():
         try:
-            vs._get_embedding_model().encode("warmup")
-            rr = vs._get_reranker()
-            if rr:
-                rr.predict([("warmup", "warmup")])
+            if not settings.index_service_url:
+                vs._get_embedding_model().encode("warmup")
+                rr = vs._get_reranker()
+                if rr:
+                    rr.predict([("warmup", "warmup")])
             llm_engine.generate_rag_response("hi", "Reply with one word.", max_tokens=1)
         except Exception:
             logger.warning("Warmup failed, continuing without it", exc_info=True)
     warmup_task = asyncio.create_task(run_in_threadpool(_warm))
+    tasks = [warmup_task]
+    if settings.index_jobs_enabled or settings.index_relay_enabled:
+        tasks.append(asyncio.create_task(dispatch_forever()))
     try:
         yield
     finally:
-        if not warmup_task.done():
-            warmup_task.cancel()
-            await asyncio.gather(warmup_task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 app = FastAPI(title="AI Study Assistant", version="0.1.0", lifespan=lifespan)
 

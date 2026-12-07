@@ -21,9 +21,12 @@ from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.concurrency import SlotTimeout, upload_slots
 from app.core.database import minio_client
+from app.document_index import catalog
+from app.document_index import client as index_client
+from app.document_index.contracts import Command, LibraryMetadata
 from app.kids import library
 from app.kids.family import family_member_ids
-from app.models.models import Conversation, Document, QuizAttempt, User
+from app.models.models import Conversation, Document, KGEdge, KGNode, QuizAttempt, User
 from app.rag import file_check
 from app.rag.semantic_cache import semantic_cache
 from app.rag.vector_store import vector_store
@@ -209,6 +212,11 @@ async def upload_document(
                 document.grade_level = library_meta["grade"]
                 document.subject = library_meta["subject"]
                 document.textbook_series = library_meta["series"]
+            if settings.index_jobs_enabled:
+                return await catalog.complete_upload(
+                    db, document, extension, library_meta,
+                    lambda path: _store_object(path, file.file, size, mime_type),
+                )
             db.add(document)
             await db.commit()
             await db.refresh(document)
@@ -392,12 +400,14 @@ async def get_document_mindmap(
             document_id=str(document.id), enabled=False, nodes=[], edges=[], stats={"nodes": 0, "edges": 0},
         )
 
-    from app.rag import knowledge_graph
+    if index_client.scoped_reads_enabled():
+        graph = await index_client.mindmap(current_user.id, document.id, document.owner_id)
+    else:
+        from app.rag import knowledge_graph
 
-    # The graph is stored under the document's owner (the admin, for a library textbook).
-    graph = await run_in_threadpool(
-        knowledge_graph.mindmap_for_document, str(document.id), str(document.owner_id),
-    )
+        graph = await run_in_threadpool(
+            knowledge_graph.mindmap_for_document, str(document.id), str(document.owner_id),
+        )
     return MindmapResponse(
         document_id=str(document.id),
         enabled=True,
@@ -542,12 +552,7 @@ async def delete_document(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Delete the document and EVERY trace of it: vectors (Qdrant), original file (MinIO), record (Postgres).
-
-    The order is chosen so that no failure leaves anything that cannot be cleaned up:
-    vectors first (failure => stop, report 502, retry is possible) -> DB record -> MinIO file (failure is only logged).
-    The user's cached answers are also invalidated because they may cite this document.
-    """
+    """Remove catalog access and clean up the original, graph and vectors."""
     try:
         doc_uuid = uuid.UUID(document_id)
     except ValueError as exc:
@@ -559,9 +564,12 @@ async def delete_document(
     query = select(Document).where(Document.id == doc_uuid)
     if not is_admin(current_user):
         query = query.where(Document.owner_id == current_user.id)
+    if settings.index_jobs_enabled or settings.index_relay_enabled:
+        query = query.with_for_update()
     document = (await db.execute(query)).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    versioned_delete = settings.index_jobs_enabled or (settings.index_relay_enabled and document.index_revision > 0)
     doc_owner = await db.get(User, document.owner_id)
     # Cached answers of every family member may cite this document, not only the owner's.
     family_ids = (
@@ -569,7 +577,7 @@ async def delete_document(
     )
 
     if document.status == "pending" and _is_recent(document.created_at):
-        # The worker is embedding this document: deleting it now would leave orphaned vectors written afterward.
+        # Preserve the existing conflict for a newly queued document.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Document is still being processed. Please try again in a moment.",
@@ -577,7 +585,13 @@ async def delete_document(
 
     owner_id = str(document.owner_id)   # the document's owner (an admin may be deleting someone else's file)
     try:
-        await run_in_threadpool(vector_store.delete_document, str(document.id), owner_id)
+        if versioned_delete:
+            if settings.index_service_url:
+                await index_client.check_available()
+            else:
+                await run_in_threadpool(vector_store.check_available)
+        else:
+            await run_in_threadpool(vector_store.delete_document, str(document.id), owner_id)
     except Exception as exc:
         logger.exception("Could not delete vectors of document %s", document.id)
         raise HTTPException(
@@ -586,6 +600,21 @@ async def delete_document(
         ) from exc
 
     storage_path = document.storage_path
+    if versioned_delete:
+        metadata = None
+        if document.is_library and document.grade_level and document.subject:
+            metadata = LibraryMetadata(
+                grade=document.grade_level, subject=document.subject, series=document.textbook_series,
+            )
+        command = Command(
+            job_id=uuid.uuid4(), document_id=document.id, revision=document.index_revision + 1, kind="delete",
+            owner_id=document.owner_id, object_key=storage_path, media_type=document.mime_type, library=metadata,
+        )
+        db.add(catalog.outbox_row(command, "ready", remove_original=bool(storage_path)))
+    else:
+        # The graph tables can outlive the catalog FK after ownership has been transferred.
+        for model in (KGEdge, KGNode):
+            await db.execute(delete(model).where(model.document_id == document.id))
     # Keep quiz/conversation history and only remove the document link (do not depend on database ON DELETE behavior).
     await db.execute(update(QuizAttempt).where(QuizAttempt.document_id == document.id).values(document_id=None))
     await db.execute(update(Conversation).where(Conversation.document_id == document.id).values(document_id=None))
@@ -594,7 +623,7 @@ async def delete_document(
     await db.execute(delete(Document).where(Document.id == document.id))
     await db.commit()
 
-    if storage_path:
+    if storage_path and not versioned_delete:
         try:
             await run_in_threadpool(minio_client.remove_object, settings.minio_bucket, storage_path)
         except Exception:  # noqa: BLE001 - The record is already deleted; an orphaned file is harmless, just log it.

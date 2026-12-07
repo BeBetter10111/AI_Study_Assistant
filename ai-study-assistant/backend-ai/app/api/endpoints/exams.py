@@ -20,6 +20,7 @@ from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.concurrency import llm_slot, user_request
 from app.core.llm_engine import llm_engine
+from app.document_index import client as index_client
 from app.exams import logic
 from app.models.models import Document, Exam, ExamAttempt, ExamQuestion, User
 from app.rag.vector_store import vector_store
@@ -118,9 +119,12 @@ def _public(exam: Exam, questions: List[ExamQuestion], skipped: Optional[List[st
     )
 
 
-def _generate_topic_questions(topic: str, count: int, document_id: Optional[str], owner_id: str) -> List[Dict[str, Any]]:
+def _generate_topic_questions(
+    topic: str, count: int, document_id: Optional[str], owner_id: str, *, hits=None,
+) -> List[Dict[str, Any]]:
     """Blocking: retrieve context for one syllabus topic and ask the LLM for ``count`` valid MCQs."""
-    hits = vector_store.search_similar_chunks(query=topic, limit=6, document_id=document_id, owner_id=owner_id)
+    if hits is None:
+        hits = vector_store.search_similar_chunks(query=topic, limit=6, document_id=document_id, owner_id=owner_id)
     if not hits:
         return []
     context = "\n\n".join(h["content"] for h in hits)
@@ -169,7 +173,14 @@ async def generate_exam(
     with user_request(owner_id):
         for topic, n in logic.allocate_questions(total, topics):
             try:
-                items = await run_in_threadpool(_generate_topic_questions, topic, n, payload.document_id, owner_id)
+                args = {}
+                if index_client.scoped_reads_enabled():
+                    args["hits"] = await index_client.search(
+                        current_user.id, topic, 6, payload.document_id, policy="owner",
+                    )
+                items = await run_in_threadpool(
+                    _generate_topic_questions, topic, n, payload.document_id, owner_id, **args,
+                )
             except HTTPException:
                 raise
             except Exception as exc:  # noqa: BLE001 - one bad topic must not kill the whole exam

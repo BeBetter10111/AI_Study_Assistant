@@ -69,7 +69,7 @@ services:
 
   backend-ai:
     build: ./backend-ai
-    image: asa_backend:latest
+    image: ${STUDY_IMAGE:-asa_backend:latest}
     container_name: asa_backend
     # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
     init: true
@@ -107,7 +107,7 @@ services:
 
   celery-worker:
     build: ./backend-ai
-    image: asa_backend:latest
+    image: ${STUDY_IMAGE:-asa_backend:latest}
     container_name: asa_worker
     # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
     init: true
@@ -130,7 +130,7 @@ services:
   # never delays a verdict. Talks to the judge over the internal judge_net network.
   practice-worker:
     build: ./backend-ai
-    image: asa_backend:latest
+    image: ${STUDY_IMAGE:-asa_backend:latest}
     container_name: asa_practice_worker
     # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
     init: true

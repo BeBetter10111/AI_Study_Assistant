@@ -181,6 +181,7 @@ def hit_from_payload(payload: Dict[str, Any], score: float = 0.0) -> Dict[str, A
     hit = {
         "content": payload.get("content", ""),
         "document_id": payload.get("document_id", ""),
+        "index_revision": payload.get("index_revision", 0),
         "chunk_index": payload.get("chunk_index", 0),
         "page_number": payload.get("page_number"),
         "slide_number": payload.get("slide_number"),
@@ -246,6 +247,30 @@ def _search_access_filter(owner_id: Any, library: Any, managed_library_owner: Op
     return models.Filter(should=allowed)
 
 
+def _revision_filter(revision: int):
+    from qdrant_client.http import models
+
+    match = models.FieldCondition(key="index_revision", match=models.MatchValue(value=revision))
+    if revision:
+        return match
+    return models.Filter(should=[match, models.IsEmptyCondition(is_empty=models.PayloadField(key="index_revision"))])
+
+
+def _published_filter(documents: dict[str, int]):
+    from qdrant_client.http import models
+
+    revisions: dict[int, list[str]] = {}
+    for document_id, revision in documents.items():
+        revisions.setdefault(revision, []).append(document_id)
+    return models.Filter(should=[
+        models.Filter(must=[
+            _revision_filter(revision),
+            models.FieldCondition(key="document_id", match=models.MatchAny(any=ids)),
+        ])
+        for revision, ids in revisions.items()
+    ])
+
+
 class VectorStoreManager:
     """Manages Qdrant collection, multilingual embeddings, hybrid search, re-ranking."""
 
@@ -267,6 +292,9 @@ class VectorStoreManager:
         return self._client
 
     # Collection management
+    def check_available(self) -> None:
+        self.client.get_collections()
+
     def _ensure_collection(self) -> None:
         if self._collection_ready:
             return
@@ -374,6 +402,7 @@ class VectorStoreManager:
         document_id: str,
         start_chunk_idx: int = 0,
         owner_id: Optional[str] = None,
+        index_revision: int = 0,
     ) -> bool:
         """Embed chunks (dense + BM25 sparse) and upsert into Qdrant.
 
@@ -396,16 +425,20 @@ class VectorStoreManager:
 
             texts = [c.content for c in chunks]
             embeddings = _get_embedding_model().encode(texts, show_progress_bar=False)
+            if len(texts) != len(embeddings):
+                raise RuntimeError("Embedding model returned an incomplete batch")
 
             points = []
             for idx, (chunk, vector) in enumerate(zip(chunks, embeddings)):
                 chunk_index = start_chunk_idx + idx
-                point_id = str(
-                    uuid.uuid5(uuid.NAMESPACE_URL, f"{document_id}:{chunk_index}")
-                )
+                point_key = f"{document_id}:{chunk_index}"
+                if index_revision:
+                    point_key = f"{document_id}:{index_revision}:{chunk_index}"
+                point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, point_key))
 
                 payload: Dict[str, Any] = {
                     "document_id": str(document_id),
+                    "index_revision": index_revision,
                     "chunk_index": chunk_index,
                     "content": chunk.content,
                     "is_summary": chunk.extra.get("is_summary", False),
@@ -446,21 +479,20 @@ class VectorStoreManager:
                 self.client.upsert(
                     collection_name=self.collection_name,
                     points=points[i : i + batch_size],
+                    **({"wait": True, "ordering": qdrant_models.WriteOrdering.STRONG} if index_revision else {}),
                 )
             logger.info(f"Upserted {len(points)} vectors for document {document_id}.")
             return True
 
         except Exception as e:
-            logger.error(f"Error upserting vectors into Qdrant: {e}")
+            logger.error("Vector upsert failed for document %s (%s)", document_id, type(e).__name__)
             raise
 
     # Hybrid search (dense + BM25 sparse) -> RRF -> re-rank
-    def delete_document(self, document_id: str, owner_id: Optional[str] = None) -> None:
-        """Delete EVERY point (dense chunks + BM25 + summary chunks) of a document from Qdrant.
-
-        Filters by ``owner_id`` too (if given) so another person's document id is never deleted by mistake.
-        Raises if Qdrant fails — the caller must stop deleting the document so no orphan vectors are left behind.
-        """
+    def delete_document(
+        self, document_id: str, owner_id: Optional[str] = None, *, through_revision: int | None = None,
+    ) -> None:
+        """Delete document points, optionally filtered by owner or bounded by an index revision."""
         from qdrant_client.http import models as qdrant_models
 
         self._ensure_collection()
@@ -469,9 +501,17 @@ class VectorStoreManager:
         if owner_id:
             must.append(qdrant_models.FieldCondition(
                 key="owner_id", match=qdrant_models.MatchValue(value=str(owner_id))))
+        options = {}
+        if through_revision is not None:
+            must.append(qdrant_models.Filter(should=[
+                qdrant_models.FieldCondition(key="index_revision", range=qdrant_models.Range(lte=through_revision)),
+                qdrant_models.IsEmptyCondition(is_empty=qdrant_models.PayloadField(key="index_revision")),
+            ]))
+            options = {"wait": True, "ordering": qdrant_models.WriteOrdering.STRONG}
         self.client.delete(
             collection_name=self.collection_name,
             points_selector=qdrant_models.FilterSelector(filter=qdrant_models.Filter(must=must)),
+            **options,
         )
 
     def search_similar_chunks(
@@ -485,6 +525,7 @@ class VectorStoreManager:
         expansion_terms: Optional[List[str]] = None,
         library: Optional[Any] = None,
         managed_library_owner: Optional[str] = None,
+        published: dict[str, int] | None = None,
     ) -> List[Dict[str, Any]]:
         """Hybrid dense + BM25 retrieval, RRF fusion, cross-encoder re-ranking.
 
@@ -509,7 +550,7 @@ class VectorStoreManager:
         :param managed_library_owner: Administrator who can also search their own library uploads.
         :return: Result dicts sorted by relevance; ``score`` is in [0, 1].
         """
-        if not query or not query.strip():
+        if not query or not query.strip() or published == {}:
             return []
         query = expanded_query_text(query, expansion_terms)
         limit = max(1, limit)
@@ -527,6 +568,8 @@ class VectorStoreManager:
             access = _search_access_filter(owner_id, library, managed_library_owner)
             if access is not None:
                 must_conditions.append(access)
+            if published is not None:
+                must_conditions.append(_published_filter(published))
             if document_id:
                 must_conditions.append(
                     qdrant_models.FieldCondition(
@@ -629,6 +672,7 @@ class VectorStoreManager:
         *,
         library: Optional[Any] = None,
         managed_library_owner: Optional[str] = None,
+        published: dict[str, int] | None = None,
     ) -> List[Dict[str, Any]]:
         """Return ``hits`` where each retrieved legal article is completed with its other clauses.
 
@@ -638,6 +682,8 @@ class VectorStoreManager:
         At most ``max_extra`` chunks are added (``RAG_LEGAL_EXPAND_MAX_CHUNKS``). Fail-open.
         """
         budget = settings.rag_legal_expand_max_chunks if max_extra is None else max_extra
+        if published == {}:
+            return []
         if budget <= 0 or not any(h.get("article_key") for h in hits):
             return hits
         try:
@@ -669,6 +715,10 @@ class VectorStoreManager:
                 ]
                 if access is not None:
                     must.append(access)
+                if published is not None:
+                    if gkey[0] not in published:
+                        continue
+                    must.append(_revision_filter(published[gkey[0]]))
                 points, _ = self.client.scroll(
                     collection_name=self.collection_name,
                     scroll_filter=qdrant_models.Filter(must=must),

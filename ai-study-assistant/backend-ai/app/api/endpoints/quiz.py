@@ -14,6 +14,7 @@ from app.config import settings
 from app.core.concurrency import llm_slot, user_request
 from app.core.llm_engine import llm_engine
 from app.core.quiz_tokens import issue_quiz_id, verify_quiz_id
+from app.document_index import client as index_client
 from app.education import SchoolStage, school_stage_for
 from app.kids import grade_of
 from app.kids.family import family_member_ids
@@ -114,14 +115,17 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
 
     # 2) Get context from the vector store — scoped to the authenticated user's documents
     #    Use a thread pool to avoid blocking the event loop with embedding/Qdrant/re-ranker work (see chat.py).
-    hits = await run_in_threadpool(
-        vector_store.search_similar_chunks,
-        query=payload.topic, limit=max(1, settings.quiz_context_chunks),
-        document_id=payload.document_id,
-        owner_id=family_ids,
-        library=scope_for(current_user),
-        managed_library_owner=managed_library_owner(current_user),
-    )
+    if index_client.scoped_reads_enabled():
+        hits = await index_client.search(
+            current_user.id, payload.topic, settings.quiz_context_chunks, payload.document_id,
+        )
+    else:
+        hits = await run_in_threadpool(
+            vector_store.search_similar_chunks,
+            query=payload.topic, limit=max(1, settings.quiz_context_chunks),
+            document_id=payload.document_id, owner_id=family_ids, library=scope_for(current_user),
+            managed_library_owner=managed_library_owner(current_user),
+        )
     if not hits:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

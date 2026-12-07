@@ -1,14 +1,12 @@
 import logging
-import os
-import tempfile
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.database import minio_client
+from app.document_index.pipeline import extract_chunks
 from app.models.models import Document
-from app.rag import ingestion
 from app.rag.file_check import UnreadableDocument
 from app.rag.semantic_cache import invalidate_owner_sync
 from app.rag.vector_store import vector_store
@@ -33,14 +31,14 @@ def _document_status(document_id: str) -> str | None:
     """Current status, or None when the document no longer exists."""
     with Session(_get_sync_engine()) as session:
         document = session.get(Document, document_id)
-        return None if document is None else (document.status or "pending")
+        return None if document is None or document.index_revision else (document.status or "pending")
 
 
 def _update_document_status(document_id: str, status: str, error: str | None = None) -> None:
     """Set the status; ``error`` is kept only with "failed" (a retry or success clears the old reason)."""
     with Session(_get_sync_engine()) as session:
         document = session.get(Document, document_id)
-        if document is None:
+        if document is None or document.index_revision:
             logger.warning(f"Document {document_id} not found to update status.")
             return
         document.status = status
@@ -89,28 +87,8 @@ def task_process_document(
 
     _update_document_status(document_id, "chunking")
 
-    suffix = os.path.splitext(storage_path)[1]
-    tmp_path = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
-            tmp_path = tmp_file.name
-
-        minio_client.fget_object(settings.minio_bucket, storage_path, tmp_path)
-
-        # Structured ingestion — returns List[ChunkData]
-        chunks = ingestion.extract_and_chunk(tmp_path, mime_type)
-        if not chunks:
-            raise ValueError("No valid chunks created after processing the document.")
-
-        if library_meta:
-            from app.kids import library
-
-            chunks = library.tag_lessons(chunks)
-            payload = library.payload_for(
-                library_meta["grade"], library_meta["subject"], library_meta.get("series"),
-            )
-            for chunk in chunks:
-                chunk.extra.update(payload)
+        chunks = extract_chunks(storage_path, mime_type, library_meta, storage_client=minio_client)
 
         # Pass owner_id so every Qdrant point carries the owner for access-control filtering.
         vector_store.upsert_chunks(chunks, document_id, owner_id=owner_id or None)
@@ -143,6 +121,3 @@ def task_process_document(
         logger.exception(f"Error processing document {document_id}: {exc}")
         _update_document_status(document_id, "failed", failure_reason(exc))
         raise
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            os.remove(tmp_path)

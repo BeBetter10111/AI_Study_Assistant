@@ -1,0 +1,93 @@
+services:
+  backend-ai:
+    environment:
+      INDEX_JOBS_ENABLED: ${INDEX_JOBS_ENABLED:-true}
+      INDEX_RELAY_ENABLED: ${INDEX_RELAY_ENABLED:-true}
+      INDEX_DATABASE_URL: ""
+      INDEX_SERVICE_URL: ${INDEX_SERVICE_URL:-}
+      INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?Set INDEX_SERVICE_TOKEN}
+
+  study-status-worker:
+    build: ./backend-ai
+    image: ${STUDY_IMAGE:-asa_backend:latest}
+    init: true
+    env_file: .env
+    environment:
+      INDEX_DATABASE_URL: ""
+      INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?Set INDEX_SERVICE_TOKEN}
+    command: celery -A app.document_index.status_worker:app worker -Q document-status-v1 -n document-status@%h --concurrency=1 --loglevel=WARNING
+    restart: unless-stopped
+    depends_on:
+      backend-ai:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.document_index.status_worker:app inspect ping -d document-status@$$HOSTNAME -t 3"]
+      interval: 30s
+      timeout: 8s
+      retries: 4
+
+  document-index-api:
+    build: &index-build
+      context: ./backend-ai
+      target: document-index
+    image: ${INDEX_IMAGE:-asa_document_index:local}
+    init: true
+    env_file: &index-config
+      - path: .env.index
+        required: false
+    environment: &index-env
+      DATABASE_URL: ${INDEX_DATABASE_URL:?Set the index database URL}
+      INDEX_DATABASE_URL: ${INDEX_DATABASE_URL:?Set the index database URL}
+      INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?Set INDEX_SERVICE_TOKEN}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_BUCKET: ${MINIO_BUCKET:-asa-documents}
+      MINIO_ROOT_USER: ${INDEX_MINIO_ACCESS_KEY:?Set the index MinIO access key}
+      MINIO_ROOT_PASSWORD: ${INDEX_MINIO_SECRET_KEY:?Set the index MinIO secret key}
+    extra_hosts: &index-hosts
+      - "host.docker.internal:host-gateway"
+    volumes: &index-models
+      - onnx_models:/home/app/models
+      - hf_cache:/home/app/.cache/huggingface
+    networks: [default, index_store]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 -H \"Authorization: Bearer $$INDEX_SERVICE_TOKEN\" http://127.0.0.1:8010/v1/ready"]
+      interval: 20s
+      timeout: 7s
+      retries: 5
+
+  document-index-worker:
+    build: *index-build
+    image: ${INDEX_IMAGE:-asa_document_index:local}
+    init: true
+    env_file: *index-config
+    environment: *index-env
+    command: python -m app.document_index.worker worker -Q document-index-v1 -n document-index@%h --loglevel=INFO --concurrency=${INGEST_WORKER_CONCURRENCY:-2} --max-tasks-per-child=20
+    extra_hosts: *index-hosts
+    networks: [default, index_store]
+    volumes: *index-models
+    restart: unless-stopped
+    depends_on:
+      document-index-api:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.document_index.worker:app inspect ping -d document-index@$$HOSTNAME -t 3"]
+      interval: 30s
+      timeout: 8s
+      retries: 4
+
+networks:
+  index_store:
+    internal: true

@@ -83,4 +83,10 @@ USER app
 
 EXPOSE 8000
 
+FROM runtime AS document-index
+
+CMD ["uvicorn", "app.document_index.api:app", "--host", "0.0.0.0", "--port", "8010", "--limit-concurrency", "16"]
+
+FROM runtime AS backend
+
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, create_engine, delete, select
+from sqlalchemy import ColumnElement, create_engine, delete, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -203,6 +203,10 @@ _sync_engine = None
 
 
 def _get_sync_engine():
+    if settings.index_database_url:
+        from app.document_index.state import index_engine
+
+        return index_engine()
     global _sync_engine
     if _sync_engine is None:
         _sync_engine = create_engine(settings.database_url.replace("+asyncpg", ""), pool_pre_ping=True)
@@ -324,11 +328,33 @@ def clear_document_graph(session: Session, document_id: str, owner_id: str) -> N
     )
 
 
+def delete_document_graph(document_id: str, through_revision: int) -> None:
+    document_uuid = uuid.UUID(document_id)
+    with Session(_get_sync_engine()) as session:
+        for model in (KGEdge, KGNode):
+            session.execute(delete(model).where(
+                model.document_id == document_uuid, model.index_revision <= through_revision,
+            ))
+        session.commit()
+    if settings.kg_backend == "neo4j" and settings.neo4j_uri:
+        from neo4j import GraphDatabase
+
+        with GraphDatabase.driver(
+            settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password or ""),
+        ) as driver, driver.session() as neo:
+            neo.run(
+                "MATCH (n:Concept {document_id: $d}) WHERE coalesce(n.index_revision, 0) <= $r DETACH DELETE n",
+                d=document_id, r=through_revision,
+            ).consume()
+
+
 def persist_graph(
     graph: ExtractedGraph,
     document_id: str,
     owner_id: str,
     session: Optional[Session] = None,
+    *,
+    index_revision: int = 0,
 ) -> Dict[str, int]:
     """Replace the graph for one document. Returns ``{nodes, edges}`` counts."""
     if not owner_id or not document_id:
@@ -372,6 +398,7 @@ def persist_graph(
                 id=nid,
                 owner_id=uuid.UUID(str(owner_id)),
                 document_id=uuid.UUID(str(document_id)),
+                index_revision=index_revision,
                 name=display[key][:255],
                 norm_name=key[:255],
                 type=(type_map.get(key) or "concept")[:64],
@@ -391,6 +418,7 @@ def persist_graph(
                 id=uuid.uuid4(),
                 owner_id=uuid.UUID(str(owner_id)),
                 document_id=uuid.UUID(str(document_id)),
+                index_revision=index_revision,
                 source_id=node_ids[sk],
                 target_id=node_ids[tk],
                 relation=tri.relation[:128],
@@ -403,7 +431,7 @@ def persist_graph(
         counts = {"nodes": len(node_ids), "edges": edge_count}
         if settings.kg_backend == "neo4j" and settings.neo4j_uri:
             try:
-                _mirror_to_neo4j(document_id, owner_id, graph)
+                _mirror_to_neo4j(document_id, owner_id, graph, index_revision)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Neo4j mirror failed (Postgres kept): %s", exc)
         return counts
@@ -415,7 +443,9 @@ def persist_graph(
             session.close()
 
 
-def build_and_store(chunks: Sequence[Any], document_id: str, owner_id: str) -> Dict[str, int]:
+def build_and_store(
+    chunks: Sequence[Any], document_id: str, owner_id: str, *, index_revision: int = 0,
+) -> Dict[str, int]:
     """Full pipeline for the Celery worker. No-op when ``kg_enabled`` is false."""
     if not settings.kg_enabled:
         return {"nodes": 0, "edges": 0, "skipped": 1}
@@ -424,14 +454,14 @@ def build_and_store(chunks: Sequence[Any], document_id: str, owner_id: str) -> D
         return {"nodes": 0, "edges": 0, "skipped": 1}
     try:
         graph = extract_graph(chunks)
-        return persist_graph(graph, document_id, owner_id)
+        return persist_graph(graph, document_id, owner_id, index_revision=index_revision)
     except Exception as exc:  # noqa: BLE001
-        logger.exception("KG build failed for document %s: %s", document_id, exc)
+        logger.warning("KG build failed for document %s (%s)", document_id, type(exc).__name__)
         return {"nodes": 0, "edges": 0, "error": 1}
 
 
 # Optional Neo4j mirror
-def _mirror_to_neo4j(document_id: str, owner_id: str, graph: ExtractedGraph) -> None:
+def _mirror_to_neo4j(document_id: str, owner_id: str, graph: ExtractedGraph, index_revision: int) -> None:
     try:
         from neo4j import GraphDatabase  # type: ignore
     except ImportError as exc:
@@ -443,19 +473,19 @@ def _mirror_to_neo4j(document_id: str, owner_id: str, graph: ExtractedGraph) -> 
     try:
         with driver.session() as neo:
             neo.run(
-                "MATCH (n:Concept {document_id: $d}) DETACH DELETE n",
-                d=str(document_id),
+                "MATCH (n:Concept {document_id: $d}) WHERE coalesce(n.index_revision, 0) <= $r DETACH DELETE n",
+                d=str(document_id), r=index_revision,
             )
             for tri in graph.triples:
                 neo.run(
                     """
-                    MERGE (s:Concept {document_id: $d, owner_id: $o, norm: $sn})
+                    MERGE (s:Concept {document_id: $d, owner_id: $o, norm: $sn, index_revision: $r})
                       ON CREATE SET s.name = $sname
-                    MERGE (t:Concept {document_id: $d, owner_id: $o, norm: $tn})
+                    MERGE (t:Concept {document_id: $d, owner_id: $o, norm: $tn, index_revision: $r})
                       ON CREATE SET t.name = $tname
                     MERGE (s)-[r:REL {type: $rel}]->(t)
                     """,
-                    d=str(document_id), o=str(owner_id),
+                    d=str(document_id), o=str(owner_id), r=index_revision,
                     sn=_norm_name(tri.source), sname=tri.source,
                     tn=_norm_name(tri.target), tname=tri.target,
                     rel=tri.relation,
@@ -467,16 +497,21 @@ def _mirror_to_neo4j(document_id: str, owner_id: str, graph: ExtractedGraph) -> 
 # Query-time facts + mindmap
 def _match_seed_nodes(
     session: Session,
-    owner_id: str,
+    owner_id: str | None,
     query: str,
     document_id: Optional[str] = None,
     limit: int = 8,
     document_scope: Optional[ColumnElement[bool]] = None,
+    published: list[tuple[uuid.UUID, int]] | None = None,
 ) -> List[KGNode]:
     tokens = [t for t in _WORD_RE.findall(fold_diacritics(query.lower())) if t not in _STOP and len(t) > 1]
     if not tokens:
         return []
-    q = select(KGNode).where(KGNode.owner_id == owner_id)
+    q = select(KGNode)
+    if owner_id is not None:
+        q = q.where(KGNode.owner_id == owner_id)
+    if published is not None:
+        q = q.where(tuple_(KGNode.document_id, KGNode.index_revision).in_(published))
     if document_id:
         q = q.where(KGNode.document_id == document_id)
     if document_scope is not None:
@@ -494,21 +529,24 @@ def _match_seed_nodes(
 
 def facts_for_query(
     query: str,
-    owner_id: str,
+    owner_id: str | None,
     document_id: Optional[str] = None,
     hops: Optional[int] = None,
     max_facts: Optional[int] = None,
     *,
     document_scope: Optional[ColumnElement[bool]] = None,
+    published: list[tuple[uuid.UUID, int]] | None = None,
 ) -> List[str]:
     """Return human-readable facts ``A --relation--> B`` near query concepts."""
-    if not settings.kg_enabled or not owner_id or not (query or "").strip():
+    if not settings.kg_enabled or not (owner_id or published) or not (query or "").strip():
         return []
     hops = settings.kg_hops if hops is None else hops
     max_facts = settings.kg_max_facts if max_facts is None else max_facts
     try:
         with Session(_get_sync_engine()) as session:
-            seeds = _match_seed_nodes(session, owner_id, query, document_id, document_scope=document_scope)
+            seeds = _match_seed_nodes(
+                session, owner_id, query, document_id, document_scope=document_scope, published=published,
+            )
             if not seeds:
                 return []
             frontier: Set[uuid.UUID] = {n.id for n in seeds}
@@ -520,9 +558,12 @@ def facts_for_query(
                 if not frontier or len(facts) >= max_facts:
                     break
                 edge_q = select(KGEdge).where(
-                    KGEdge.owner_id == owner_id,
                     (KGEdge.source_id.in_(frontier)) | (KGEdge.target_id.in_(frontier)),
                 )
+                if owner_id is not None:
+                    edge_q = edge_q.where(KGEdge.owner_id == owner_id)
+                if published is not None:
+                    edge_q = edge_q.where(tuple_(KGEdge.document_id, KGEdge.index_revision).in_(published))
                 if document_id:
                     edge_q = edge_q.where(KGEdge.document_id == document_id)
                 if document_scope is not None:
@@ -581,7 +622,9 @@ def _rank_for_mindmap(
     return [n for n in ranked if n["id"] in linked], edges
 
 
-def mindmap_for_document(document_id: str, owner_id: str, max_nodes: int = MINDMAP_MAX_NODES) -> Dict[str, Any]:
+def mindmap_for_document(
+    document_id: str, owner_id: str, max_nodes: int = MINDMAP_MAX_NODES, *, index_revision: int | None = None,
+) -> Dict[str, Any]:
     """Serialise the document graph for a mindmap UI: ``{nodes, edges, stats}``.
 
     ``stats`` counts what is shown; ``total_nodes`` / ``total_edges`` count what is stored."""
@@ -590,16 +633,13 @@ def mindmap_for_document(document_id: str, owner_id: str, max_nodes: int = MINDM
         return empty
     try:
         with Session(_get_sync_engine()) as session:
-            nodes = list(session.scalars(
-                select(KGNode).where(
-                    KGNode.document_id == document_id, KGNode.owner_id == owner_id,
-                )
-            ).all())
-            edges = list(session.scalars(
-                select(KGEdge).where(
-                    KGEdge.document_id == document_id, KGEdge.owner_id == owner_id,
-                )
-            ).all())
+            node_query = select(KGNode).where(KGNode.document_id == document_id, KGNode.owner_id == owner_id)
+            edge_query = select(KGEdge).where(KGEdge.document_id == document_id, KGEdge.owner_id == owner_id)
+            if index_revision is not None:
+                node_query = node_query.where(KGNode.index_revision == index_revision)
+                edge_query = edge_query.where(KGEdge.index_revision == index_revision)
+            nodes = list(session.scalars(node_query).all())
+            edges = list(session.scalars(edge_query).all())
             node_payload = [
                 {
                     "id": str(n.id),

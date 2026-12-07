@@ -3,6 +3,16 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://asa:asa_password@postgres:5432/asa_db"
+    index_jobs_enabled: bool = False
+    index_relay_enabled: bool = False
+    index_service_url: str = ""
+    index_service_token: str = ""
+    index_database_url: str = ""
+    index_http_timeout_s: float = 25
+    index_read_concurrency: int = 4
+    index_soft_timeout_s: int = 2400
+    index_hard_timeout_s: int = 2460
+    index_publish_interval_s: float = 2
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "asa_documents"
     # The client default (5 s) is too short while the worker saturates the CPU during ingestion -> upserts timed out.

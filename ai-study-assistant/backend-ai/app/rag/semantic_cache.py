@@ -145,9 +145,17 @@ class SemanticCache:
         if not self._available() or not query.strip():
             return None
         try:
-            embedding, fingerprint = await run_in_threadpool(
-                lambda: (_normalise(self._embed(query)), self._fingerprint())
-            )
+            if settings.index_service_url:
+                from app.document_index import client
+
+                remote = await client.embedding(query)
+                embedding = _normalise(remote.vector)
+                llm = settings.ollama_model_name if settings.llm_backend == "ollama" else settings.llm_model_name
+                fingerprint = f"{settings.llm_backend}:{llm}|{remote.fingerprint}"
+            else:
+                embedding, fingerprint = await run_in_threadpool(
+                    lambda: (_normalise(self._embed(query)), self._fingerprint())
+                )
             related = sorted(set(family_owners).difference({owner_id}))
             if shared_owner:
                 related.append(shared_owner)

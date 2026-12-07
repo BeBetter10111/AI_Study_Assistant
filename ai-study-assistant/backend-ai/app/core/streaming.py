@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable, Iterator, Optional
 
@@ -85,7 +86,13 @@ async def run_with_heartbeat(
 ) -> AsyncIterator[Any]:
     """Run ``func`` (synchronous, heavy) in the thread pool; while waiting, periodically yield ``HEARTBEAT``,
     and finally yield ``Done(value)`` (or re-raise ``func``'s exception)."""
-    task = asyncio.ensure_future(run_in_threadpool(func, *args, **kwargs))
+    async with aclosing(heartbeat_for(run_in_threadpool(func, *args, **kwargs), interval=interval)) as ticks:
+        async for tick in ticks:
+            yield tick
+
+
+async def heartbeat_for(operation, *, interval: Optional[float] = None) -> AsyncIterator[Any]:
+    task = asyncio.ensure_future(operation)
     try:
         while True:
             done, _ = await asyncio.wait({task}, timeout=interval)

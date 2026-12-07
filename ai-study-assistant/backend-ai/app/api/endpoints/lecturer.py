@@ -16,6 +16,7 @@ from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.concurrency import llm_slot, user_request
 from app.core.llm_engine import llm_engine
+from app.document_index import client as index_client
 from app.exams import logic
 from app.models.models import Document, ExamPaper, QuestionBankItem, User
 from app.rag.vector_store import vector_store
@@ -163,9 +164,12 @@ def _source_label(hit: Dict[str, Any]) -> str:
     return hit.get("section_title") or ""
 
 
-def _generate_items(payload: BankGenerateRequest, owner_id: str) -> List[Dict[str, Any]]:
+def _generate_items(payload: BankGenerateRequest, owner_id: str, *, hits=None) -> List[Dict[str, Any]]:
     """Blocking: retrieve context and ask the LLM for bank items. Returns cleaned item dicts (no DB ids)."""
-    hits = vector_store.search_similar_chunks(query=payload.topic, limit=8, document_id=payload.document_id, owner_id=owner_id)
+    if hits is None:
+        hits = vector_store.search_similar_chunks(
+            query=payload.topic, limit=8, document_id=payload.document_id, owner_id=owner_id,
+        )
     if not hits:
         return []
     context = "\n\n".join(h["content"] for h in hits)
@@ -230,7 +234,12 @@ async def generate_bank_items(
 
     try:
         with user_request(str(current_user.id)):
-            items = await run_in_threadpool(_generate_items, payload, str(current_user.id))
+            args = {}
+            if index_client.scoped_reads_enabled():
+                args["hits"] = await index_client.search(
+                    current_user.id, payload.topic, 8, payload.document_id, policy="owner",
+                )
+            items = await run_in_threadpool(_generate_items, payload, str(current_user.id), **args)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001

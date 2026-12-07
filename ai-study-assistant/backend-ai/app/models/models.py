@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     Column,
@@ -124,9 +125,22 @@ class Document(Base):
     grade_level = Column(SmallInteger, nullable=True)
     subject = Column(String(32), nullable=True)
     textbook_series = Column(String(32), nullable=True)
+    index_revision = Column(Integer, nullable=False, default=0, server_default="0")
 
     owner = relationship("User", back_populates="documents")
     quiz_attempts = relationship("QuizAttempt", back_populates="document")
+
+
+class DocumentIndexOutbox(Base):
+    __tablename__ = "document_index_outbox"
+
+    job_id = Column(UUID(as_uuid=True), primary_key=True)
+    document_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    command = Column(JSON, nullable=False)
+    state = Column(String(16), nullable=False)
+    position = Column(Integer, nullable=False, default=0, server_default="0")
+    due_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    remove_original = Column(Boolean, nullable=False, default=False, server_default="false")
 
 
 class QuizAttempt(Base):
@@ -267,6 +281,7 @@ class HintRequest(Base):
     problem_id = Column(UUID(as_uuid=True), ForeignKey("problems.id", ondelete="CASCADE"), nullable=False)
     level = Column(Integer, nullable=False)
     content = Column(Text, nullable=False)
+    index_sources = Column(JSON)
     source = Column(String(16), nullable=False, default="template")  # llm | template
     created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
 
@@ -337,6 +352,7 @@ class KGNode(Base):
         Index("idx_kg_nodes_owner_doc", "owner_id", "document_id"),
         Index("idx_kg_nodes_norm", "owner_id", "norm_name"),
     )
+    index_revision = Column(Integer, nullable=False, default=0, server_default="0")
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
@@ -354,6 +370,7 @@ class KGEdge(Base):
         Index("idx_kg_edges_source", "source_id"),
         Index("idx_kg_edges_target", "target_id"),
     )
+    index_revision = Column(Integer, nullable=False, default=0, server_default="0")
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)

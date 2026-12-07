@@ -20,6 +20,7 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_BACKEND: ${{ github.repository }}/backend
+  IMAGE_INDEX: ${{ github.repository }}/document-index
   IMAGE_FRONTEND: ${{ github.repository }}/frontend
   # Practice-room code judge (nsjail sandbox), built from backend-ai/Dockerfile.judge.
   IMAGE_JUDGE: ${{ github.repository }}/judge
@@ -84,6 +85,28 @@ jobs:
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Extract tags/labels — document index
+        id: meta_index
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_INDEX }}
+          tags: |
+            type=sha,prefix=
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build & push document index image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend-ai
+          target: document-index
+          push: true
+          tags: ${{ steps.meta_index.outputs.tags }}
+          labels: ${{ steps.meta_index.outputs.labels }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=document-index
 
       - name: Build & push frontend image
         uses: docker/build-push-action@v6

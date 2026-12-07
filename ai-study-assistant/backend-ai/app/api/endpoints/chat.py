@@ -19,7 +19,15 @@ from app.config import settings
 from app.core import conversation_store
 from app.core.concurrency import LLM_BUSY, USER_BUSY, gate, llm_slot, too_busy, user_request
 from app.core.llm_engine import llm_engine
-from app.core.streaming import HEARTBEAT, SSE_KEEPALIVE, Done, aiter_blocking, run_with_heartbeat
+from app.core.streaming import (
+    HEARTBEAT,
+    SSE_KEEPALIVE,
+    Done,
+    aiter_blocking,
+    heartbeat_for,
+    run_with_heartbeat,
+)
+from app.document_index import client as index_client
 from app.kids import adaptive as kid_adaptive
 from app.kids import family as kid_family
 from app.kids import homework as kid_homework
@@ -107,22 +115,26 @@ def _chat_intent(route: RouteDecision) -> str:
     return route.intent
 
 
-def _enrich_with_kg_and_tools(
+async def _enrich_with_kg_and_tools(
     system_prompt: str,
     user_prompt: str,
     standalone_query: str,
     user: User,
     document_id: Optional[str],
     route: RouteDecision,
+    hits: List[Dict[str, Any]],
 ) -> tuple[str, str]:
     """Append knowledge-graph facts and tool outputs to the user prompt."""
     extras: List[str] = []
     if route.tool_context:
         extras.append(route.tool_context)
-    facts = knowledge_graph.facts_for_query(
-        standalone_query, owner_id=str(user.id), document_id=document_id,
-        document_scope=kid_library.readable_document_clause(user),
-    )
+    if index_client.scoped_reads_enabled():
+        facts = await index_client.facts(user.id, standalone_query, hits) if settings.kg_enabled else []
+    else:
+        facts = await run_in_threadpool(
+            knowledge_graph.facts_for_query, standalone_query, owner_id=str(user.id), document_id=document_id,
+            document_scope=kid_library.readable_document_clause(user),
+        )
     block = knowledge_graph.format_facts_block(facts)
     if block:
         extras.append(block)
@@ -168,6 +180,25 @@ def _search_hits(
             hits, owner_id=owner_id, library=library_scope, managed_library_owner=managed_library_owner,
         )
     return hits
+
+
+async def _authorized_search(user_id, query, limit, document_id, search_owners, library_scope, library_owner):
+    if index_client.scoped_reads_enabled():
+        return await index_client.search(
+            user_id, query, limit, document_id, expansion_terms=_retrieval_extras(query), expand_articles=True,
+        )
+    return await run_in_threadpool(_search_hits, query, limit, document_id, search_owners, library_scope, library_owner)
+
+
+async def _homework_response(turn, grade, user_id, document_id, library_scope, search_owners, library_owner):
+    material = None
+    if index_client.scoped_reads_enabled():
+        material = await _authorized_search(
+            user_id, turn.problem, 2, document_id, search_owners, library_scope, library_owner,
+        ) if turn.attempt is None and turn.kind != "math" else []
+    return await run_in_threadpool(
+        _homework_reply, turn, grade, str(user_id), document_id, library_scope, search_owners, library_owner, material,
+    )
 
 
 # Conversational query rewriter
@@ -410,6 +441,7 @@ def _homework_reply(
     turn: kid_homework.Turn, grade: int, owner_id: str, document_id: Optional[str],
     library_scope: Optional[kid_library.LibraryScope], search_owners: Optional[List[str]] = None,
     managed_library_owner: Optional[str] = None,
+    material: Optional[List[Dict[str, Any]]] = None,
 ) -> tuple[str, str, List[Dict[str, Any]]]:
     """Coach a school learner through an exercise (blocking: run in a thread, inside the LLM slot).
 
@@ -444,8 +476,8 @@ def _homework_reply(
 
     # Textbook passages help explain an idea, but not to check an answer or to hint at a sum; skipping the search
     # there also keeps the prompt short, which matters most when the LLM runs on a CPU.
-    hits: List[Dict[str, Any]] = []
-    if turn.attempt is None and turn.kind != "math":
+    hits: List[Dict[str, Any]] = material or []
+    if material is None and turn.attempt is None and turn.kind != "math":
         try:
             hits = _search_hits(
                 turn.problem, 2, document_id, search_owners or owner_id, library_scope, managed_library_owner,
@@ -555,8 +587,8 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
                 if settings.kid_homework_enabled else None)
         if turn is not None:
             with llm_slot():
-                intent, answer, hits = await run_in_threadpool(
-                    _homework_reply, turn, grade, owner_id, payload.document_id, library_scope, search_owners,
+                intent, answer, hits = await _homework_response(
+                    turn, grade, current_user.id, payload.document_id, library_scope, search_owners,
                     managed_library_owner,
                 )
             return QueryResponse(
@@ -614,8 +646,8 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
     #    Run in a thread pool: embedding + Qdrant + re-ranker are synchronous/CPU-intensive;
     #    calling them directly in `async def` would block the event loop (all other requests, including login
     #    and /health, would stall while the query runs).
-    hits = await run_in_threadpool(
-        _search_hits, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
+    hits = await _authorized_search(
+        current_user.id, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
         managed_library_owner,
     )
 
@@ -652,8 +684,8 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
 
     rag_intent = _chat_intent(route)
     system_prompt, user_prompt = _build_prompts(rag_intent, hits, standalone_query, grade=grade)
-    system_prompt, user_prompt = _enrich_with_kg_and_tools(
-        system_prompt, user_prompt, standalone_query, current_user, payload.document_id, route,
+    system_prompt, user_prompt = await _enrich_with_kg_and_tools(
+        system_prompt, user_prompt, standalone_query, current_user, payload.document_id, route, hits,
     )
 
     with llm_slot():  # No slot available => 429 "busy" instead of an unbounded queue.
@@ -851,9 +883,11 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 hw_label = "Preparing a hint for your exercise"
                 yield running("homework", hw_label)
                 hw_result: tuple = ("homework_hint", "", [])
-                async for tick in run_with_heartbeat(
-                    _homework_reply, turn, grade, owner_id, payload.document_id, library_scope, search_owners,
-                    managed_library_owner,
+                async for tick in heartbeat_for(
+                    _homework_response(
+                        turn, grade, current_user.id, payload.document_id, library_scope, search_owners,
+                        managed_library_owner,
+                    ),
                     interval=heartbeat_s,
                 ):
                     if tick is HEARTBEAT:
@@ -920,13 +954,25 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             if managed_library_owner is not None:
                 cache_scope += ":admin"
             cache_session = None
+            cache_documents = None
             if intent not in ("math", "language"):
-                cache_session = await semantic_cache.open(
-                    owner_id, payload.document_id, cache_scope, payload.top_k, standalone_query,
-                    shared_owner=kid_library.CACHE_OWNER if library_scope is not None else None,
-                    family_owners=tuple(search_owners),
-                )
+                if index_client.scoped_reads_enabled():
+                    cache_documents = await index_client.published(current_user.id, payload.document_id)
+                    cache_scope += f":index-v1:{index_client.fingerprint(cache_documents)}"
+                if cache_documents != {}:
+                    cache_session = await semantic_cache.open(
+                        owner_id, payload.document_id, cache_scope, payload.top_k, standalone_query,
+                        shared_owner=kid_library.CACHE_OWNER if library_scope is not None else None,
+                        family_owners=tuple(search_owners),
+                    )
             hit = await cache_session.lookup() if cache_session else None
+            if hit is not None and cache_documents is not None:
+                current = await index_client.published(current_user.id, payload.document_id)
+                sources = hit.payload.get("index_sources", {})
+                citation_ids = {citation["document_id"] for citation in hit.payload.get("citations", [])}
+                if (current != cache_documents or not sources or set(sources) != citation_ids
+                        or any(current.get(doc) != rev for doc, rev in sources.items())):
+                    hit = None
             if hit is not None and grade is not None and kid_prompts.is_not_found(hit.payload.get("answer", "")):
                 hit = None   # an old "not in the books" reply: answer again (falls back to general knowledge)
             if hit is not None:
@@ -947,9 +993,11 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             # 3. Hybrid search + re-rank — scoped to the authenticated user's documents
             yield running("search", "Searching your document")
             hits: List[Dict[str, Any]] = []
-            async for tick in run_with_heartbeat(
-                _search_hits, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
-                managed_library_owner,
+            async for tick in heartbeat_for(
+                _authorized_search(
+                    current_user.id, standalone_query, payload.top_k, payload.document_id, search_owners, library_scope,
+                    managed_library_owner,
+                ),
                 interval=heartbeat_s,
             ):
                 if tick is HEARTBEAT:
@@ -990,8 +1038,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
 
             # 4. Streamed generation (qa / explanation / summarization / tool-augmented)
             system_prompt, user_prompt = _build_prompts(cache_intent, hits, standalone_query, grade=grade)
-            system_prompt, user_prompt = _enrich_with_kg_and_tools(
-                system_prompt, user_prompt, standalone_query, current_user, payload.document_id, route,
+            system_prompt, user_prompt = await _enrich_with_kg_and_tools(
+                system_prompt, user_prompt, standalone_query, current_user, payload.document_id, route, hits,
             )
             gen_label = f"Writing the answer with {_active_model_name()}"
             llm_lease = gate.try_acquire_llm()
@@ -1086,12 +1134,19 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             # is not cached: otherwise one mis-routed question keeps serving the same non-answer.
             if (cache_session is not None and verification.get("confidence_label") != "abstain"
                     and not kid_prompts.is_not_found(answer)):
-                await cache_session.store({
-                    "answer": answer,
-                    "citations": [c.model_dump() for c in citations],
-                    "standalone_query": standalone_query,
-                    "verification": verification,
-                })
+                sources = index_client.source_revisions(hits)
+                current = (await index_client.published(current_user.id, payload.document_id)
+                           if cache_documents is not None else None)
+                if current == cache_documents and (
+                    current is None or (sources and all(current.get(doc) == rev for doc, rev in sources.items()))
+                ):
+                    await cache_session.store({
+                        "answer": answer,
+                        "citations": [c.model_dump() for c in citations],
+                        "standalone_query": standalone_query,
+                        "verification": verification,
+                        **({"index_sources": sources} if current is not None else {}),
+                    })
             yield await finish(intent, answer, citations, standalone_query, verification=verification)
         except Exception as exc:
             logger.exception("Streaming query failed")
