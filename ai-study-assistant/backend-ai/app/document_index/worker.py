@@ -1,4 +1,5 @@
 import logging
+import sys
 from contextlib import contextmanager
 from datetime import timedelta, timezone
 
@@ -195,4 +196,4 @@ def probe(envelope: dict) -> None:
 
 if __name__ == "__main__":
     migrate()
-    app.worker_main()
+    app.worker_main(sys.argv[1:])

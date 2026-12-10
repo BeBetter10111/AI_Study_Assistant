@@ -23,10 +23,11 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.document_index.status_worker:app inspect ping -d document-status@$$HOSTNAME -t 3"]
+      test: ["CMD-SHELL", "CELERY_BROKER_URL=\"$${REDIS_URL:-redis://redis:6379/0}\" celery inspect ping -d document-status@$$HOSTNAME -t 8"]
       interval: 30s
-      timeout: 8s
+      timeout: 30s
       retries: 4
+      start_period: 45s
 
   document-index-api:
     build: &index-build
@@ -83,10 +84,11 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.document_index.worker:app inspect ping -d document-index@$$HOSTNAME -t 3"]
+      test: ["CMD-SHELL", "CELERY_BROKER_URL=\"$${REDIS_URL:-redis://redis:6379/0}\" celery inspect ping -d document-index@$$HOSTNAME -t 8"]
       interval: 30s
-      timeout: 8s
+      timeout: 30s
       retries: 4
+      start_period: 45s
 
 networks:
   index_store:

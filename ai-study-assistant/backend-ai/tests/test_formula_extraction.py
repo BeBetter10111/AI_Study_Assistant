@@ -1,4 +1,6 @@
 """STEM formula extraction: math-page detection, backend selection, fail-open behaviour."""
+import httpx
+
 from app.rag import formula_extraction as fx
 
 PROSE = [("TimesNewRoman", "Hệ điều hành là phần mềm quản lý tài nguyên phần cứng và cung cấp dịch vụ.")]
@@ -65,6 +67,31 @@ def test_vlm_page_cap(monkeypatch):
     fake = _Fake({0: "a"})
     fx.extract_formula_pages("x.pdf", 10, extractor=fake)
     assert fake.asked == [0, 1, 2]
+
+
+def test_vlm_keeps_converted_pages_and_stops_after_consecutive_timeouts(tmp_path, monkeypatch):
+    import fitz
+
+    path = tmp_path / "pages.pdf"
+    with fitz.open() as doc:
+        for _ in range(5):
+            doc.new_page(width=72, height=72)
+        doc.save(str(path))
+
+    transcriptions = iter([None, "Converted text", None, None, "Page should use OCR text"])
+    calls = []
+
+    def transcribe(_png):
+        text = next(transcriptions)
+        calls.append(text)
+        if text is None:
+            raise httpx.ReadTimeout("model took too long")
+        return text
+
+    extractor = fx.VLMExtractor()
+    monkeypatch.setattr(extractor, "transcribe_png", transcribe)
+    assert extractor.extract(str(path), range(5)) == {1: "Converted text"}
+    assert calls == [None, "Converted text", None, None]
 
 
 # --- Figure pages (pictures / diagrams described by the VLM) ---
