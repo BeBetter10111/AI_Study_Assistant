@@ -1,0 +1,109 @@
+{
+  "grade": 3,
+  "passages": [
+    {
+      "id": "rd_chiec_but",
+      "title": "Chiếc bút của Minh",
+      "text": "Hôm ấy lớp em kiểm tra viết. Đến giờ làm bài, Hùng lục cặp mãi mà không thấy bút. Mặt Hùng đỏ bừng, bạn sắp khóc. Ngồi bên cạnh, Minh lặng lẽ lấy trong hộp ra chiếc bút còn lại của mình, đưa cho Hùng: “Cậu dùng đi, tớ có hai chiếc.” Hùng cảm ơn Minh rồi cặm cụi làm bài. Cuối buổi, cô giáo khen cả hai bạn: một bạn làm bài cẩn thận, một bạn biết giúp đỡ bạn bè.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Vì sao Hùng sắp khóc?",
+          "options": [
+            "vì không tìm thấy bút",
+            "vì bị điểm kém",
+            "vì bị bạn trêu"
+          ],
+          "evidence": "Đến giờ làm bài, Hùng lục cặp mãi mà không thấy bút."
+        },
+        {
+          "kind": "detail",
+          "ask": "Minh đã làm gì để giúp Hùng?",
+          "options": [
+            "đưa cho Hùng chiếc bút còn lại của mình",
+            "làm bài giúp Hùng",
+            "báo cho cô giáo"
+          ],
+          "evidence": "Minh lặng lẽ lấy trong hộp ra chiếc bút còn lại của mình, đưa cho Hùng"
+        },
+        {
+          "kind": "word",
+          "ask": "Từ “lặng lẽ” trong bài có nghĩa là gì?",
+          "options": [
+            "không nói gì, không làm ồn",
+            "rất vội vàng",
+            "ồn ào, vui vẻ"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "infer",
+          "ask": "Vì sao cô giáo khen Minh?",
+          "options": [
+            "vì Minh biết giúp đỡ bạn",
+            "vì Minh viết chữ đẹp nhất lớp",
+            "vì Minh đến lớp sớm nhất"
+          ],
+          "evidence": "một bạn biết giúp đỡ bạn bè"
+        },
+        {
+          "kind": "main",
+          "ask": "Câu chuyện muốn nói với em điều gì?",
+          "options": [
+            "cần giúp đỡ bạn bè khi bạn gặp khó khăn",
+            "đi học phải mang thật nhiều bút",
+            "không nên nói chuyện trong giờ học"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_canh_dong",
+      "title": "Cánh đồng quê em",
+      "text": "Quê em có một cánh đồng lúa rộng mênh mông. Đầu mùa, lúa non xanh mướt như tấm thảm trải dài tới chân đê. Gió thổi, những làn sóng lúa nhấp nhô đuổi nhau. Đến mùa gặt, cả cánh đồng vàng óng. Bà con nô nức ra đồng, tiếng cười nói rộn ràng khắp nơi. Những chú cò trắng chao liệng trên ruộng như đang chung vui. Em yêu cánh đồng quê em, nơi đã nuôi lớn bao người.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Lúa non được so sánh với gì?",
+          "options": [
+            "tấm thảm",
+            "dòng sông",
+            "bầu trời"
+          ],
+          "evidence": "Đầu mùa, lúa non xanh mướt như tấm thảm trải dài tới chân đê."
+        },
+        {
+          "kind": "detail",
+          "ask": "Đến mùa gặt, cánh đồng có màu gì?",
+          "options": [
+            "vàng óng",
+            "xanh mướt",
+            "nâu sẫm"
+          ],
+          "evidence": "Đến mùa gặt, cả cánh đồng vàng óng."
+        },
+        {
+          "kind": "word",
+          "ask": "“Mênh mông” nghĩa là gì?",
+          "options": [
+            "rộng lớn, nhìn không thấy hết",
+            "nhỏ hẹp",
+            "cao vút"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "infer",
+          "ask": "Hình ảnh cò trắng “như đang chung vui” cho thấy không khí mùa gặt thế nào?",
+          "options": [
+            "vui tươi, nhộn nhịp",
+            "buồn bã, vắng vẻ",
+            "lạnh lẽo, im lặng"
+          ],
+          "evidence": null
+        }
+      ]
+    }
+  ]
+}

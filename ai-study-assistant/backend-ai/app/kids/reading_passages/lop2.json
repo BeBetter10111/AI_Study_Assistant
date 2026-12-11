@@ -1,0 +1,99 @@
+{
+  "grade": 2,
+  "passages": [
+    {
+      "id": "rd_cay_bang",
+      "title": "Cây bàng sân trường",
+      "text": "Giữa sân trường em có một cây bàng rất to. Mùa xuân, cây bàng nảy những chồi non xanh biếc. Mùa hè, tán lá xoè rộng như chiếc ô khổng lồ che mát cả góc sân. Giờ ra chơi, chúng em thường ngồi dưới gốc bàng đọc truyện và chơi trò chơi. Sang thu, lá bàng chuyển sang màu đỏ rồi rụng dần. Em rất yêu cây bàng, người bạn thân thiết của chúng em.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Mùa hè, tán lá bàng được so sánh với gì?",
+          "options": [
+            "chiếc ô khổng lồ",
+            "mái nhà",
+            "đám mây"
+          ],
+          "evidence": "Mùa hè, tán lá xoè rộng như chiếc ô khổng lồ che mát cả góc sân."
+        },
+        {
+          "kind": "detail",
+          "ask": "Giờ ra chơi, các bạn làm gì dưới gốc bàng?",
+          "options": [
+            "đọc truyện và chơi trò chơi",
+            "ăn trưa",
+            "ngủ trưa"
+          ],
+          "evidence": "Giờ ra chơi, chúng em thường ngồi dưới gốc bàng đọc truyện và chơi trò chơi."
+        },
+        {
+          "kind": "word",
+          "ask": "Chồi non “xanh biếc” là chồi non có màu xanh thế nào?",
+          "options": [
+            "xanh tươi và trong, rất đẹp",
+            "xanh nhạt, héo úa",
+            "xanh đen, tối màu"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về điều gì?",
+          "options": [
+            "cây bàng ở sân trường qua các mùa",
+            "một buổi học trong lớp",
+            "chuyến đi chơi xa của lớp em"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ga_me",
+      "title": "Gà mẹ và đàn con",
+      "text": "Gà mẹ dẫn đàn con ra vườn kiếm ăn. Đàn gà con lông vàng như tơ, chạy lon ton theo mẹ. Gà mẹ bới đất tìm giun rồi cục cục gọi con đến ăn. Bỗng một con diều hâu bay lượn trên trời. Gà mẹ xù lông, dang rộng đôi cánh. Đàn con chạy ngay vào nấp dưới cánh mẹ. Diều hâu bay đi, cả đàn lại vui vẻ kiếm ăn.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Lông của đàn gà con thế nào?",
+          "options": [
+            "vàng như tơ",
+            "đen nhánh",
+            "trắng như bông"
+          ],
+          "evidence": "Đàn gà con lông vàng như tơ, chạy lon ton theo mẹ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Khi thấy diều hâu, gà mẹ làm gì?",
+          "options": [
+            "xù lông, dang rộng đôi cánh",
+            "bay lên đuổi diều hâu",
+            "chạy trốn một mình"
+          ],
+          "evidence": "Gà mẹ xù lông, dang rộng đôi cánh."
+        },
+        {
+          "kind": "word",
+          "ask": "Từ “lon ton” tả dáng chạy thế nào?",
+          "options": [
+            "bước ngắn, nhanh, trông nhỏ nhắn",
+            "chậm chạp, nặng nề",
+            "bay vút lên cao"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc cho em thấy gà mẹ thế nào?",
+          "options": [
+            "rất thương và bảo vệ đàn con",
+            "rất lười biếng",
+            "không quan tâm đến đàn con"
+          ],
+          "evidence": null
+        }
+      ]
+    }
+  ]
+}

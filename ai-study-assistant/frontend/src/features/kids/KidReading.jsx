@@ -10,6 +10,96 @@ import ListenButton from "./ListenButton";
 // can be read aloud for children who are still learning to read. Answers are re-checked and stored by the server.
 
 const RIGHT_PAUSE_MS = 800;
+const SHOWN_PER_GRADE = 6; // cards of a grade before "Xem thêm"
+
+const FILTERS = [
+  { key: "all", label: "Tất cả", keep: () => true },
+  { key: "unread", label: "Chưa đọc", keep: (p) => p.last_total == null },
+  { key: "again", label: "Cần đọc lại", keep: (p) => p.last_total != null && p.last_correct < p.last_total },
+];
+
+// The passages up to the child's grade (the server sends the child's own grade first), grouped by grade, a few
+// cards a grade with "Xem thêm", and a filter for the unread ones and the ones with a question missed last time.
+function PassageList({ passages, onPick }) {
+  const [filter, setFilter] = useState("all");
+  const [open, setOpen] = useState({}); // grade -> cards shown
+  const keep = FILTERS.find((f) => f.key === filter).keep;
+  const groups = [];
+  for (const p of passages.filter(keep)) {
+    const last = groups[groups.length - 1];
+    if (last && last.grade === p.grade) last.items.push(p);
+    else groups.push({ grade: p.grade, items: [p] });
+  }
+  const pick = (key) => {
+    setFilter(key);
+    setOpen({});
+  };
+
+  return (
+    <div className="kid-rd-list">
+      <div className="kid-rd-filters" role="group" aria-label="Lọc bài đọc">
+        {FILTERS.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            className={`kid-rd-filter${filter === f.key ? " is-on" : ""}`}
+            aria-pressed={filter === f.key}
+            onClick={() => pick(f.key)}
+          >
+            {f.label} ({passages.filter(f.keep).length})
+          </button>
+        ))}
+      </div>
+      {groups.length === 0 && (
+        <p className="kid-muted">
+          {filter === "unread" ? "🎉 Em đã đọc hết các bài rồi!" : "👍 Không có bài nào cần đọc lại."}
+        </p>
+      )}
+      {groups.map(({ grade, items }) => {
+        const shown = open[grade] ?? SHOWN_PER_GRADE;
+        return (
+          <section key={grade} className="kid-rd-group">
+            {groups.length > 1 && (
+              <h3 className="kid-rd-group-title">
+                Lớp {grade} · {items.length} bài
+              </h3>
+            )}
+            <div className="kid-deck-list">
+              {items.slice(0, shown).map((p) => {
+                const again = p.last_total != null && p.last_correct < p.last_total;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`kid-deck${again ? " is-weak" : ""}`}
+                    onClick={() => onPick(p.id)}
+                  >
+                    <span className="kid-deck-title">{p.title}</span>
+                    <span className="kid-deck-sub">
+                      Lớp {p.grade} ·{" "}
+                      {p.last_total == null
+                        ? "🆕 Chưa đọc"
+                        : `${again ? "🔁" : "✅"} Lần trước ${p.last_correct}/${p.last_total}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {items.length > shown && (
+              <button
+                type="button"
+                className="kid-btn kid-btn--ghost kid-rd-more"
+                onClick={() => setOpen((o) => ({ ...o, [grade]: shown + SHOWN_PER_GRADE * 2 }))}
+              >
+                Xem thêm (còn {items.length - shown} bài)
+              </button>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
 
 // The passage, with one sentence highlighted.
 function PassageText({ text, highlight }) {
@@ -85,17 +175,7 @@ export default function KidReading({ onStar }) {
           <button type="button" className="kid-btn kid-btn--answer kid-sp-mix" onClick={() => start(null)}>
             📖 Đọc bài mới (nên chọn)
           </button>
-          <div className="kid-deck-list">
-            {passages.map((p) => (
-              <button key={p.id} type="button" className="kid-deck" onClick={() => start(p.id)}>
-                <span className="kid-deck-title">{p.title}</span>
-                <span className="kid-deck-sub">
-                  Lớp {p.grade} ·{" "}
-                  {p.last_total != null ? `✅ Lần trước ${p.last_correct}/${p.last_total}` : "Chưa đọc"}
-                </span>
-              </button>
-            ))}
-          </div>
+          <PassageList passages={passages} onPick={start} />
         </>
       )}
       {!result && passages === null && !error && <p className="kid-muted">Đang tải…</p>}

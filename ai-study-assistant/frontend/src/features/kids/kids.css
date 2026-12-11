@@ -1970,6 +1970,45 @@
 .kid-deck.is-weak {
   background: var(--k-yellow-bg);
 }
+
+/* Đọc hiểu (KidReading.jsx): the passage list, grouped by grade, with a filter */
+.kid-rd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.kid-rd-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.kid-rd-filter {
+  padding: 6px 14px;
+  border: var(--k-outline);
+  border-radius: 999px;
+  background: var(--k-surface);
+  color: var(--k-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.kid-rd-filter.is-on {
+  background: var(--k-blue-bg);
+  box-shadow: 0 3px 0 var(--k-ink);
+}
+.kid-rd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kid-rd-group-title {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--k-ink);
+}
+.kid-rd-more {
+  align-self: flex-start;
+}
 .kid-sp-card {
   padding: 18px;
 }

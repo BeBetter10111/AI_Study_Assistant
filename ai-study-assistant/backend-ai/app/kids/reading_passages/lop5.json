@@ -1,0 +1,109 @@
+{
+  "grade": 5,
+  "passages": [
+    {
+      "id": "rd_doi_xanh",
+      "title": "Quả đồi xanh của bác Tư",
+      "text": "Ngày bác Tư về nhận quả đồi trọc sau làng, ai cũng lắc đầu. Đất đồi bạc màu, mùa nắng thì nứt nẻ, mùa mưa thì xói lở thành từng rãnh sâu. Bác lặng lẽ đào hố, gánh từng gánh đất bùn dưới khe lên, trồng những cây keo, cây thông đầu tiên. Năm đầu, nắng hạn làm chết quá nửa số cây. Bác không nản, mùa mưa năm sau lại trồng dặm. Mười năm trôi qua, quả đồi trọc đã khoác tấm áo xanh. Chim chóc kéo nhau về làm tổ, con suối dưới chân đồi có nước quanh năm, mùa mưa làng không còn bị lũ cuốn đất như trước. Giờ đây, mỗi lần dẫn các cháu lên đồi, bác lại bảo: “Cây không tự mọc thành rừng. Rừng là mồ hôi và lòng kiên trì của con người.”",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Vì sao lúc đầu ai cũng lắc đầu khi bác Tư nhận quả đồi?",
+          "options": [
+            "vì đất đồi bạc màu, rất khó trồng cây",
+            "vì quả đồi ở quá xa làng",
+            "vì bác Tư không biết trồng cây"
+          ],
+          "evidence": "Đất đồi bạc màu, mùa nắng thì nứt nẻ, mùa mưa thì xói lở thành từng rãnh sâu."
+        },
+        {
+          "kind": "word",
+          "ask": "“Quả đồi trọc đã khoác tấm áo xanh” nghĩa là gì?",
+          "options": [
+            "quả đồi đã được cây xanh phủ kín",
+            "người ta sơn quả đồi màu xanh",
+            "quả đồi bị ngập nước"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "detail",
+          "ask": "Rừng trên đồi đã mang lại điều gì cho làng?",
+          "options": [
+            "suối có nước quanh năm, làng hết bị lũ cuốn đất",
+            "làng có thêm nhiều nhà máy",
+            "đồi bị xói lở nhiều hơn"
+          ],
+          "evidence": "con suối dưới chân đồi có nước quanh năm, mùa mưa làng không còn bị lũ cuốn đất như trước."
+        },
+        {
+          "kind": "infer",
+          "ask": "Lời bác Tư ở cuối bài muốn nhắn nhủ điều gì?",
+          "options": [
+            "muốn có rừng phải bền bỉ trồng và giữ gìn",
+            "cây tự mọc thành rừng",
+            "trồng rừng rất dễ"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "main",
+          "ask": "Nội dung chính của bài là gì?",
+          "options": [
+            "nhờ kiên trì, bác Tư đã biến đồi trọc thành rừng xanh",
+            "bác Tư đi tìm nguồn nước cho làng",
+            "làng em hay bị lũ lụt"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_giot_nuoc",
+      "title": "Hành trình của giọt nước",
+      "text": "Mỗi khi trời nắng, nước ở sông, hồ, biển nóng lên và bốc hơi bay lên cao. Lên cao gặp không khí lạnh, hơi nước ngưng tụ lại thành những hạt nước rất nhỏ, tụ lại thành mây. Khi các hạt nước trong mây lớn dần và nặng lên, chúng rơi xuống thành mưa. Nước mưa chảy xuống suối, ra sông, rồi lại đổ ra biển. Cứ như thế, nước đi một vòng tuần hoàn không bao giờ dừng. Tuy vậy, nước ngọt mà con người dùng được chỉ chiếm một phần rất nhỏ trên Trái Đất. Vì thế, mỗi chúng ta cần tiết kiệm nước và giữ cho nguồn nước luôn sạch.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Hơi nước gặp không khí lạnh trên cao thì thế nào?",
+          "options": [
+            "ngưng tụ thành hạt nước nhỏ, tạo thành mây",
+            "biến mất hoàn toàn",
+            "rơi ngay xuống thành tuyết"
+          ],
+          "evidence": "Lên cao gặp không khí lạnh, hơi nước ngưng tụ lại thành những hạt nước rất nhỏ, tụ lại thành mây."
+        },
+        {
+          "kind": "word",
+          "ask": "“Vòng tuần hoàn” trong bài có nghĩa là gì?",
+          "options": [
+            "đi hết một vòng rồi lặp lại mãi",
+            "chỉ xảy ra một lần",
+            "đi theo một đường thẳng"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "infer",
+          "ask": "Vì sao chúng ta cần tiết kiệm nước?",
+          "options": [
+            "vì nước ngọt dùng được chỉ chiếm một phần rất nhỏ",
+            "vì trời sẽ không bao giờ mưa nữa",
+            "vì biển sắp cạn"
+          ],
+          "evidence": "nước ngọt mà con người dùng được chỉ chiếm một phần rất nhỏ trên Trái Đất."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc giúp em hiểu điều gì?",
+          "options": [
+            "nước đi một vòng tuần hoàn, và cần giữ gìn nguồn nước",
+            "cách làm mưa nhân tạo",
+            "biển nào lớn nhất thế giới"
+          ],
+          "evidence": null
+        }
+      ]
+    }
+  ]
+}
