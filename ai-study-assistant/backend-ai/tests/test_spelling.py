@@ -1,4 +1,5 @@
 """Chính tả: the item bank, sessions that bring missed words back, marking, and the endpoints."""
+import json
 import random
 import unicodedata
 import uuid
@@ -8,7 +9,7 @@ from sqlalchemy import select
 
 import app.core.database as coredb
 from app.api.security.rate_limiter import limiter
-from app.kids import skill_report, spelling
+from app.kids import skill_report, spelling, tv_practice
 from app.models.models import SkillAttempt
 
 PW = "firstpassword1"
@@ -47,6 +48,70 @@ def test_topics_follow_the_grade():
     assert {t.code for t in spelling.topics_for_grade(1)} == {"tv_c_k", "tv_g_gh", "tv_ng_ngh"}
     assert "tv_ch_tr" in {t.code for t in spelling.topics_for_grade(2)}
     assert len(spelling.topics_for_grade(5)) == len(spelling.TOPICS)
+
+
+# --- topic files ----------------------------------------------------------------------------------------------------
+def _letters(**change):
+    t = {"code": "tv_thu", "title": "c hay k?", "label": "Chính tả: c / k", "rule": "k trước i, e, ê.",
+         "parent_tip": "Ôn quy tắc.", "mistake": "viết sai c / k", "options": ["c", "k"],
+         "items": [["thước _ẻ", "k"], ["_on cá", "c"]]}
+    t.update(change)
+    return t
+
+
+def _words():
+    return {"code": "tv_dau", "title": "hỏi hay ngã?", "label": "Chính tả: dấu", "rule": "Nghĩ nghĩa của từ.",
+            "parent_tip": "Ôn mẹo.", "mistake": "viết sai dấu", "items": [["Bé uống _ mỗi sáng.", "sữa", "sửa"]]}
+
+
+def _write(tmp_path, topics, grade=1, text=None):
+    (tmp_path / f"lop{grade}.json").write_text(
+        text if text is not None else tv_practice.dump_topics(grade, topics), encoding="utf-8")
+    return tmp_path
+
+
+def test_load_topics_from_files(tmp_path):
+    _write(tmp_path, [_words()], grade=2)
+    _write(tmp_path, [_letters()], grade=1)
+    letters, words = tv_practice.load_topics(tmp_path, need_gap=True)
+    assert (letters.code, letters.grade, words.code, words.grade) == ("tv_thu", 1, "tv_dau", 2)
+    assert letters.items[0] == tv_practice.Item("tv_thu:0", "tv_thu", "thước _ẻ", ("c", "k"), "k")
+    assert words.items[0].options == ("sữa", "sửa") and words.items[0].answer == "sữa"
+    assert json.loads(tv_practice.dump_topics(1, [_letters()]))["topics"][0] == _letters()   # the writer round-trips
+
+
+@pytest.mark.parametrize("topic, message", [
+    (_letters(code="C hay K"), "code"),
+    (_letters(rule=""), "rule"),
+    (_letters(colour="red"), "unknown field"),
+    (_letters(options=["c"]), "options"),
+    (_letters(items=[]), "non-empty"),
+    (_letters(items=[["thước _ẻ", "kh"]]), "not one of the options"),
+    (_letters(items=[["thước _ẻ", "k", "c"]]), r"\[text, answer\]"),
+    (_letters(items=[["thước kẻ", "k"]]), "exactly one"),
+    (_letters(items=[["thước _ẻ", "k"], ["thước _ẻ", "k"]]), "already in this topic"),
+    (_letters(items=[["thước _ẻ ", "k"]]), "spaces"),
+    ({**_words(), "items": [["Bé uống _ mỗi sáng.", "sữa"]]}, "right, wrong"),
+    ({**_words(), "items": [["Bé uống _ mỗi sáng.", "sữa", "sữa"]]}, "differ"),
+])
+def test_a_broken_topic_names_file_topic_and_item(tmp_path, topic, message):
+    _write(tmp_path, [topic])
+    with pytest.raises(tv_practice.BankFileError, match=message) as err:
+        tv_practice.load_topics(tmp_path, need_gap=True)
+    assert "lop1.json" in str(err.value)
+
+
+def test_a_broken_topic_file(tmp_path):
+    _write(tmp_path, [_letters()])
+    _write(tmp_path, [_letters()], grade=2)
+    with pytest.raises(tv_practice.BankFileError, match="already used in lop1.json"):
+        tv_practice.load_topics(tmp_path)
+    _write(tmp_path, [], grade=2, text="{")
+    with pytest.raises(tv_practice.BankFileError, match="not valid JSON"):
+        tv_practice.load_topics(tmp_path)
+    _write(tmp_path, [], grade=2, text='{"grade": 3, "topics": []}')
+    with pytest.raises(tv_practice.BankFileError, match="grade"):
+        tv_practice.load_topics(tmp_path)
 
 
 # --- sessions --------------------------------------------------------------------------------------------------------

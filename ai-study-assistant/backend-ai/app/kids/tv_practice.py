@@ -19,8 +19,11 @@ Everything here is pure (no database), so it is tested directly.
 """
 from __future__ import annotations
 
+import json
 import random
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 SESSION_SIZE = 10
@@ -97,6 +100,116 @@ def pick(code: str, rows: Sequence[Tuple[str, ...]]) -> Tuple[Item, ...]:
         _check(code, text, options, right)
         out.append(Item(f"{code}:{i}", code, text, options, right))
     return tuple(out)
+
+
+# --- topics kept in files ------------------------------------------------------------------------------------------
+class BankFileError(ValueError):
+    """A topic file that cannot be served: says which file, topic and item, and what is wrong."""
+
+
+_CODE = re.compile(r"^tv_[a-z0-9_]{1,30}$")
+_TOPIC_KEYS = {"code", "title", "label", "rule", "parent_tip", "mistake", "ask", "last_grade", "options", "items"}
+
+
+def _text(value, where: str, what: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise BankFileError(f"{where}: {what} must be a non-empty text")
+    return value
+
+
+def _topic_from(raw, grade: int, where: str, need_gap: bool) -> Topic:
+    if not isinstance(raw, dict):
+        raise BankFileError(f"{where}: a topic must be an object")
+    code = raw.get("code")
+    if not isinstance(code, str) or not _CODE.match(code):
+        raise BankFileError(f"{where}: code {code!r} must look like tv_ten_chu_de (a-z, 0-9, _)")
+    where = f"{where} ({code})"
+    unknown = set(raw) - _TOPIC_KEYS
+    if unknown:
+        raise BankFileError(f"{where}: unknown field(s) {', '.join(sorted(unknown))}")
+    title, label = _text(raw.get("title"), where, "title"), _text(raw.get("label"), where, "label")
+    rule, tip = _text(raw.get("rule"), where, "rule"), _text(raw.get("parent_tip"), where, "parent_tip")
+    mistake = _text(raw.get("mistake"), where, "mistake")
+    ask = raw.get("ask")
+    if ask is not None:
+        _text(ask, where, "ask")
+    last_grade = raw.get("last_grade")
+    if last_grade is not None and (type(last_grade) is not int or not grade <= last_grade <= 5):
+        raise BankFileError(f"{where}: last_grade must be a grade from {grade} to 5")
+    shared = raw.get("options")
+    if shared is not None and (not isinstance(shared, list) or len(shared) < 2
+                               or not all(isinstance(o, str) and o.strip() == o != "" for o in shared)
+                               or len(set(shared)) != len(shared)):
+        raise BankFileError(f"{where}: options must be at least 2 different texts")
+    rows = raw.get("items")
+    if not isinstance(rows, list) or not rows:
+        raise BankFileError(f"{where}: items must be a non-empty list")
+    items, texts = [], set()
+    for i, row in enumerate(rows):
+        at = f"{where}, item {i + 1}"
+        if not isinstance(row, list) or not all(isinstance(x, str) and x.strip() == x != "" for x in row):
+            raise BankFileError(f"{at}: an item must be a list of texts, without spaces around them")
+        if shared is not None:
+            if len(row) != 2:
+                raise BankFileError(f"{at}: with the topic's options an item is [text, answer]")
+            text, answer, options = row[0], row[1], tuple(shared)
+        else:
+            if len(row) < 3:
+                raise BankFileError(f"{at}: an item is [text, right, wrong, ...] (or give the topic options)")
+            text, answer, options = row[0], row[1], tuple(row[1:])
+        if answer not in options:
+            raise BankFileError(f"{at}: answer {answer!r} is not one of the options {list(options)}")
+        if len(set(options)) != len(options):
+            raise BankFileError(f"{at}: the choices must differ")
+        if text.count(MARK) not in (0, 2) or text.count(GAP) > 1 or (need_gap and text.count(GAP) != 1):
+            raise BankFileError(f"{at}: {text!r} must have {'exactly one' if need_gap else 'at most one'} "
+                                f"gap {GAP!r} (and a marked word between two {MARK!r}, if any)")
+        if text in texts:
+            raise BankFileError(f"{at}: {text!r} is already in this topic")
+        texts.add(text)
+        items.append(Item(f"{code}:{i}", code, text, options, answer))
+    return Topic(code, title, label, grade, rule, tip, tuple(items), mistake=mistake, ask=ask, last_grade=last_grade)
+
+
+def load_topics(directory: Path, need_gap: bool = False) -> Tuple[Topic, ...]:
+    """Every topic of ``lop<grade>.json`` in ``directory`` (the grade it is first taught), grade by grade."""
+    files = sorted(directory.glob("lop*.json"))
+    if not files:
+        raise BankFileError(f"no lop*.json topic file in {directory}")
+    topics: List[Topic] = []
+    seen: Dict[str, str] = {}
+    for path in files:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise BankFileError(f"{path.name}: not valid JSON: {exc}") from exc
+        grade = data.get("grade") if isinstance(data, dict) else None
+        if type(grade) is not int or not 1 <= grade <= 5 or path.stem != f"lop{grade}":
+            raise BankFileError(f"{path.name}: \"grade\" must be the grade in the file name (1 to 5)")
+        raws = data.get("topics")
+        if not isinstance(raws, list):
+            raise BankFileError(f"{path.name}: \"topics\" must be a list")
+        for n, raw in enumerate(raws):
+            t = _topic_from(raw, grade, f"{path.name}, topic {n + 1}", need_gap)
+            if t.code in seen:
+                raise BankFileError(f"{path.name}: code {t.code} is already used in {seen[t.code]}")
+            seen[t.code] = path.name
+            topics.append(t)
+    return tuple(sorted(topics, key=lambda t: t.grade))
+
+
+def dump_topics(grade: int, topics: Sequence[dict]) -> str:
+    """A topic file's text, one item a line, so a file stays easy to read and to add to by hand."""
+    def line(value) -> str:
+        return json.dumps(value, ensure_ascii=False)
+
+    parts = []
+    for t in topics:
+        fields = [f'      "{k}": {line(v)}' for k, v in t.items() if k != "items"]
+        rows = ",\n".join(f"        {line(r)}" for r in t["items"])
+        fields.append(f'      "items": [\n{rows}\n      ]')
+        parts.append("    {\n" + ",\n".join(fields) + "\n    }")
+    return f'{{\n  "grade": {grade},\n  "topics": [\n' + ",\n".join(parts) + "\n  ]\n}\n"
 
 
 # --- what the history says ------------------------------------------------------------------------------------------

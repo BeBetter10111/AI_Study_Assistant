@@ -1,0 +1,42 @@
+{
+  "grade": 3,
+  "topics": [
+    {
+      "code": "tv_an_ang",
+      "title": "an hay ang?",
+      "label": "Chính tả: vần an / ang",
+      "rule": "Đọc chậm, nghe cuối tiếng: an kết thúc bằng n (bàn, làn), ang kết thúc bằng ng (bàng, làng). Nghĩ nghĩa của từ để chọn đúng nhé.",
+      "parent_tip": "Cùng con đọc chậm từng cặp bàn – bàng, làn – làng và đặt câu với mỗi từ.",
+      "mistake": "viết sai vần an / ang",
+      "items": [
+        ["Cây _ trước sân trường đã ra lá.", "bàng", "bàn"],
+        ["Em ngồi vào _ học.", "bàn", "bàng"],
+        ["Lá cờ đỏ sao _.", "vàng", "vàn"],
+        ["Ngôi _ có cây đa cổ thụ.", "làng", "làn"],
+        ["Mẹ xách _ đi chợ.", "làn", "làng"],
+        ["Đêm trăng rất _.", "sáng", "sán"],
+        ["Chị _ cá cho bữa trưa.", "rán", "ráng"],
+        ["Bé vẽ con thuyền trên _ nước.", "làn", "làng"]
+      ]
+    },
+    {
+      "code": "tv_at_ac",
+      "title": "at hay ac?",
+      "label": "Chính tả: vần at / ac",
+      "rule": "Đọc chậm, nghe cuối tiếng: at kết thúc bằng t (hát, bát), ac kết thúc bằng c (bác, các). Nghĩ nghĩa của từ để chọn đúng nhé.",
+      "parent_tip": "Cùng con đọc chậm từng cặp bát – bác, nhạt – nhạc và đặt câu với mỗi từ.",
+      "mistake": "viết sai vần at / ac",
+      "items": [
+        ["Em thích _ bài Quê hương.", "hát", "hác"],
+        ["Em rửa _ sau bữa ăn.", "bát", "bác"],
+        ["_ em là anh của bố.", "Bác", "Bát"],
+        ["Gió thổi rất _.", "mát", "mác"],
+        ["Bãi _ ven biển trắng phau.", "cát", "các"],
+        ["_ bạn ngồi ngay ngắn.", "Các", "Cát"],
+        ["Tiếng _ vang lên rộn ràng.", "nhạc", "nhạt"],
+        ["Canh này hơi _.", "nhạt", "nhạc"],
+        ["Cánh đồng lúa _ ngát.", "bát", "bác"]
+      ]
+    }
+  ]
+}
