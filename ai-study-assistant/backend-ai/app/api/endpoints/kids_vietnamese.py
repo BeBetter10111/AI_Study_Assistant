@@ -1,4 +1,4 @@
-"""Tiếng Việt practice for school learners: chính tả (``spelling``, app/kids/spelling.py) and luyện từ và câu
+"""Tiếng Việt practice for school learners: học vần (``phonics``, lớp 1, app/kids/phonics.py), chính tả (``spelling``, app/kids/spelling.py) and luyện từ và câu
 (``words``, app/kids/grammar.py), both run by app/kids/tv_practice.py, and đọc hiểu (``reading``,
 app/kids/reading.py): a passage with its questions, marked and stored the same way.
 
@@ -24,15 +24,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
-from app.kids import grade_of, grammar, reading, spelling
+from app.kids import grade_of, grammar, phonics, reading, spelling
 from app.kids import tv_practice as tv
 from app.models.models import SkillAttempt, User
 
 router = APIRouter()
 
-BANKS = {"spelling": spelling.BANK, "words": grammar.BANK, "reading": reading.BANK}
-BankName = Literal["spelling", "words"]            # topic-based sessions
-AnyBank = Literal["spelling", "words", "reading"]
+BANKS = {"phonics": phonics.BANK, "spelling": spelling.BANK, "words": grammar.BANK, "reading": reading.BANK}
+BankName = Literal["phonics", "spelling", "words"]            # topic-based sessions
+AnyBank = Literal["phonics", "spelling", "words", "reading"]
 HISTORY_DAYS = 60
 HISTORY_ROWS = 600
 
@@ -55,6 +55,8 @@ class ItemOut(BaseModel):
     options: List[str]
     answer: str
     rule: str
+    say: Optional[str] = None     # to read aloud with the item (a child who cannot read yet), if any
+    listen: bool = False          # the text is only heard: show its picture, not its words
 
 
 class PassageOut(BaseModel):
@@ -205,6 +207,7 @@ async def tv_start(request: Request, bank_name: BankName, payload: StartIn, db: 
     return SessionOut(topic=payload.topic, title=title, items=[ItemOut(
         id=it.id, topic=it.skill, ask=bank.ask_for(it.skill), text=it.text,
         options=tv.shuffled_options(it, rng), answer=it.answer, rule=bank.rule_for(it.skill),
+        say=bank.say_for(it), listen=bank.listen_for(it.skill),
     ) for it in items])
 
 

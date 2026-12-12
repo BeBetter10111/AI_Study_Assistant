@@ -2292,3 +2292,70 @@
     font-size: 1.05rem;
   }
 }
+
+/* --- Lớp 1: bigger tiles without small print; a 🔊 on each item; the picture of a "nghe và chọn" item ---------- */
+.kid-tiles--big {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.kid-tiles--big .kid-tile-emoji {
+  width: 120px;
+  height: 120px;
+  font-size: 72px;
+}
+.kid-tiles--big .kid-tile-title {
+  font-size: 30px;
+}
+.kid-sp-card {
+  position: relative;
+}
+.kid-sp-card.has-hear {
+  padding-inline: 64px; /* room for the 🔊 in the corner */
+}
+.kid-sp-picture {
+  font-size: 5rem;
+  line-height: 1.2;
+}
+.kid-sp-hear {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 52px;
+  height: 52px;
+  border: var(--k-outline);
+  border-radius: 50%;
+  background: #fff;
+  font-size: 26px;
+  cursor: pointer;
+}
+.kid-sp-hear.is-big {
+  position: static;
+  display: block;
+  width: 84px;
+  height: 84px;
+  margin: 8px auto 0;
+  font-size: 44px;
+}
+.kid-sp-hear:active {
+  transform: scale(0.94);
+}
+.kid-sp-hear:focus-visible {
+  outline: 3px solid var(--k-ink);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .kid-tiles--big {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kid-tiles--big .kid-tile-emoji {
+    width: 88px;
+    height: 88px;
+    font-size: 52px;
+  }
+  .kid-tiles--big .kid-tile-title {
+    font-size: 24px;
+  }
+}
+.kid-flashcard-hear {
+  position: static;
+  flex: none;
+}

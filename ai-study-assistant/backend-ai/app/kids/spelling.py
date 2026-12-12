@@ -47,7 +47,8 @@ DATA_DIR = Path(__file__).parent / "spelling_topics"
 
 _TOPICS: Tuple[Topic, ...] = load_topics(DATA_DIR, need_gap=True)
 
-BANK = Bank("spelling", _TOPICS, unit="từ", error_code="spelling")
+# Each item is read aloud written right (nghe – viết): the child hears the word and chooses how it is spelt.
+BANK = Bank("spelling", _TOPICS, unit="từ", error_code="spelling", say="{full}")
 TOPICS: Dict[str, Topic] = BANK.topics
 ITEMS: Dict[str, Item] = BANK.items
 ERROR_CODE = BANK.error_code

@@ -3,12 +3,15 @@ import { celebrate } from "../practice/celebrate";
 import { addCardDeck, getErrorMessage, getTodayCards, listCardDecks, reviewCard } from "../../services/api";
 import { KidMascot } from "./KidScenery";
 import NumberPicture from "./KidVisual";
+import ListenButton from "./ListenButton";
+import { sayMath, speakVietnamese, useSpeakOnShow } from "./speech";
 import { pictureFor } from "./visual";
 
 // Thẻ ghi nhớ: today's review cards (Leitner boxes, scheduled and graded on the server — app/kids/flashcards.py).
 // One card at a time: the learner types the answer; the first answer is what counts for the schedule. After a
 // wrong answer the hint comes first and one more try is allowed; then the right answer is shown, because a review
-// card is a moment to learn, not a test. Below the cards, the learner can add built-in decks.
+// card is a moment to learn, not a test. Below the cards, the learner can add built-in decks. In lớp 1 each card is
+// read aloud ("3 cộng 4 bằng mấy?") when it comes up; a 🔊 reads it again in every grade.
 
 const BOXES = [
   { box: 1, icon: "🌱", name: "Mầm" },
@@ -49,6 +52,8 @@ export default function KidReview({ grade, onStar }) {
   useEffect(load, [load]);
 
   const card = state.cards[index];
+  const cardQuestion = card ? `${sayMath(card.front)} bằng mấy?` : "";
+  useSpeakOnShow(cardQuestion, grade === 1);
   const finished = !state.loading && state.cards.length > 0 && index >= state.cards.length;
 
   useEffect(() => {
@@ -110,6 +115,16 @@ export default function KidReview({ grade, onStar }) {
               ? "Hôm nay em ôn xong hết rồi! 🎉 Mai mình ôn tiếp nhé."
               : "Em chưa có thẻ nào. Chọn một bộ thẻ bên dưới để bắt đầu nhé! 👇"}
           </p>
+          {grade === 1 && (
+            <ListenButton
+              text={
+                state.total
+                  ? "Hôm nay em ôn xong hết rồi! Mai mình ôn tiếp nhé."
+                  : "Em chưa có thẻ nào. Chọn một bộ thẻ bên dưới để bắt đầu nhé!"
+              }
+              label="Nghe"
+            />
+          )}
         </div>
       )}
 
@@ -124,6 +139,15 @@ export default function KidReview({ grade, onStar }) {
             </span>
           </div>
           <form className="kid-flashcard-face" onSubmit={submit}>
+            <button
+              type="button"
+              className="kid-sp-hear kid-flashcard-hear"
+              onClick={() => speakVietnamese(cardQuestion)}
+              aria-label="Nghe phép tính"
+              title="Nghe phép tính"
+            >
+              🔊
+            </button>
             <span className="kid-flashcard-q">{card.front} =</span>
             <input
               ref={inputRef}

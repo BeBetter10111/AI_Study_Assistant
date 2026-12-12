@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
 import { finishTvPractice, getErrorMessage, listTvTopics, startTvPractice } from "../../services/api";
+import ListenButton from "./ListenButton";
 import { KidMascot } from "./KidScenery";
+import { speakVietnamese, useSpeakOnShow } from "./speech";
 
 // Tiếng Việt practice by choosing (app/kids/tv_practice.py): chính tả (c / k, ch / tr, dấu hỏi / ngã…) and luyện từ
 // và câu (từ chỉ sự vật / hoạt động / đặc điểm, kiểu câu, dấu câu, từ trái nghĩa…). Each item is a short text with
@@ -9,11 +11,21 @@ import { KidMascot } from "./KidScenery";
 // moves on; a wrong one shows the right answer and the rule (or mẹo) and waits for "Tiếp" so the child reads it.
 // At the end the answers go to the server, which re-checks and keeps them: missed items come back first next time,
 // and the parent's report shows each topic.
+// Học vần (lớp 1) runs here too. An item may come with `say` (read aloud: the word to spell, or the question for a
+// child who cannot read yet) and `listen` (the word is only heard, never shown: the child picks it among the
+// choices). With `readAloud` (lớp 1) each item, and what comes after an answer, is read aloud by itself.
 
 const RIGHT_PAUSE_MS = 700;
 const GAP = "_";
 
 const TV_BANKS = {
+  phonics: {
+    emoji: "🔤",
+    intro: "Mình cùng học vần nhé! 🔤 Em nghe cô đọc, nhìn hình, rồi chạm vào đáp án đúng.",
+    empty: "Học vần là bài của lớp 1. Em luyện Chính tả nhé! ✍️",
+    missedTitle: "📝 Em đọc lại các tiếng này nhé",
+    unit: "tiếng",
+  },
   spelling: {
     emoji: "✍️",
     intro:
@@ -29,6 +41,10 @@ const TV_BANKS = {
     unit: "câu",
   },
 };
+const EMPTY = "Phần này em sẽ học từ lớp 2. Em luyện Chính tả trước nhé! ✍️";
+
+// The picture of a "nghe và chọn" item ("🐟 cá" → "🐟"): its word must not be shown.
+const pictureOf = (text) => (text.match(/\p{Extended_Pictographic}/gu) || []).join("") || "👂";
 
 // "Chú *mèo* nằm" → Chú <b>mèo</b> nằm
 function Marked({ text }) {
@@ -56,7 +72,7 @@ function Phrase({ text, fill, state }) {
 const rightText = (item) =>
   item.text.includes(GAP) ? item.text.replace(GAP, item.answer).replaceAll("*", "") : item.answer;
 
-export default function KidTvPractice({ bank, onStar }) {
+export default function KidTvPractice({ bank, onStar, readAloud = false }) {
   const config = TV_BANKS[bank];
   const [topics, setTopics] = useState(null);
   const [error, setError] = useState("");
@@ -93,7 +109,16 @@ export default function KidTvPractice({ bank, onStar }) {
       .finally(() => setSession(null));
   };
 
-  if (session) return <Session session={session} config={config} onDone={finish} onQuit={() => setSession(null)} />;
+  if (session)
+    return (
+      <Session
+        session={session}
+        config={config}
+        readAloud={readAloud}
+        onDone={finish}
+        onQuit={() => setSession(null)}
+      />
+    );
 
   return (
     <div className="kid-drill">
@@ -106,6 +131,7 @@ export default function KidTvPractice({ bank, onStar }) {
         <Result
           result={result}
           config={config}
+          readAloud={readAloud}
           onAgain={() => start(result.topic)}
           onPick={() => setResult(null)}
         />
@@ -113,8 +139,9 @@ export default function KidTvPractice({ bank, onStar }) {
         <div className="kid-review-empty">
           <KidMascot size="md" mood="happy" />
           <p className="kid-bubble">
-            {topics && topics.length === 0 ? "Phần này em sẽ học từ lớp 2. Em luyện Chính tả trước nhé! ✍️" : config.intro}
+            {topics && topics.length === 0 ? config.empty || EMPTY : config.intro}
           </p>
+          <ListenButton text={topics && topics.length === 0 ? config.empty || EMPTY : config.intro} label="Nghe" />
         </div>
       )}
       {!result && topics && topics.length > 0 && (
@@ -144,7 +171,7 @@ export default function KidTvPractice({ bank, onStar }) {
   );
 }
 
-function Session({ session, config, onDone, onQuit }) {
+function Session({ session, config, readAloud, onDone, onQuit }) {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState([]);
   const [picked, setPicked] = useState(null); // the choice for the current item, once made
@@ -173,6 +200,14 @@ function Session({ session, config, onDone, onQuit }) {
 
   const wrong = picked !== null && picked !== item.answer;
   const hasGap = item.text.includes(GAP);
+  // What is read aloud now: the item, then "Đúng rồi!" or the right answer with its rule.
+  const spoken =
+    picked === null
+      ? item.say
+      : wrong
+        ? `Chưa đúng rồi. ${hasGap ? "Viết đúng là" : "Đáp án đúng là"}: ${rightText(item)}. ${item.rule}`
+        : "Đúng rồi!";
+  useSpeakOnShow(spoken, readAloud);
   return (
     <div className="kid-drill kid-drill--live">
       <div className="kid-drill-top">
@@ -187,12 +222,31 @@ function Session({ session, config, onDone, onQuit }) {
         <span style={{ width: `${(index / session.items.length) * 100}%` }} />
       </div>
       {item.ask && <p className="kid-sp-ask">{item.ask}</p>}
-      <div className={`kid-drill-card kid-sp-card${wrong ? " is-wrong" : ""}`}>
-        <Phrase
-          text={item.text}
-          fill={picked === null ? null : item.answer}
-          state={picked === null ? null : wrong ? "fixed" : "right"}
-        />
+      <div
+        className={`kid-drill-card kid-sp-card${wrong ? " is-wrong" : ""}${item.say && !item.listen ? " has-hear" : ""}`}
+      >
+        {item.listen && picked === null ? (
+          <p className="kid-sp-phrase kid-sp-picture" aria-label="Nghe rồi chọn">
+            {pictureOf(item.text)}
+          </p>
+        ) : (
+          <Phrase
+            text={item.text}
+            fill={picked === null ? null : item.answer}
+            state={picked === null ? null : wrong ? "fixed" : "right"}
+          />
+        )}
+        {item.say && (
+          <button
+            type="button"
+            className={`kid-sp-hear${item.listen ? " is-big" : ""}`}
+            onClick={() => speakVietnamese(item.say)}
+            aria-label="Nghe lại"
+            title="Nghe lại"
+          >
+            🔊
+          </button>
+        )}
       </div>
       {picked === null ? (
         <div className="kid-sp-options" role="group" aria-label="Chọn đáp án đúng">
@@ -231,8 +285,9 @@ function Session({ session, config, onDone, onQuit }) {
   );
 }
 
-function Result({ result, config, onAgain, onPick }) {
+function Result({ result, config, readAloud, onAgain, onPick }) {
   const rules = [...new Map(result.missed.map((m) => [m.rule, m])).values()];
+  useSpeakOnShow(result.message, readAloud);
   return (
     <div className="kid-drill-result">
       <div className="kid-review-empty">

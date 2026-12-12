@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
 import { finishDrill, getErrorMessage, listDrillDecks, startDrill } from "../../services/api";
 import { KidMascot } from "./KidScenery";
+import ListenButton from "./ListenButton";
 
 // Nhẩm nhanh: a one-minute round on one fact deck (bảng cộng / trừ, bảng nhân / chia — app/kids/drill.py).
 // One fact at a time, checked here instantly: the answer is checked as soon as it has as many digits as the right
@@ -9,6 +10,8 @@ import { KidMascot } from "./KidScenery";
 // At the end every answer (with its time) goes to the server, which re-checks it, keeps the best score, and turns
 // wrong or slow facts into review cards (thẻ ghi nhớ).
 
+const DRILL_INTRO =
+  "Chọn một bảng rồi nhẩm thật nhanh trong 1 phút nhé! ⚡ Mỗi lần chơi, em thử vượt kỷ lục của chính mình.";
 const typedNumber = (value) => String(value).replace(/[\s.,]/g, "");
 const WRONG_PAUSE_MS = 1100;
 
@@ -62,9 +65,8 @@ export default function KidDrill({ onStar }) {
       ) : (
         <div className="kid-review-empty">
           <KidMascot size="md" mood="happy" />
-          <p className="kid-bubble">
-            Chọn một bảng rồi nhẩm thật nhanh trong 1 phút nhé! ⚡ Mỗi lần chơi, em thử vượt kỷ lục của chính mình.
-          </p>
+          <p className="kid-bubble">{DRILL_INTRO}</p>
+          <ListenButton text={DRILL_INTRO} label="Nghe" />
         </div>
       )}
       {!result && decks && (

@@ -304,7 +304,7 @@ export const reviewCard = (id, given) => api.post(`/kids/cards/${id}/review`, { 
 export const listDrillDecks = () => api.get("/kids/drill/decks");
 export const startDrill = (code) => api.post(`/kids/drill/${code}/start`);
 export const finishDrill = (code, answers) => api.post(`/kids/drill/${code}/finish`, { answers });
-// Tiếng Việt practice; bank is "spelling" (chính tả) or "words" (luyện từ và câu).
+// Tiếng Việt practice; bank is "phonics" (học vần, lớp 1), "spelling" (chính tả) or "words" (luyện từ và câu).
 export const listTvTopics = (bank) => api.get(`/kids/${bank}/topics`);
 export const startTvPractice = (bank, topic) => api.post(`/kids/${bank}/start`, { topic: topic || null });
 export const finishTvPractice = (bank, answers) => api.post(`/kids/${bank}/finish`, { answers });

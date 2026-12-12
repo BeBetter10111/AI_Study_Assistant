@@ -1,4 +1,7 @@
-// Reading aloud for the kids screens (KidChat, KidReading) with the browser's speech engine.
+import { useEffect } from "react";
+
+// Reading aloud for the kids screens (KidChat, KidReading, Học vần, Chính tả, lớp 1 home…) with the browser's speech
+// engine.
 
 // Text for the speech engine: no emoji, no Markdown symbols.
 export const speakable = (text) =>
@@ -38,3 +41,22 @@ export const speakVietnamese = (text, onEnd) => {
 export const stopSpeaking = () => {
   if (canSpeak) window.speechSynthesis.cancel();
 };
+
+// A sum as it is said: "7 − 3" → "7 trừ 3" (the speech engine reads "−", "×", ":" badly or not at all).
+const MATH_WORDS = { "+": "cộng", "−": "trừ", "-": "trừ", "×": "nhân", ":": "chia", "=": "bằng" };
+export const sayMath = (sum) => (sum || "").replace(/[+−\-×:=]/g, (op) => ` ${MATH_WORDS[op]} `).replace(/\s+/g, " ").trim();
+
+// Read `text` aloud whenever it changes, while `enabled` (lớp 1: a child who cannot read yet). Silent on a device
+// without a Vietnamese voice: the 🔊 buttons say how to install one. Stops when the component leaves.
+export function useSpeakOnShow(text, enabled) {
+  useEffect(() => {
+    if (!enabled || !text) return undefined;
+    // A moment's delay: an answer's "Đúng rồi!" is not cut off by the next question, and a quick tap-through
+    // does not queue up speech.
+    const timer = setTimeout(() => speakVietnamese(text), 250);
+    return () => {
+      clearTimeout(timer);
+      stopSpeaking();
+    };
+  }, [text, enabled]);
+}

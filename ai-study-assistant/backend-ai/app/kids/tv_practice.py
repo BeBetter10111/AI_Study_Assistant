@@ -73,9 +73,35 @@ class Topic:
     mistake: str = ""            # the mistake in a parent's words: "viết sai ch / tr"
     ask: Optional[str] = None    # the question above each item: "Từ in đậm là từ chỉ gì?"
     last_grade: Optional[int] = None   # replaced by another topic after this grade
+    say: Optional[str] = None    # read aloud with each item (see SAY_FIELDS): "Tiếng {word} có vần gì?"
+    listen: bool = False         # the child hears the text instead of reading it, and picks what they heard
 
     def taught(self, grade: int) -> bool:
         return self.grade <= grade and (self.last_grade is None or grade <= self.last_grade)
+
+
+SAY_FIELDS = ("full", "word", "text", "answer")
+
+
+def marked_word(text: str) -> Optional[str]:
+    """The word between the two ``MARK`` of a text, or None."""
+    parts = text.split(MARK)
+    return parts[1] if len(parts) == 3 else None
+
+
+def say_text(template: str, it: Item) -> str:
+    """What the speech engine reads for ``it``: ``template`` with {full} (the text written right), {word} (the marked
+    word), {text} (the text, gap left out) and {answer}. KeyError for a field that is not one of these (or {word} on
+    an item without a marked word)."""
+    word = marked_word(it.text)
+    fields = {
+        "full": it.full if GAP in it.text else plain(it.text),
+        "text": " ".join(plain(it.text).replace(GAP, " ").split()),
+        "answer": it.answer,
+    }
+    if word is not None:
+        fields["word"] = word
+    return template.format_map(fields)
 
 
 def _check(code: str, text: str, options: Sequence[str], answer: str) -> None:
@@ -108,7 +134,8 @@ class BankFileError(ValueError):
 
 
 _CODE = re.compile(r"^tv_[a-z0-9_]{1,30}$")
-_TOPIC_KEYS = {"code", "title", "label", "rule", "parent_tip", "mistake", "ask", "last_grade", "options", "items"}
+_TOPIC_KEYS = {"code", "title", "label", "rule", "parent_tip", "mistake", "ask", "last_grade", "options", "items",
+               "say", "listen"}
 
 
 def _text(value, where: str, what: str) -> str:
@@ -133,6 +160,14 @@ def _topic_from(raw, grade: int, where: str, need_gap: bool) -> Topic:
     ask = raw.get("ask")
     if ask is not None:
         _text(ask, where, "ask")
+    say = raw.get("say")
+    if say is not None:
+        _text(say, where, "say")
+    listen = raw.get("listen", False)
+    if type(listen) is not bool:
+        raise BankFileError(f"{where}: listen must be true or false")
+    if listen and say is None:
+        raise BankFileError(f"{where}: a listen topic needs say (what the child hears)")
     last_grade = raw.get("last_grade")
     if last_grade is not None and (type(last_grade) is not int or not grade <= last_grade <= 5):
         raise BankFileError(f"{where}: last_grade must be a grade from {grade} to 5")
@@ -167,8 +202,16 @@ def _topic_from(raw, grade: int, where: str, need_gap: bool) -> Topic:
         if text in texts:
             raise BankFileError(f"{at}: {text!r} is already in this topic")
         texts.add(text)
-        items.append(Item(f"{code}:{i}", code, text, options, answer))
-    return Topic(code, title, label, grade, rule, tip, tuple(items), mistake=mistake, ask=ask, last_grade=last_grade)
+        item = Item(f"{code}:{i}", code, text, options, answer)
+        if say is not None:
+            try:
+                say_text(say, item)
+            except (KeyError, IndexError, ValueError) as exc:
+                raise BankFileError(f"{at}: say {say!r} cannot be read for this item "
+                                    f"(fields: {', '.join('{' + f + '}' for f in SAY_FIELDS)})") from exc
+        items.append(item)
+    return Topic(code, title, label, grade, rule, tip, tuple(items), mistake=mistake, ask=ask, last_grade=last_grade,
+                 say=say, listen=listen)
 
 
 def load_topics(directory: Path, need_gap: bool = False) -> Tuple[Topic, ...]:
@@ -274,13 +317,16 @@ class Marked:
 
 # --- a bank of topics -----------------------------------------------------------------------------------------------
 class Bank:
-    def __init__(self, name: str, topics: Sequence[Topic], unit: str, error_code: str):
+    def __init__(self, name: str, topics: Sequence[Topic], unit: str, error_code: str, say: Optional[str] = None):
         self.name = name
+        self.say = say                        # read aloud with an item whose topic has no say of its own
         self.unit = unit                      # what an item is, for the child: "từ", "câu"
         self.error_code = error_code
         self.topics: Dict[str, Topic] = {t.code: t for t in topics}
         self.items: Dict[str, Item] = {it.id: it for t in topics for it in t.items}
         assert len(self.topics) == len(topics) and len(self.items) == sum(len(t.items) for t in topics)
+        for it in self.items.values():
+            self.say_for(it)                  # a template that cannot be read fails at start-up, not in a session
 
     def is_skill(self, skill: str) -> bool:
         return skill in self.topics
@@ -294,6 +340,14 @@ class Bank:
 
     def ask_for(self, skill: str) -> Optional[str]:
         return self.topics[skill].ask
+
+    def listen_for(self, skill: str) -> bool:
+        return self.topics[skill].listen
+
+    def say_for(self, it: Item) -> Optional[str]:
+        """What to read aloud with ``it`` (the topic's say, else the bank's), or None."""
+        template = self.topics[it.skill].say or self.say
+        return say_text(template, it) if template else None
 
     def build_session(self, grade: int, topic: Optional[str], history: Sequence[Tuple[str, str, bool]] = (),
                       rng: Optional[random.Random] = None, size: int = SESSION_SIZE) -> List[Item]:
