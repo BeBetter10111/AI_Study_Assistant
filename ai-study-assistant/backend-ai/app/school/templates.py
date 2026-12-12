@@ -3,8 +3,9 @@
 Every requirement whose questions are numbers, pictures or sounds (đếm, so sánh, cộng trừ, hình, đồng hồ, lịch, âm,
 vần, dấu thanh, chính tả) is written here from fixed sentence frames and numbers drawn by ``rng``; the key is
 computed, so it is right by construction, and picture tokens are written only here, always in the form the web app
-draws (``[[shape:<kind>:<colour>:<variant>]]``, ``[[clock:<hour>]]``). Requirements that need real sentences (bài
-toán có lời văn, đọc hiểu, từ ngữ) are left to the AI (``generation``).
+draws (``[[shape:<kind>:<colour>:<variant>]]``, ``[[clock:<hour>]]``). Bài toán có lời văn (T1.SO.06, T1.SO.10) are
+told from fixed stories (gộp, thêm, bớt; "lúc đầu có bao nhiêu" at Mức 3) with the numbers drawn here. Requirements
+that need real sentences (đo độ dài, khối hình, đọc hiểu, từ ngữ) are left to the AI (``generation``).
 
 ``make(outcome, level, qtype, rng, used, statements)`` returns one raw item (question, options / statements, answer,
 explanation, ``key``) or None when there is no frame for that cell. ``key`` names what the question asks (e.g.
@@ -305,6 +306,85 @@ def _two_ops(level: str, qtype: str, rng: random.Random, k: int) -> Built:
     return None
 
 
+# --- Toán: bài toán có lời văn ------------------------------------------------------------------------------------
+_NAMES = ["An", "Bình", "Lan", "Mai", "Minh", "Hoa", "Nam", "Hà", "Tú", "Linh"]
+_OBJECTS = ["quả cam", "cái kẹo", "viên bi", "quyển vở", "bông hoa", "cái bút chì", "quả bóng", "cái bánh",
+            "con tem", "chiếc lá"]
+_PLACES = [("con chim", "đậu trên cành", "bay đi", "trên cành"), ("con vịt", "bơi dưới ao", "lên bờ", "dưới ao"),
+           ("bạn", "chơi ở sân", "vào lớp", "ở sân"), ("con gà", "ăn thóc ở sân", "chạy vào chuồng", "ở sân")]
+
+
+def _pair(rng: random.Random, high: int, op: str) -> Tuple[int, int]:
+    """Numbers of a story: both at least 1, and something left after taking away (a > b)."""
+    while True:
+        a, b = _no_carry_pair(rng, high, op)
+        if a >= 1 and b >= 1 and (op == "+" or a > b):
+            return a, b
+
+
+def _story(level: str, rng: random.Random, high: int) -> Tuple[str, str, int, str, int, int, str]:
+    """(frame, story, a, op, b, answer, explanation) of a one-step word problem, numbers within ``high``, không nhớ."""
+    name, other = rng.sample(_NAMES, 2)
+    thing = rng.choice(_OBJECTS)
+    if level == "M3":                                  # vận dụng: find what there was at first
+        if rng.random() < 0.5:
+            a, b = _pair(rng, high, "-")              # had ?, got b more, now a  →  a - b
+            story = (f"{name} có một số {thing}. Mẹ cho {name} thêm {b} {thing} thì {name} có tất cả {a} {thing}. "
+                     f"Hỏi lúc đầu {name} có bao nhiêu {thing}?")
+            return "dau_them", story, a, "-", b, a - b, \
+                f"Lấy số {thing} có tất cả trừ đi số được cho thêm: {a} - {b} = {a - b}."
+        a, b = _pair(rng, high, "+")                  # had ?, gave b away, a left  →  a + b
+        story = (f"{name} cho bạn {b} {thing} thì {name} còn lại {a} {thing}. "
+                 f"Hỏi lúc đầu {name} có bao nhiêu {thing}?")
+        return "dau_bot", story, a, "+", b, a + b, \
+            f"Lúc đầu có số {thing} còn lại và số đã cho bạn: {a} + {b} = {a + b}."
+    frame = rng.choice(("gop", "them", "bot", "di"))
+    if frame in ("gop", "them"):
+        a, b = _pair(rng, high, "+")
+        if frame == "gop":
+            story = (f"{name} có {a} {thing}, {other} có {b} {thing}. "
+                     f"Hỏi cả hai bạn có tất cả bao nhiêu {thing}?")
+        else:
+            story = f"{name} có {a} {thing}. Mẹ cho {name} thêm {b} {thing}. Hỏi {name} có tất cả bao nhiêu {thing}?"
+        return frame, story, a, "+", b, a + b, f"Gộp lại thì làm phép cộng: {a} + {b} = {a + b}."
+    a, b = _pair(rng, high, "-")
+    if frame == "bot":
+        story = f"{name} có {a} {thing}. {name} cho bạn {b} {thing}. Hỏi {name} còn lại bao nhiêu {thing}?"
+    else:
+        animal, doing, leave, where = rng.choice(_PLACES)
+        story = (f"Có {a} {animal} {doing}, sau đó {b} {animal} {leave}. "
+                 f"Hỏi {where} còn lại bao nhiêu {animal}?")
+    return frame, story, a, "-", b, a - b, f"Bớt đi thì làm phép trừ: {a} - {b} = {a - b}."
+
+
+def _sum_options(a: int, op: str, b: int, high: int) -> Tuple[str, List[str]]:
+    """The right sum of a story and sums a pupil may wrongly pick (other sign, a number changed), within ``high``."""
+    right = f"{a} {op} {b}"
+    other = "-" if op == "+" else "+"
+    wrong = []
+    for x, o, y in ((a, other, b), (b, op, a), (a, op, b + 1), (a, op, b - 1), (a + 1, op, b), (a - 1, op, b)):
+        value = x + y if o == "+" else x - y
+        if 0 <= x <= high and 0 <= y <= high and 0 <= value <= high:
+            text = f"{x} {o} {y}"
+            if text != right and text not in wrong:
+                wrong.append(text)
+    return right, wrong[:3]
+
+
+def _story_problem(level: str, qtype: str, rng: random.Random, k: int, high: int, choose_sum: bool) -> Built:
+    """T1.SO.06 (phạm vi 10: chọn / viết phép tính phù hợp) and T1.SO.10 (phạm vi 100: giải bài toán)."""
+    frame, story, a, op, b, ans, why = _story(level, rng, high)
+    key = f"loivan|{frame}|{a}|{op}|{b}"
+    if qtype == "dien_so":
+        return key, _num(story, ans, why)
+    if qtype != "mcq":
+        return None
+    if choose_sum:
+        right, wrong = _sum_options(a, op, b, high)
+        return key, _mcq(f"{story} Chọn phép tính đúng:", right, wrong, rng, why)
+    return key, _mcq(story, str(ans), _near(ans, 0, high, rng, (1, -1, 10, -10, 2)), rng, why)
+
+
 # --- Toán: shapes, positions, clocks, calendar -------------------------------------------------------------------------
 def _positions(level: str, qtype: str, rng: random.Random, k: int) -> Built:
     """T1.HH.01: vị trí trái – phải – ở giữa, in a row of animals (seen from the pupil's side)."""
@@ -548,6 +628,8 @@ _GENERATORS: Dict[str, Callable[[str, str, random.Random, int], Built]] = {
     "T1.SO.03": _parts,
     "T1.SO.04": lambda lv, t, r, k: _sums(lv, t, r, k, 10),
     "T1.SO.05": _two_ops,
+    "T1.SO.06": lambda lv, t, r, k: _story_problem(lv, t, r, k, 10, choose_sum=True),
+    "T1.SO.10": lambda lv, t, r, k: _story_problem(lv, t, r, k, 100, choose_sum=False),
     "T1.SO.07": lambda lv, t, r, k: _count(lv, t, r, k, 100),
     "T1.SO.08": lambda lv, t, r, k: _compare(lv, t, r, k, 100),
     "T1.SO.09": lambda lv, t, r, k: _sums(lv, t, r, k, 100),
@@ -562,6 +644,14 @@ _GENERATORS: Dict[str, Callable[[str, str, random.Random, int], Built]] = {
 }
 
 
+def _story_used(key: str, used: Set[str]) -> bool:
+    """A word problem told with a story (gộp, thêm, bớt…) the paper already tells."""
+    if not key.startswith("loivan|"):
+        return False
+    frame = key.split("|")[1]
+    return any(k.startswith(f"loivan|{frame}|") for k in used)
+
+
 def covers(outcome: str) -> bool:
     return outcome in _GENERATORS
 
@@ -572,7 +662,7 @@ def make(outcome: str, level: str, qtype: str, rng: random.Random, used: Set[str
     gen = _GENERATORS.get(outcome)
     if gen is None:
         return None
-    for _ in range(TRIES):
+    for attempt in range(TRIES):
         try:
             built = gen(level, qtype, rng, statements or 2)
         except (ValueError, IndexError):
@@ -581,6 +671,8 @@ def make(outcome: str, level: str, qtype: str, rng: random.Random, used: Set[str
             continue
         key, raw = built
         if key in used:
+            continue
+        if _story_used(key, used) and attempt < TRIES // 2:     # word problems: vary the story first
             continue
         used.add(key)
         return {**raw, "key": key}

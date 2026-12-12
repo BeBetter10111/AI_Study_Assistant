@@ -75,7 +75,29 @@ def test_a_math_paper_of_code_built_questions_calls_no_model():
     assert llm.calls["n"] == 0
 
 
-def test_word_problems_take_their_key_from_the_sum_and_use_few_calls():
+def test_word_problems_are_built_by_code_with_computed_keys():
+    rng = random.Random(5)
+    for oid, high in (("T1.SO.06", 10), ("T1.SO.10", 100)):
+        for level in ("M2", "M3"):
+            for _ in range(100):
+                raw = templates.make(oid, level, "dien_so", rng, set())
+                n = [int(x) for x in re.findall(r"\d+", raw["question"])]
+                story = raw["question"]
+                if "lúc đầu" in story:
+                    expected = n[1] - n[0] if "thêm" in story else n[0] + n[1]
+                elif "tất cả" in story:
+                    expected = n[0] + n[1]
+                else:
+                    expected = n[0] - n[1]
+                assert raw["answer"] == expected and 1 <= raw["answer"] <= high, raw
+    raw = templates.make("T1.SO.06", "M2", "mcq", rng, set())
+    a, op, b = raw["options"][raw["answer"]].split()
+    assert raw["question"].count(a) and raw["question"].count(b)
+
+
+def test_ai_word_problems_take_their_key_from_the_sum_and_use_few_calls(monkeypatch):
+    # The AI path stays for a cell code cannot fill: switch the frames off to exercise it.
+    monkeypatch.delitem(templates._GENERATORS, "T1.SO.10")
     rows = bp.finalize([{"outcome": "T1.SO.09", "level": "M1", "count": 3},
                         {"outcome": "T1.SO.10", "level": "M3", "count": 2}], SCOPE)
     llm = fake_llm()

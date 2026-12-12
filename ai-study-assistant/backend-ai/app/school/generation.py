@@ -5,11 +5,12 @@ only in-scope outcomes and allowed levels and computes the points; ``paper.check
 its row.
 
 Questions are built by code wherever a frame exists (``templates``: numbers, pictures, clocks, calendar, âm, vần,
-dấu thanh, chính tả), so their keys and pictures are right and no model call is spent on them. The model writes the
-rest (bài toán có lời văn, đọc hiểu, từ ngữ…), never a picture: a few more than needed in one request per blueprint
-cell; code keeps those that pass the checks and repeat nothing; one review request covers all of them; what still
+dấu thanh, chính tả, bài toán có lời văn), so their keys and pictures are right and no model call is spent on
+them. The model writes the rest (đo độ dài, khối hình, đọc hiểu, từ ngữ…), never a picture: a few more than
+needed in one request per blueprint cell; code keeps those that pass the checks and repeat nothing; one review request covers all of them; what still
 fails is rewritten once, together, and otherwise kept with its problems listed for the teacher to fix. A word
-problem's answer is computed from the sum the model gives (``expression``), never taken from the model.
+problem the model writes (only when no frame fits) gets its answer from the sum it gives (``expression``), never
+from the model.
 
 ``llm`` is any ``(prompt, schema_class, temperature) -> dict`` (``app.practice.authoring.jobs.default_llm`` in the
 app, a fake in tests).

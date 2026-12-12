@@ -397,7 +397,7 @@ function ExamWorkspace({ examId, onBack }) {
           {s === "blueprint_pending"
             ? `AI đang lập ma trận và bản đặc tả (lần ${exam.ai_tries_used + 1}/${exam.ai_tries_max})…`
             : exam.progress
-              ? `Đang soạn đề: đã có ${exam.progress.done}/${exam.progress.total} câu. Câu theo mẫu có ngay, câu cần AI viết (bài toán có lời văn, đọc hiểu…) mất thêm chút thời gian…`
+              ? `Đang soạn đề: đã có ${exam.progress.done}/${exam.progress.total} câu. Câu theo mẫu có ngay, câu cần AI viết (đo độ dài, khối hình, đọc hiểu, từ ngữ…) mất thêm chút thời gian…`
               : "Đang soạn từng câu theo ma trận và đối chiếu lại…"}
         </div>
       )}
