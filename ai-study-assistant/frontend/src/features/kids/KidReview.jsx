@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
-import { addCardDeck, getErrorMessage, getTodayCards, listCardDecks, reviewCard } from "../../services/api";
+import { addCardDeck, kidErrorMessage, getTodayCards, listCardDecks, reviewCard } from "../../services/api";
 import { KidMascot } from "./KidScenery";
 import NumberPicture from "./KidVisual";
 import ListenButton from "./ListenButton";
@@ -47,7 +47,7 @@ export default function KidReview({ grade, onStar }) {
         setScore({ done: 0, right: 0 });
         rewarded.current = false;
       })
-      .catch((err) => setState((s) => ({ ...s, loading: false, error: getErrorMessage(err, "Chưa tải được thẻ.") })));
+      .catch((err) => setState((s) => ({ ...s, loading: false, error: kidErrorMessage(err, "Chưa tải được thẻ.") })));
   }, []);
   useEffect(load, [load]);
 
@@ -87,7 +87,7 @@ export default function KidReview({ grade, onStar }) {
         setState((s) => ({ ...s, dueTotal: data.due_left }));
         if (!data.correct) setValue("");
       })
-      .catch((err) => setFeedback({ error: getErrorMessage(err, "Chưa gửi được, em thử lại nhé.") }))
+      .catch((err) => setFeedback({ error: kidErrorMessage(err, "Chưa gửi được, em thử lại nhé.") }))
       .finally(() => setBusy(false));
   };
 
@@ -255,7 +255,7 @@ function Decks({ onAdded }) {
         refresh();
         onAdded?.();
       })
-      .catch((err) => setMessage(getErrorMessage(err, "Chưa thêm được, em thử lại nhé.")))
+      .catch((err) => setMessage(kidErrorMessage(err, "Chưa thêm được, em thử lại nhé.")))
       .finally(() => setAdding(""));
   };
 

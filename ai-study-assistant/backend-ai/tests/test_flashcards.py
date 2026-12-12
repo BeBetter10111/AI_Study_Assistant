@@ -51,7 +51,11 @@ def test_decks_are_valid_and_follow_the_grade():
         ws.classify(*ws.parse_sum(f)) == "sub_borrow_20" for f in fc.DECKS["sub_borrow_20"].fronts)
     assert all(ws.classify(*ws.parse_sum(f)) == "add_carry_20" for f in fc.DECKS["add_carry_20"].fronts)
     grade1 = {d.code for d in fc.decks_for_grade(1)}
-    assert grade1 == {"add_10", "sub_10"}
+    assert grade1 == {"add_10", "sub_10", "add_100", "sub_100"}
+    for op in ("add", "sub"):   # lớp 1 within 100: no carrying, no borrowing
+        assert {ws.classify(*ws.parse_sum(f)) for f in fc.DECKS[f"{op}_100"].fronts} <= {
+            f"{op}_10", f"{op}_{'nocarry' if op == 'add' else 'noborrow'}_20",
+            f"{op}_{'nocarry' if op == 'add' else 'noborrow'}_100"}
     assert {"mul_2", "mul_5", "div_2", "div_5"} <= {d.code for d in fc.decks_for_grade(2)}
     assert "mul_7" not in {d.code for d in fc.decks_for_grade(2)}
     assert len(fc.decks_for_grade(3)) == len(fc.DECKS)
@@ -140,7 +144,7 @@ async def test_review_flow_wrong_then_right(app_client):
 async def test_decks_add_once_and_spread(app_client):
     headers, uid = await _register(app_client, "kid3", grade=1)
     decks = (await app_client.get("/api/kids/cards/decks", headers=headers)).json()
-    assert {d["code"] for d in decks} == {"add_10", "sub_10"} and all(d["added"] == 0 for d in decks)
+    assert {d["code"] for d in decks} == {"add_10", "sub_10", "add_100", "sub_100"} and all(d["added"] == 0 for d in decks)
 
     assert (await app_client.post("/api/kids/cards/decks/mul_7", headers=headers)).status_code == 404
 

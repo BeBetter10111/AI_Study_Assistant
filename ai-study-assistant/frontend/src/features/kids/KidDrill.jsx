@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
-import { finishDrill, getErrorMessage, listDrillDecks, startDrill } from "../../services/api";
+import { finishDrill, kidErrorMessage, listDrillDecks, startDrill } from "../../services/api";
 import { KidMascot } from "./KidScenery";
 import ListenButton from "./ListenButton";
 
@@ -24,7 +24,7 @@ export default function KidDrill({ onStar }) {
   const loadDecks = useCallback(() => {
     listDrillDecks()
       .then(({ data }) => setDecks(data))
-      .catch((err) => setError(getErrorMessage(err, "Chưa tải được bảng tính.")));
+      .catch((err) => setError(kidErrorMessage(err, "Chưa tải được bảng tính.")));
   }, []);
   useEffect(loadDecks, [loadDecks]);
 
@@ -33,7 +33,7 @@ export default function KidDrill({ onStar }) {
     setResult(null);
     startDrill(code)
       .then(({ data }) => setRound(data))
-      .catch((err) => setError(getErrorMessage(err, "Chưa bắt đầu được, em thử lại nhé.")));
+      .catch((err) => setError(kidErrorMessage(err, "Chưa bắt đầu được, em thử lại nhé.")));
   };
 
   const finish = (answers) => {
@@ -47,7 +47,7 @@ export default function KidDrill({ onStar }) {
         }
         loadDecks();
       })
-      .catch((err) => setError(getErrorMessage(err, "Chưa lưu được kết quả.")))
+      .catch((err) => setError(kidErrorMessage(err, "Chưa lưu được kết quả.")))
       .finally(() => setRound(null));
   };
 

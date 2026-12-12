@@ -1,6 +1,8 @@
 """Tiếng Việt practice for school learners: học vần (``phonics``, lớp 1, app/kids/phonics.py), chính tả (``spelling``, app/kids/spelling.py) and luyện từ và câu
 (``words``, app/kids/grammar.py), both run by app/kids/tv_practice.py, and đọc hiểu (``reading``,
-app/kids/reading.py): a passage with its questions, marked and stored the same way.
+app/kids/reading.py): a passage with its questions, marked and stored the same way. Toán lớp 1 by choosing
+(``math``: đếm, so sánh, tách / gộp số, hình, xem giờ… app/kids/math1.py) runs on the same engine, so it is served
+here too.
 
 ``GET  /api/kids/reading/passages`` the passages up to the learner's grade, with the last result of each;
 ``POST /api/kids/reading/start``    one passage (the one asked for, or the next one to read) with its questions;
@@ -24,15 +26,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
-from app.kids import grade_of, grammar, phonics, reading, spelling
+from app.kids import grade_of, grammar, math1, phonics, reading, spelling
 from app.kids import tv_practice as tv
 from app.models.models import SkillAttempt, User
 
 router = APIRouter()
 
-BANKS = {"phonics": phonics.BANK, "spelling": spelling.BANK, "words": grammar.BANK, "reading": reading.BANK}
-BankName = Literal["phonics", "spelling", "words"]            # topic-based sessions
-AnyBank = Literal["phonics", "spelling", "words", "reading"]
+BANKS = {"math": math1.BANK, "phonics": phonics.BANK, "spelling": spelling.BANK, "words": grammar.BANK, "reading": reading.BANK}
+BankName = Literal["math", "phonics", "spelling", "words"]            # topic-based sessions
+AnyBank = Literal["math", "phonics", "spelling", "words", "reading"]
 HISTORY_DAYS = 60
 HISTORY_ROWS = 600
 

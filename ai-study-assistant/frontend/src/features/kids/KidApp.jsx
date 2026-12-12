@@ -9,7 +9,7 @@ import KidScenery, { KidMascot } from "./KidScenery";
 import ListenButton from "./ListenButton";
 import { speakVietnamese } from "./speech";
 import { BADGES } from "./stars";
-import { getErrorMessage, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
+import { kidErrorMessage, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
 import "./kids.css";
 
 // Primary-school learners (profile grade 1–5) get this screen instead of the full app: four big picture buttons,
@@ -37,11 +37,12 @@ const SUBJECT_EMOJI = {
 
 // Lớp 1 (most cannot read yet in the first term) gets fewer, bigger tiles without the small print, in the order of
 // what the year is about: học vần first, then chính tả and đọc, then sums. Each tile says its name when tapped, and
-// every exercise behind them reads its questions aloud (`readAloud`). "Làm bài tập" and "Sách của em" need typing
-// or reading, so they are left out; the stars stay one tap away in the top bar.
-const GRADE1_VIEWS = ["phonics", "spelling", "reading", "drill", "review", "ask"];
+// every exercise behind them reads its questions aloud (`readAloud`). "Hỏi bài", "Làm bài tập" and "Sách của em"
+// need typing or reading, so they are left out; the stars stay one tap away in the top bar.
+const GRADE1_VIEWS = ["phonics", "math", "spelling", "reading", "drill", "review"];
 
 const TILES = [
+  { view: "math", emoji: "🔢", title: "Toán", sub: "Đếm, so sánh, hình, xem giờ", tone: "green", maxGrade: 1 },
   { view: "phonics", emoji: "🔡", title: "Học vần", sub: "Âm, vần, dấu thanh, ghép tiếng", tone: "pink", maxGrade: 1 },
   { view: "ask", emoji: "💬", title: "Hỏi bài", sub: "Hỏi điều em muốn biết", tone: "blue" },
   { view: "homework", emoji: "✏️", title: "Làm bài tập", sub: "Mình gợi ý từng bước", tone: "orange" },
@@ -74,12 +75,13 @@ const TITLES = {
   review: "Thẻ ghi nhớ",
   drill: "Nhẩm nhanh",
   phonics: "Học vần",
+  math: "Toán",
   spelling: "Chính tả",
   words: "Luyện từ và câu",
   reading: "Đọc hiểu",
   writing: "Viết đoạn văn",
 };
-const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "phonics", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
+const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "math", "phonics", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
 
 const firstName = (profile) => {
   const full = (profile?.full_name || "").trim();
@@ -236,7 +238,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
         {!timeUp && view === "stars" && <StarsPage stars={stars} onHomework={() => open("homework")} />}
         {!timeUp && view === "review" && <KidReview grade={grade} onStar={earnStar} />}
         {!timeUp && view === "drill" && <KidDrill onStar={earnStar} />}
-        {!timeUp && (view === "phonics" || view === "spelling" || view === "words") && (
+        {!timeUp && ["math", "phonics", "spelling", "words"].includes(view) && (
           <KidTvPractice key={view} bank={view} onStar={earnStar} readAloud={firstGrade} />
         )}
         {!timeUp && view === "reading" && <KidReading onStar={earnStar} />}
@@ -395,7 +397,7 @@ function ParentGate({ onClose, onUnlocked, onSwitchChild }) {
       onUnlocked(res.data.access_token);
     } catch (err) {
       setPassword("");
-      setError(getErrorMessage(err, "Mật khẩu của bố mẹ chưa đúng."));
+      setError(kidErrorMessage(err, "Mật khẩu của bố mẹ chưa đúng."));
     } finally {
       setBusy(false);
     }

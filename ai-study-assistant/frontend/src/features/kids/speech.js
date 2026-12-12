@@ -3,9 +3,13 @@ import { useEffect } from "react";
 // Reading aloud for the kids screens (KidChat, KidReading, Học vần, Chính tả, lớp 1 home…) with the browser's speech
 // engine.
 
-// Text for the speech engine: no emoji, no Markdown symbols.
+// Text for the speech engine: no emoji, no Markdown symbols, signs said as words.
+// Signs between spaces ("7 > 5", "3 + 4 = 7") are read as words: the engine skips or misreads them.
+const SIGN_WORDS = { ">": "lớn hơn", "<": "bé hơn", "=": "bằng", "+": "cộng", "−": "trừ", "×": "nhân" };
+
 export const speakable = (text) =>
   (text || "")
+    .replace(/ ([><=+−×]) /g, (_, sign) => ` ${SIGN_WORDS[sign]} `)
     .replace(/\p{Extended_Pictographic}|‍|️/gu, "")
     .replace(/[*#`_>|]/g, "")
     .replace(/\s+/g, " ")

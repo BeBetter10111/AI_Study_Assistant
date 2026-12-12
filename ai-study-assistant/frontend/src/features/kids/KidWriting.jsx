@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { celebrate } from "../practice/celebrate";
-import { checkWriting, finishWriting, getErrorMessage, listWritingPrompts } from "../../services/api";
+import { checkWriting, finishWriting, kidErrorMessage, listWritingPrompts } from "../../services/api";
 import { KidMascot } from "./KidScenery";
 import ListenButton from "./ListenButton";
 
@@ -39,7 +39,7 @@ export default function KidWriting({ onStar }) {
   const load = useCallback(() => {
     listWritingPrompts()
       .then(({ data }) => setPrompts(data))
-      .catch((err) => setError(getErrorMessage(err, "Chưa tải được đề bài.")));
+      .catch((err) => setError(kidErrorMessage(err, "Chưa tải được đề bài.")));
   }, []);
   useEffect(load, [load]);
 
@@ -138,7 +138,7 @@ function Writer({ prompt, onDone, onQuit }) {
         setFixed(feedback && feedback.checks.length && data.checks.length ? issuesOf(feedback) - issuesOf(data) : 0);
         setFeedback({ ...data, text });
       })
-      .catch((err) => setError(getErrorMessage(err, "Cô chưa đọc được bài, em thử lại nhé.")))
+      .catch((err) => setError(kidErrorMessage(err, "Cô chưa đọc được bài, em thử lại nhé.")))
       .finally(() => setBusy(""));
   };
 
@@ -148,7 +148,7 @@ function Writer({ prompt, onDone, onQuit }) {
     finishWriting(prompt.id, text)
       .then(({ data }) => onDone(data, text))
       .catch((err) => {
-        setError(getErrorMessage(err, "Chưa nộp được bài, em thử lại nhé."));
+        setError(kidErrorMessage(err, "Chưa nộp được bài, em thử lại nhé."));
         setBusy("");
       });
   };

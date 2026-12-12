@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { celebrate } from "../practice/celebrate";
-import { finishTvPractice, getErrorMessage, listReadingPassages, startReading } from "../../services/api";
+import { finishTvPractice, kidErrorMessage, listReadingPassages, startReading } from "../../services/api";
 import { KidMascot } from "./KidScenery";
 import ListenButton from "./ListenButton";
 
@@ -123,7 +123,7 @@ export default function KidReading({ onStar }) {
   const load = useCallback(() => {
     listReadingPassages()
       .then(({ data }) => setPassages(data))
-      .catch((err) => setError(getErrorMessage(err, "Chưa tải được bài đọc.")));
+      .catch((err) => setError(kidErrorMessage(err, "Chưa tải được bài đọc.")));
   }, []);
   useEffect(load, [load]);
 
@@ -132,7 +132,7 @@ export default function KidReading({ onStar }) {
     setResult(null);
     startReading(passage)
       .then(({ data }) => setReading(data))
-      .catch((err) => setError(getErrorMessage(err, "Chưa mở được bài đọc, em thử lại nhé.")));
+      .catch((err) => setError(kidErrorMessage(err, "Chưa mở được bài đọc, em thử lại nhé.")));
   };
 
   const finish = (answers) => {
@@ -146,7 +146,7 @@ export default function KidReading({ onStar }) {
         }
         load();
       })
-      .catch((err) => setError(getErrorMessage(err, "Chưa lưu được kết quả.")))
+      .catch((err) => setError(kidErrorMessage(err, "Chưa lưu được kết quả.")))
       .finally(() => setReading(null));
   };
 

@@ -73,7 +73,16 @@ services:
     container_name: asa_backend
     # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
     init: true
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    # Development: set UVICORN_RELOAD=1 in .env and the API restarts by itself when a file under app/ changes (the
+    # code is mounted from ./backend-ai). Off by default, so a server deployed with this file never runs the reloader.
+    # Only app/ is watched: polling the whole mount (.venv, models, caches) would keep a CPU core busy, and a folder
+    # there that cannot be read stops the watcher. Uvicorn always watches its working directory too, so with the
+    # reloader it runs from /app/app (and imports from /app through --app-dir).
+    command: >-
+      sh -c 'if [ -n "$${UVICORN_RELOAD:-}" ];
+      then cd /app/app && exec uvicorn app.main:app --app-dir /app --host 0.0.0.0 --port 8000
+      --reload --reload-dir /app/app;
+      else exec uvicorn app.main:app --host 0.0.0.0 --port 8000; fi'
     env_file: .env
     environment:
       WATCHFILES_FORCE_POLLING: "true"

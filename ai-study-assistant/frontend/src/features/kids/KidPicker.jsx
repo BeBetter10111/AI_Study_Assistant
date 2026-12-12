@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { childLogin, getDeviceProfiles, getErrorMessage, getFamilyDevice, setFamilyDevice } from "../../services/api";
+import { childLogin, getDeviceProfiles, kidErrorMessage, getFamilyDevice, setFamilyDevice } from "../../services/api";
 import KidScenery from "./KidScenery";
 import "./kids.css";
 
@@ -46,7 +46,7 @@ export default function KidPicker({ onChildSignedIn, onAdultLogin }) {
       onChildSignedIn(`child:${picked.id}`, res.data.access_token);
     } catch (err) {
       setPin("");
-      setError(getErrorMessage(err, "Mã PIN chưa đúng rồi. Bé thử lại nhé!"));
+      setError(kidErrorMessage(err, "Mã PIN chưa đúng rồi. Bé thử lại nhé!"));
     } finally {
       setBusy(false);
     }

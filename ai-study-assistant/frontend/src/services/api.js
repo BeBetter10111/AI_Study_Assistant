@@ -78,6 +78,15 @@ export const getErrorMessage = (err, fallback) => {
   return formatDetail(err?.response?.data?.detail) || fallback;
 };
 
+// For the kids screens: a child cannot use "Input should be ..." or "Cannot reach the server at ...". The server's
+// message is shown only when it is written for them (in Vietnamese, e.g. the daily time limit); otherwise `fallback`.
+const VIETNAMESE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+export const kidErrorMessage = (err, fallback) => {
+  if (err && !err.response && err.request) return "Chưa kết nối được. Em nhờ bố mẹ kiểm tra mạng nhé! 📶";
+  const detail = formatDetail(err?.response?.data?.detail);
+  return detail && VIETNAMESE.test(detail) ? detail : fallback;
+};
+
 export const registerUser = (data) =>
   api.post("/auth/register", data);
 

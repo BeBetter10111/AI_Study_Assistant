@@ -2359,3 +2359,21 @@
   position: static;
   flex: none;
 }
+
+/* --- Pictures in an item (KidFigure): shapes and clock faces ------------------------------------------------------ */
+.kid-figure {
+  display: block;
+  width: 150px;
+  height: 150px;
+  margin: 0 auto;
+}
+.kid-figure--clock {
+  width: 190px;
+  height: 190px;
+}
+.kid-drill-chip .kid-figure {
+  display: inline-block;
+  width: 36px;
+  height: 36px;
+  vertical-align: middle;
+}

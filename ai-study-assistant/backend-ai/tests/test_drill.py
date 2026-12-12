@@ -74,7 +74,7 @@ async def _register(client, name, grade):
 async def test_decks_follow_the_grade_and_adults_are_refused(app_client):
     headers, _ = await _register(app_client, "kiddr1", 1)
     codes = {d["code"] for d in (await app_client.get("/api/kids/drill/decks", headers=headers)).json()}
-    assert codes == {"add_10", "sub_10"}
+    assert codes == {"add_10", "sub_10", "add_100", "sub_100"}
     assert (await app_client.post("/api/kids/drill/mul_7/start", headers=headers)).status_code == 404
 
     res = await app_client.post("/api/auth/register",
