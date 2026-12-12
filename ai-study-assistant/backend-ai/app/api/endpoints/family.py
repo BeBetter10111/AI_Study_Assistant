@@ -482,15 +482,20 @@ async def child_login(request: Request, payload: ChildLogin, db: AsyncSession = 
     child = await family.owned_child(db, parent, payload.child_id)
     if child is None or not child.pin_hash:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Child not found.")
+    await check_pin(db, child, payload.pin)
+    return {"access_token": _create_access_token(str(child.id)), "token_type": "bearer"}
+
+
+async def check_pin(db: AsyncSession, child: User, pin: str) -> None:
+    """Check a child's PIN; too many wrong PINs in a row lock the profile for a while (423). Shared with the
+    class sign-in of school pupils (app/api/endpoints/school.py)."""
     now = datetime.now(timezone.utc)
     locked = family._aware(child.pin_locked_until)
     if locked is not None and locked > now:
         minutes = max(1, int((locked - now).total_seconds() // 60) + 1)
         raise HTTPException(status_code=status.HTTP_423_LOCKED,
                             detail=f"Nhập sai nhiều lần quá. Bé đợi {minutes} phút rồi thử lại, hoặc nhờ bố mẹ nhé.")
-    ok = bool(_PIN_RE.match(payload.pin or "")) and await run_in_threadpool(
-        pwd_context.verify, payload.pin, child.pin_hash
-    )
+    ok = bool(_PIN_RE.match(pin or "")) and await run_in_threadpool(pwd_context.verify, pin, child.pin_hash)
     if not ok:
         child.pin_failed = (child.pin_failed or 0) + 1
         left = settings.kid_pin_max_failures - child.pin_failed
@@ -504,7 +509,6 @@ async def child_login(request: Request, payload: ChildLogin, db: AsyncSession = 
     child.pin_failed = 0
     child.pin_locked_until = None
     await db.commit()
-    return {"access_token": _create_access_token(str(child.id)), "token_type": "bearer"}
 
 
 # --- Child: time on screen, back to the parent ---------------------------------------------------------------------

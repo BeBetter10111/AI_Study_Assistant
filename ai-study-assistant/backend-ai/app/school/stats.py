@@ -1,0 +1,106 @@
+"""Class statistics of a practice test (pure functions over attempts; the API loads the rows).
+
+Each pupil may take a practice test several times. The class picture uses each pupil's FIRST attempt (what they
+knew), and the table also shows their best score (how far practice took them).
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from app.school.curriculum import LEVELS, OUTCOMES
+
+BANDS = (("duoi_5", "Dưới 5", 0.0, 5.0), ("5_7", "5 – dưới 7", 5.0, 7.0), ("7_9", "7 – dưới 9", 7.0, 9.0),
+         ("9_10", "9 – 10", 9.0, 10.01))
+
+
+def _pct(right: float, total: float) -> Optional[float]:
+    return round(100 * right / total, 1) if total else None
+
+
+def per_student(attempts: Sequence[Mapping[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """{student id: {"first", "best", "count", "first_attempt"}} from attempts (any order)."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for a in sorted(attempts, key=lambda a: a["submitted_at"]):
+        s = out.setdefault(a["student_id"], {"first": a["score"], "best": a["score"], "count": 0,
+                                             "first_attempt": a, "last_at": a["submitted_at"]})
+        s["best"] = max(s["best"], a["score"])
+        s["count"] += 1
+        s["last_at"] = a["submitted_at"]
+    return out
+
+
+def exam_stats(items: Sequence[Mapping[str, Any]], roster: Sequence[Mapping[str, Any]],
+               attempts: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Summary, score bands, success per question / level / topic (first attempts), and one line per pupil."""
+    students = per_student(attempts)
+    firsts = [s["first_attempt"] for s in students.values()]
+    scores = [a["score"] for a in firsts]
+    bands = [{"code": code, "label": label,
+              "count": sum(1 for x in scores if lo <= x < hi)} for code, label, lo, hi in BANDS]
+    q_right: Dict[int, float] = {}
+    q_seen: Dict[int, int] = {}
+    level_earned = {lv: 0.0 for lv in LEVELS}
+    level_max = {lv: 0.0 for lv in LEVELS}
+    topic_earned: Dict[str, float] = {}
+    topic_max: Dict[str, float] = {}
+    for a in firsts:
+        for p in a["per_item"]:
+            no = p["no"]
+            q_seen[no] = q_seen.get(no, 0) + 1
+            q_right[no] = q_right.get(no, 0) + (p["earned"] / p["points"] if p["points"] else 0)
+            level_earned[p["level"]] += p["earned"]
+            level_max[p["level"]] += p["points"]
+            o = OUTCOMES.get(p["outcome"])
+            topic = o.topic if o else p["outcome"]
+            topic_earned[topic] = topic_earned.get(topic, 0) + p["earned"]
+            topic_max[topic] = topic_max.get(topic, 0) + p["points"]
+    questions = []
+    for it in items:
+        no = it["no"]
+        questions.append({"no": no, "level": it["level"], "outcome": it["outcome"], "type": it["type"],
+                          "question": it.get("question", ""), "success": _pct(q_right.get(no, 0), q_seen.get(no, 0)),
+                          "answered": q_seen.get(no, 0)})
+    names = {r["id"]: r for r in roster}
+    pupils = []
+    for r in roster:
+        s = students.get(r["id"])
+        pupils.append({"id": r["id"], "name": r["name"], "avatar": r.get("avatar"),
+                       "first": s["first"] if s else None, "best": s["best"] if s else None,
+                       "attempts": s["count"] if s else 0,
+                       "last_at": s["last_at"].isoformat() if s and hasattr(s["last_at"], "isoformat") else None})
+    pupils.sort(key=lambda p: (p["first"] is None, -(p["first"] or 0), p["name"]))
+    return {
+        "summary": {
+            "class_size": len(roster), "done": sum(1 for sid in students if sid in names),
+            "average": round(sum(scores) / len(scores), 2) if scores else None,
+            "highest": max(scores) if scores else None, "lowest": min(scores) if scores else None,
+            "average_best": round(sum(s["best"] for s in students.values()) / len(students), 2) if students else None,
+        },
+        "bands": bands,
+        "levels": [{"level": lv, "success": _pct(level_earned[lv], level_max[lv])} for lv in LEVELS
+                   if level_max[lv]],
+        "topics": [{"topic": t, "success": _pct(topic_earned[t], topic_max[t])} for t in topic_max],
+        "questions": questions,
+        "pupils": pupils,
+    }
+
+
+def class_table(exams: Sequence[Mapping[str, Any]], roster: Sequence[Mapping[str, Any]],
+                attempts: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Scores of every pupil on every test (first / best), with each pupil's average of first scores."""
+    by_exam: Dict[str, List[Mapping[str, Any]]] = {}
+    for a in attempts:
+        by_exam.setdefault(a["exam_id"], []).append(a)
+    per_exam = {e["id"]: per_student(by_exam.get(e["id"], [])) for e in exams}
+    rows = []
+    for r in roster:
+        cells = []
+        firsts = []
+        for e in exams:
+            s = per_exam[e["id"]].get(r["id"])
+            cells.append({"exam_id": e["id"], "first": s["first"] if s else None, "best": s["best"] if s else None})
+            if s:
+                firsts.append(s["first"])
+        rows.append({"id": r["id"], "name": r["name"], "avatar": r.get("avatar"), "cells": cells,
+                     "average": round(sum(firsts) / len(firsts), 2) if firsts else None})
+    return {"exams": [{"id": e["id"], "title": e["title"]} for e in exams], "rows": rows}

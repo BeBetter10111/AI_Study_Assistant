@@ -2479,3 +2479,237 @@
     font-size: 2.6rem;
   }
 }
+
+/* --- School class: sign-in with the class code, class practice tests (KidClassExam) ------------------------------ */
+.kid-class-code {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.kid-class-input {
+  width: min(320px, 90%);
+  padding: 14px 18px;
+  border: var(--k-outline);
+  border-radius: var(--k-radius);
+  background: var(--k-surface);
+  color: var(--k-ink);
+  font: inherit;
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.kid-ce {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(760px, 100%);
+  margin: 0 auto;
+}
+.kid-ce-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-weight: 800;
+  color: var(--k-ink);
+}
+.kid-ce-title {
+  font-size: 1.15rem;
+}
+.kid-ce-progress {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--k-yellow-bg);
+}
+.kid-ce-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kid-ce-dot {
+  width: 36px;
+  height: 36px;
+  border: var(--k-outline);
+  border-radius: 50%;
+  background: var(--k-surface);
+  color: var(--k-ink);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.kid-ce-dot.is-done {
+  background: var(--k-green-bg);
+}
+.kid-ce-dot.is-current {
+  background: var(--k-primary);
+  color: #fff;
+}
+.kid-ce-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+}
+.kid-ce-q {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.kid-ce-no {
+  font-weight: 800;
+  font-size: 1.2rem;
+  color: var(--k-ink);
+}
+.kid-ce-points {
+  color: var(--k-muted);
+}
+.kid-ce-text {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--k-text);
+}
+.kid-ce-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.kid-ce-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: var(--k-outline);
+  border-radius: var(--k-radius);
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow);
+  color: var(--k-ink);
+  font: inherit;
+  font-size: 1.35rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.kid-ce-option.is-picked {
+  background: var(--k-blue-bg);
+  outline: 4px solid var(--k-blue);
+}
+.kid-ce-letter {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--k-yellow-bg);
+  font-weight: 800;
+}
+.kid-ce-tf {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kid-ce-tf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--k-bg);
+}
+.kid-ce-tf-text {
+  flex: 1;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+.kid-ce-tf-btn {
+  width: 56px;
+  height: 56px;
+  border: var(--k-outline);
+  border-radius: 14px;
+  background: var(--k-surface);
+  font: inherit;
+  font-size: 1.5rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.kid-ce-tf-btn.is-true.is-picked {
+  background: var(--k-green);
+  color: #fff;
+}
+.kid-ce-tf-btn.is-false.is-picked {
+  background: var(--k-pink);
+  color: #fff;
+}
+.kid-ce-number {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.kid-ce-number-box {
+  min-width: 140px;
+  padding: 10px 20px;
+  border: var(--k-outline);
+  border-radius: var(--k-radius);
+  background: var(--k-yellow-bg);
+  font-size: 2.4rem;
+  font-weight: 800;
+  text-align: center;
+  color: var(--k-ink);
+}
+.kid-ce-passage {
+  padding: 14px 18px;
+  border-radius: var(--k-radius);
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow);
+  font-size: 1.2rem;
+  line-height: 1.6;
+}
+.kid-ce-passage p {
+  margin: 8px 0 0;
+}
+.kid-ce-small {
+  padding: 4px 10px;
+  font-size: 0.95rem;
+}
+.kid-ce-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.kid-ce-result {
+  text-align: center;
+}
+.kid-ce-result small {
+  font-size: 0.45em;
+  color: var(--k-muted);
+}
+.kid-ce-review {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kid-ce-review li {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--k-surface);
+  box-shadow: var(--k-shadow);
+  font-size: 1.1rem;
+}
+.kid-ce-review li.is-wrong {
+  background: var(--k-pink-bg);
+}
+.kid-ce-key {
+  margin-top: 4px;
+  font-weight: 800;
+  color: var(--k-green);
+}

@@ -54,6 +54,11 @@ class User(Base):
     avatar          = Column(String(16), nullable=True)
     daily_limit_min = Column(SmallInteger, nullable=True)       # NULL / 0 = no daily limit
     kid_stars       = Column(Integer, nullable=False, default=0)  # exercises solved correctly in the kids screen
+    # A pupil account an admin created in a primary-school class (app/school). NULL = not a class pupil.
+    school_class_id = Column(UUID(as_uuid=True),
+                             ForeignKey("school_classes.id", ondelete="SET NULL", use_alter=True,
+                                        name="users_school_class_id_fkey"),
+                             nullable=True, index=True)
 
     documents = relationship("Document", back_populates="owner")
     quiz_attempts = relationship("QuizAttempt", back_populates="user")
@@ -544,3 +549,62 @@ class DrillRun(Base):
     correct    = Column(Integer, nullable=False)
     answered   = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class SchoolClass(Base):
+    """A primary-school class (app/school): one teacher (unique), at most ``school_class_max_students`` pupils."""
+
+    __tablename__ = "school_classes"
+
+    id          = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name        = Column(String(60), nullable=False)
+    grade       = Column(SmallInteger, nullable=False)
+    school_year = Column(String(16), nullable=False, default="")
+    join_code   = Column(String(8), nullable=False, unique=True)
+    teacher_id  = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, unique=True)
+    created_at  = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class ClassExam(Base):
+    """A practice test of a class: blueprint (matrix + specification) first, then the paper (app/school)."""
+
+    __tablename__ = "class_exams"
+    __table_args__ = (Index("idx_class_exams_class", "class_id", "created_at"),)
+
+    id                = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    class_id          = Column(UUID(as_uuid=True), ForeignKey("school_classes.id", ondelete="CASCADE"), nullable=False)
+    teacher_id        = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    title             = Column(String(200), nullable=False, default="")
+    subject           = Column(String(16), nullable=False)
+    term              = Column(String(16), nullable=False)
+    origin            = Column(String(8), nullable=False, default="ai")      # ai | manual
+    # draft | blueprint_pending | blueprint_ready | blueprint_approved | generating | paper_ready | published
+    # | closed | failed
+    status            = Column(String(24), nullable=False, default="draft")
+    settings_json     = Column(Text, nullable=False, default="{}")
+    blueprint_json    = Column(Text, nullable=True)
+    blueprint_tries   = Column(SmallInteger, nullable=False, default=0)
+    reject_notes_json = Column(Text, nullable=False, default="[]")
+    paper_json        = Column(Text, nullable=True)
+    check_json        = Column(Text, nullable=True)
+    job_error         = Column(Text, nullable=True)
+    duration_min      = Column(SmallInteger, nullable=True)
+    due_at            = Column(DateTime(timezone=True), nullable=True)
+    created_at        = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    published_at      = Column(DateTime(timezone=True), nullable=True)
+
+
+class ClassExamAttempt(Base):
+    """One submitted attempt of a pupil at a class practice test, graded on the server (score 0..10)."""
+
+    __tablename__ = "class_exam_attempts"
+    __table_args__ = (Index("idx_class_exam_attempts_exam", "exam_id", "student_id"),)
+
+    id            = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exam_id       = Column(UUID(as_uuid=True), ForeignKey("class_exams.id", ondelete="CASCADE"), nullable=False)
+    student_id    = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    answers_json  = Column(Text, nullable=False, default="{}")
+    score         = Column(Float, nullable=False, default=0.0)
+    per_item_json = Column(Text, nullable=False, default="[]")
+    started_at    = Column(DateTime(timezone=True), nullable=True)
+    submitted_at  = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

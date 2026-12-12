@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
 import KidDrill from "./KidDrill";
+import KidClassExam from "./KidClassExam";
 import KidEnglish from "./KidEnglish";
 import KidReading from "./KidReading";
 import KidWriting from "./KidWriting";
@@ -42,6 +43,8 @@ const SUBJECT_EMOJI = {
 // need typing or reading, so they are left out; the stars stay one tap away in the top bar.
 const GRADE1_VIEWS = ["phonics", "math", "english", "spelling", "reading", "drill", "review"];
 
+const EXAM_TILE = { view: "exams", emoji: "📝", title: "Bài kiểm tra", sub: "Bài thầy cô giao cho lớp", tone: "yellow" };
+
 const TILES = [
   { view: "math", emoji: "🔢", title: "Toán", sub: "Đếm, so sánh, hình, xem giờ", tone: "green", maxGrade: 1 },
   { view: "english", emoji: "🌍", title: "Tiếng Anh", sub: "Nghe từ, nhìn hình, nhớ nghĩa", tone: "orange" },
@@ -58,10 +61,13 @@ const TILES = [
   { view: "writing", emoji: "✍️", title: "Viết đoạn văn", sub: "Tiếng Việt: em tự viết, cô nhận xét", tone: "purple", minGrade: 2 },
 ];
 
-const tilesFor = (grade) =>
-  grade === 1
+// A pupil of a school class (signed in with the class code) also sees the tests the teacher published, first.
+const tilesFor = (grade, inClass = false) => [
+  ...(inClass ? [EXAM_TILE] : []),
+  ...(grade === 1
     ? GRADE1_VIEWS.map((v) => TILES.find((t) => t.view === v))
-    : TILES.filter((t) => (!t.minGrade || grade >= t.minGrade) && (!t.maxGrade || grade <= t.maxGrade));
+    : TILES.filter((t) => (!t.minGrade || grade >= t.minGrade) && (!t.maxGrade || grade <= t.maxGrade))),
+];
 
 const HOME_ASK = "Hôm nay em muốn làm gì nào? ✨";
 const HOME_ASK_GRADE1 = "Hôm nay em muốn học gì nào? Em chạm vào một ô nhé! ✨";
@@ -83,8 +89,9 @@ const TITLES = {
   words: "Luyện từ và câu",
   reading: "Đọc hiểu",
   writing: "Viết đoạn văn",
+  exams: "Bài kiểm tra",
 };
-const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "english", "math", "phonics", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
+const DIRECT_VIEWS = new Set(["exams", "stars", "books", "review", "drill", "english", "math", "phonics", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
 
 const firstName = (profile) => {
   const full = (profile?.full_name || "").trim();
@@ -202,7 +209,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
               {firstGrade && <ListenButton text={HOME_ASK_GRADE1} label="Nghe" />}
             </div>
             <div className={`kid-tiles${firstGrade ? " kid-tiles--big" : ""}`}>
-              {tilesFor(grade).map((t, i, list) => (
+              {tilesFor(grade, Boolean(profile.school_class_id)).map((t, i, list) => (
                 <button
                   key={t.view}
                   type="button"
@@ -245,6 +252,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
           <KidTvPractice key={view} bank={view} onStar={earnStar} readAloud={firstGrade} />
         )}
         {!timeUp && view === "english" && <KidEnglish onStar={earnStar} readAloud={firstGrade} />}
+        {!timeUp && view === "exams" && <KidClassExam onStar={earnStar} readAloud={firstGrade} />}
         {!timeUp && view === "reading" && <KidReading onStar={earnStar} />}
         {!timeUp && view === "writing" && <KidWriting onStar={earnStar} />}
       </div>
@@ -263,6 +271,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
           <GrownUpGate
             onClose={() => setGrownUp(false)}
             onLogout={onLogout}
+            allowFullApp={!profile.school_class_id}
             onOpenFullApp={() => {
               setGrownUp(false);
               onOpenFullApp();
@@ -466,7 +475,7 @@ function VoiceHelp() {
 }
 
 // Grown-ups only: a sum a young child cannot do yet, then log out or open the full app (profile, grade, settings).
-function GrownUpGate({ onClose, onLogout, onOpenFullApp }) {
+function GrownUpGate({ onClose, onLogout, onOpenFullApp, allowFullApp = true }) {
   const [sum] = useState(() => ({ a: 12 + Math.floor(Math.random() * 8), b: 6 + Math.floor(Math.random() * 4) }));
   const [value, setValue] = useState("");
   const [passed, setPassed] = useState(false);
@@ -521,9 +530,11 @@ function GrownUpGate({ onClose, onLogout, onOpenFullApp }) {
           </form>
         ) : (
           <div className="kid-gate-menu">
-            <button type="button" className="kid-btn kid-btn--big" onClick={onOpenFullApp}>
-              ⚙️ Mở giao diện đầy đủ (đổi lớp, cài đặt)
-            </button>
+            {allowFullApp && (
+              <button type="button" className="kid-btn kid-btn--big" onClick={onOpenFullApp}>
+                ⚙️ Mở giao diện đầy đủ (đổi lớp, cài đặt)
+              </button>
+            )}
             <button type="button" className="kid-btn kid-btn--danger" onClick={onLogout}>
               🚪 Đăng xuất
             </button>

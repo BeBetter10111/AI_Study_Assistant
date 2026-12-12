@@ -1,0 +1,347 @@
+/* Teacher and school-admin pages (TeacherPage, SchoolAdminPage). Uses the global tokens of index.css. */
+.tc-muted {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.tc-bad {
+  color: var(--danger);
+}
+.tc-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+}
+.tc-code-sm {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tc-h3 {
+  margin: 18px 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.tc-table td,
+.tc-table th {
+  vertical-align: middle;
+}
+.tc-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.tc-move {
+  width: auto;
+  height: 32px;
+}
+.tc-click {
+  cursor: pointer;
+}
+.tc-click:hover {
+  background: var(--hover);
+}
+.tc-class-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.tc-class-head p {
+  margin: 4px 0 0;
+}
+.tc-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 14px 0;
+}
+.tc-inline .field {
+  min-width: 180px;
+  margin: 0;
+}
+.tc-actions-left {
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.tc-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+}
+.tc-small {
+  height: 26px;
+  margin-left: 8px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+.tc-mix {
+  display: flex;
+  gap: 10px;
+}
+.tc-mix label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tc-mix .input {
+  width: 72px;
+}
+
+/* login cards to print for pupils */
+.tc-cards {
+  margin: 12px 0;
+}
+.tc-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+.tc-login-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  text-align: center;
+  font-size: 14px;
+}
+.tc-login-avatar {
+  font-size: 28px;
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .tc-card-grid,
+  .tc-card-grid * {
+    visibility: visible;
+  }
+  .tc-card-grid {
+    position: absolute;
+    inset: 0;
+  }
+}
+
+.tc-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.tc-roster-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+/* matrix / specification tables */
+.tc-scroll {
+  overflow-x: auto;
+}
+.tc-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.tc-grid th,
+.tc-grid td {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.tc-grid thead th,
+.tc-grid tfoot th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.tc-num {
+  text-align: center !important;
+  white-space: nowrap;
+}
+.tc-edit-grid select.input {
+  min-width: 260px;
+}
+.tc-weak td {
+  background: var(--warn-bg);
+}
+
+/* exam workspace */
+.tc-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tc-ws-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+}
+.tc-ws-head > div:nth-child(2) {
+  flex: 1;
+  min-width: 220px;
+}
+.tc-ws-head p {
+  margin: 4px 0 0;
+}
+.tc-ws-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tc-wait {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tc-decide {
+  margin-top: 14px;
+}
+details.card > summary {
+  cursor: pointer;
+}
+
+/* paper editor */
+.tc-paper {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.tc-item.has-issues {
+  border-color: var(--danger-border);
+}
+.tc-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tc-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.tc-item-row .field:first-child {
+  width: 160px;
+}
+.tc-grow {
+  flex: 1;
+  min-width: 260px;
+}
+.tc-narrow {
+  max-width: 200px;
+}
+.tc-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.tc-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tc-option .input {
+  flex: 1;
+}
+.tc-issues,
+.tc-warnings {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 13.5px;
+}
+.tc-issues {
+  color: var(--danger);
+}
+.tc-warnings {
+  color: var(--warn);
+}
+.tc-guide {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 13.5px;
+}
+.tc-passage p {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+}
+.tc-sticky {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0;
+  background: var(--bg);
+}
+
+/* statistics */
+.tc-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tc-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+.tc-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.tc-kpi span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.tc-kpi b {
+  font-size: 22px;
+}
+.tc-two {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+.tc-two .card + .card {
+  margin-top: 0;
+}
+.tc-bar-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) 2fr auto;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  font-size: 13.5px;
+}
+td .tc-bar-row {
+  grid-template-columns: 1fr auto;
+  margin: 0;
+}
+.tc-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.tc-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}

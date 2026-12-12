@@ -347,3 +347,56 @@ const DEVICE_KEY = "family_device";
 export const getFamilyDevice = () => localStorage.getItem(DEVICE_KEY);
 export const setFamilyDevice = (token) =>
   token ? localStorage.setItem(DEVICE_KEY, token) : localStorage.removeItem(DEVICE_KEY);
+
+// Primary school (app/school): admin manages teachers, classes and pupils; teachers make practice tests; pupils
+// sign in with the class code + PIN and take them.
+export const schoolAdmin = {
+  listTeachers: () => api.get("/admin/school/teachers"),
+  createTeacher: (data) => api.post("/admin/school/teachers", data),
+  resetTeacherPassword: (id, password) => api.post(`/admin/school/teachers/${id}/password`, { password }),
+  deleteTeacher: (id) => api.delete(`/admin/school/teachers/${id}`),
+  listClasses: () => api.get("/admin/school/classes"),
+  getClass: (id) => api.get(`/admin/school/classes/${id}`),
+  createClass: (data) => api.post("/admin/school/classes", data),
+  updateClass: (id, data) => api.patch(`/admin/school/classes/${id}`, data),
+  newClassCode: (id) => api.post(`/admin/school/classes/${id}/code`),
+  deleteClass: (id) => api.delete(`/admin/school/classes/${id}`),
+  createStudent: (classId, data) => api.post(`/admin/school/classes/${classId}/students`, data),
+  updateStudent: (id, data) => api.patch(`/admin/school/students/${id}`, data),
+  deleteStudent: (id) => api.delete(`/admin/school/students/${id}`),
+};
+
+export const teacherApi = {
+  myClass: () => api.get("/teacher/class"),
+  curriculum: (subject, term) => api.get("/teacher/curriculum", { params: { subject, term } }),
+  listExams: () => api.get("/teacher/exams"),
+  createExam: (data) => api.post("/teacher/exams", data),
+  getExam: (id) => api.get(`/teacher/exams/${id}`),
+  deleteExam: (id) => api.delete(`/teacher/exams/${id}`),
+  generateBlueprint: (id) => api.post(`/teacher/exams/${id}/blueprint/generate`),
+  rejectBlueprint: (id, note) => api.post(`/teacher/exams/${id}/blueprint/reject`, { note }),
+  saveBlueprint: (id, rows) => api.put(`/teacher/exams/${id}/blueprint`, { rows }),
+  approveBlueprint: (id) => api.post(`/teacher/exams/${id}/blueprint/approve`),
+  generatePaper: (id) => api.post(`/teacher/exams/${id}/paper/generate`),
+  savePaper: (id, items) => api.put(`/teacher/exams/${id}/paper`, { items }),
+  publish: (id) => api.post(`/teacher/exams/${id}/publish`),
+  close: (id) => api.post(`/teacher/exams/${id}/close`),
+  reopen: (id) => api.post(`/teacher/exams/${id}/reopen`),
+  exportDocx: (id, answers = true) =>
+    api.get(`/teacher/exams/${id}/export`, { params: { answers }, responseType: "blob" }),
+  examStats: (id) => api.get(`/teacher/exams/${id}/stats`),
+  classStats: () => api.get("/teacher/stats/students"),
+};
+
+export const classProfiles = (classCode) => api.post("/school/class-login/profiles", { class_code: classCode });
+export const classLogin = (classCode, studentId, pin) =>
+  api.post("/school/class-login", { class_code: classCode, student_id: studentId, pin });
+export const listClassExams = () => api.get("/school/exams");
+export const getClassExam = (id) => api.get(`/school/exams/${id}`);
+export const submitClassExam = (id, answers, startedAt) =>
+  api.post(`/school/exams/${id}/submit`, { answers, started_at: startedAt });
+
+// A school device remembers the class code so pupils only pick their name and type their PIN.
+const CLASS_KEY = "school_class_code";
+export const getClassCode = () => localStorage.getItem(CLASS_KEY);
+export const setClassCode = (code) => (code ? localStorage.setItem(CLASS_KEY, code) : localStorage.removeItem(CLASS_KEY));

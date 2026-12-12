@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { childLogin, getDeviceProfiles, kidErrorMessage, getFamilyDevice, setFamilyDevice } from "../../services/api";
+import KidPinEntry from "./KidPinEntry";
 import KidScenery from "./KidScenery";
 import "./kids.css";
 
@@ -52,24 +53,6 @@ export default function KidPicker({ onChildSignedIn, onAdultLogin }) {
     }
   };
 
-  const press = (digit) => {
-    if (busy || pin.length >= 4) return;
-    const next = pin + digit;
-    setPin(next);
-    if (next.length === 4) submit(next);
-  };
-
-  useEffect(() => {
-    if (!picked) return undefined;
-    const onKey = (e) => {
-      if (/^\d$/.test(e.key)) press(e.key);
-      else if (e.key === "Backspace") setPin((p) => p.slice(0, -1));
-      else if (e.key === "Escape") setPicked(null);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  });
-
   return (
     <div className="kid">
       <KidScenery />
@@ -108,39 +91,8 @@ export default function KidPicker({ onChildSignedIn, onAdultLogin }) {
               )}
             </>
           ) : (
-            <>
-              <div className="kid-profile-avatar kid-profile-avatar--big" aria-hidden="true">
-                {picked.avatar || "🧒"}
-              </div>
-              <h1 className="kid-hero-title">Chào {picked.name}!</h1>
-              <p className="kid-hero-sub">Bé nhập mã bí mật 4 số nhé</p>
-              <div className="kid-pin-dots" aria-label={`Đã nhập ${pin.length} trên 4 số`}>
-                {[0, 1, 2, 3].map((i) => (
-                  <span key={i} className={i < pin.length ? "is-on" : ""} />
-                ))}
-              </div>
-              <div className="kid-pinpad">
-                {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
-                  <button key={d} type="button" className="kid-pin-key" onClick={() => press(d)} disabled={busy}>
-                    {d}
-                  </button>
-                ))}
-                <button type="button" className="kid-pin-key kid-pin-key--soft" onClick={() => setPicked(null)}>
-                  ⬅
-                </button>
-                <button type="button" className="kid-pin-key" onClick={() => press("0")} disabled={busy}>
-                  0
-                </button>
-                <button
-                  type="button"
-                  className="kid-pin-key kid-pin-key--soft"
-                  onClick={() => setPin((p) => p.slice(0, -1))}
-                  aria-label="Xóa một số"
-                >
-                  ⌫
-                </button>
-              </div>
-            </>
+            <KidPinEntry profile={picked} pin={pin} setPin={setPin} busy={busy} onComplete={submit}
+              onBack={() => setPicked(null)} />
           )}
           {error && (
             <p className="kid-error kid-picker-error" role="alert">

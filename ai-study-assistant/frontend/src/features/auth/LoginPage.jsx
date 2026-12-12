@@ -5,6 +5,7 @@ import { authStyles as styles } from "./authStyles";
 export default function LoginPage({
   onAuthenticated,
   onGoSignup,
+  onGoClass,
   onGoForgot,
   notice = null,
   initialIdentifier = "",
@@ -101,6 +102,13 @@ export default function LoginPage({
             Sign up
           </button>
         </p>
+        {onGoClass && (
+          <p style={styles.switchText}>
+            <button type="button" style={styles.switchLink} onClick={onGoClass}>
+              👧 Học sinh đăng nhập bằng mã lớp
+            </button>
+          </p>
+        )}
       </div>
     </div>
   );

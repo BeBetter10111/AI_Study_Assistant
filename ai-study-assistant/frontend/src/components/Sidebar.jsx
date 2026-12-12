@@ -26,6 +26,7 @@ export default function Sidebar({
   onLogout,
   onClose,
   isAdmin = false,
+  isTeacher = false,
   showFamily = false,
   streak = null,
   library = [], // textbooks of the learner's grade (shared library); read-only
@@ -139,6 +140,17 @@ export default function Sidebar({
           <Icon name="trophy" />
           Achievements
         </button>
+        {isTeacher && (
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={view === "teacher" ? "page" : undefined}
+            onClick={() => go("teacher")}
+          >
+            <Icon name="book" />
+            Lớp của tôi
+          </button>
+        )}
         {showFamily && (
           <button
             type="button"
@@ -170,6 +182,17 @@ export default function Sidebar({
           >
             <Icon name="book" />
             Textbook library
+          </button>
+        )}
+        {isAdmin && (
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={view === "school" ? "page" : undefined}
+            onClick={() => go("school")}
+          >
+            <Icon name="user" />
+            Trường học
           </button>
         )}
       </nav>

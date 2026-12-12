@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     family_device_days: int = 365         # how long a family device stays set up (avatar + PIN sign-in)
     kid_pin_max_failures: int = 5         # wrong PINs in a row before the child profile is locked for a while
     kid_pin_lock_minutes: int = 10
+    # Primary-school classes (app/school)
+    school_class_max_students: int = 45
+    school_ai_blueprint_max_tries: int = 3    # AI blueprints per test; after that the teacher writes it
 
     # --- Exam-prep mode and lecturer mode ---
     max_exams_per_user: int = 100

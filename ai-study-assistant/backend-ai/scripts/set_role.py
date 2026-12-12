@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.models.models import User
 from app.worker.tasks import _get_sync_engine
 
-ROLES = ("Admin", "Student")
+ROLES = ("Admin", "Teacher", "Student")
 
 
 def main(argv=None) -> int:

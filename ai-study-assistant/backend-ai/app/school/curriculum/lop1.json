@@ -1,0 +1,79 @@
+{
+  "grade": 1,
+  "source": "Chương trình GDPT 2018 (Toán, Tiếng Việt lớp 1); mức độ theo Thông tư 27/2020/TT-BGDĐT. Chỉ gồm yêu cầu kiểm tra được bằng câu chấm tự động.",
+  "subjects": {
+    "toan": {
+      "title": "Toán",
+      "topics": [
+        {"code": "SO", "title": "Số và phép tính", "contents": [
+          {"title": "Các số trong phạm vi 10", "outcomes": [
+            {"id": "T1.SO.01", "text": "Đếm, đọc, viết được các số trong phạm vi 10.", "term": 1, "levels": ["M1", "M2"], "types": ["mcq", "dien_so"], "max_number": 10},
+            {"id": "T1.SO.02", "text": "So sánh, sắp xếp được thứ tự các số trong phạm vi 10.", "term": 1, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 10},
+            {"id": "T1.SO.03", "text": "Nhận biết được cấu tạo số (tách, gộp) trong phạm vi 10.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dien_so"], "max_number": 10}
+          ]},
+          {"title": "Phép cộng, phép trừ trong phạm vi 10", "outcomes": [
+            {"id": "T1.SO.04", "text": "Thực hiện được phép cộng, phép trừ trong phạm vi 10.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 10},
+            {"id": "T1.SO.05", "text": "Thực hiện được tính trong trường hợp có hai dấu phép tính cộng, trừ (từ trái sang phải) trong phạm vi 10.", "term": 2, "levels": ["M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 10},
+            {"id": "T1.SO.06", "text": "Nhận biết được ý nghĩa của phép cộng, phép trừ; viết được phép tính phù hợp với tình huống thực tế hoặc hình vẽ (phạm vi 10).", "term": 2, "levels": ["M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 10}
+          ]},
+          {"title": "Các số trong phạm vi 100", "outcomes": [
+            {"id": "T1.SO.07", "text": "Đếm, đọc, viết được các số trong phạm vi 100; nhận biết được chục và đơn vị.", "term": 3, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 100},
+            {"id": "T1.SO.08", "text": "So sánh, sắp xếp được thứ tự các số trong phạm vi 100.", "term": 3, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 100}
+          ]},
+          {"title": "Phép cộng, phép trừ trong phạm vi 100", "outcomes": [
+            {"id": "T1.SO.09", "text": "Thực hiện được phép cộng, phép trừ (không nhớ) các số trong phạm vi 100.", "term": 4, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 100},
+            {"id": "T1.SO.10", "text": "Giải quyết được vấn đề thực tế đơn giản gắn với phép cộng, phép trừ (không nhớ) trong phạm vi 100.", "term": 4, "levels": ["M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 100}
+          ]}
+        ]},
+        {"code": "HH", "title": "Hình học và Đo lường", "contents": [
+          {"title": "Vị trí, định hướng trong không gian", "outcomes": [
+            {"id": "T1.HH.01", "text": "Nhận biết được vị trí, định hướng trong không gian: trên – dưới, phải – trái, trước – sau, ở giữa.", "term": 1, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai"], "max_number": 10}
+          ]},
+          {"title": "Hình phẳng và hình khối", "outcomes": [
+            {"id": "T1.HH.02", "text": "Nhận dạng được hình vuông, hình tròn, hình tam giác, hình chữ nhật.", "term": 1, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 10},
+            {"id": "T1.HH.03", "text": "Nhận dạng được khối lập phương, khối hộp chữ nhật.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dien_so"], "max_number": 10}
+          ]},
+          {"title": "Đo lường", "outcomes": [
+            {"id": "T1.HH.04", "text": "So sánh được độ dài (dài hơn, ngắn hơn, cao hơn, thấp hơn); đo được độ dài bằng đơn vị xăng-ti-mét (cm).", "term": 3, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 100},
+            {"id": "T1.HH.05", "text": "Đọc được giờ đúng trên đồng hồ.", "term": 4, "levels": ["M1", "M2"], "types": ["mcq", "dien_so"], "max_number": 12},
+            {"id": "T1.HH.06", "text": "Nhận biết được các ngày trong tuần; xem được lịch (thứ, ngày) loại lịch tờ hằng ngày.", "term": 4, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai"], "max_number": 31}
+          ]}
+        ]}
+      ]
+    },
+    "tieng_viet": {
+      "title": "Tiếng Việt",
+      "note": "Bài kiểm tra trên app chỉ gồm phần đọc hiểu và kiến thức tiếng Việt chấm tự động được. Đọc thành tiếng và viết (chính tả, tập viết) giáo viên kiểm tra riêng.",
+      "topics": [
+        {"code": "AV", "title": "Âm, vần, chữ", "contents": [
+          {"title": "Âm và chữ ghi âm", "outcomes": [
+            {"id": "V1.AV.01", "text": "Nhận biết và đọc đúng các âm và chữ ghi âm đã học.", "term": 1, "levels": ["M1", "M2"], "types": ["mcq"]},
+            {"id": "V1.AV.02", "text": "Nhận biết các dấu thanh; ghép được âm, vần và thanh thành tiếng.", "term": 1, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai"]}
+          ]},
+          {"title": "Vần", "outcomes": [
+            {"id": "V1.AV.03", "text": "Nhận biết được vần đã học; tìm được tiếng, từ chứa vần đã học.", "term": 2, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai"]}
+          ]},
+          {"title": "Quy tắc chính tả", "outcomes": [
+            {"id": "V1.AV.04", "text": "Viết đúng các trường hợp chính tả c/k, g/gh, ng/ngh (chọn được chữ đúng).", "term": 2, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai"]}
+          ]}
+        ]},
+        {"code": "TC", "title": "Từ và câu", "contents": [
+          {"title": "Từ ngữ", "outcomes": [
+            {"id": "V1.TC.01", "text": "Hiểu nghĩa của từ ngữ đơn giản gắn với hình ảnh, hoạt động quen thuộc.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq"]}
+          ]},
+          {"title": "Câu", "outcomes": [
+            {"id": "V1.TC.02", "text": "Chọn được từ ngữ phù hợp để hoàn thành câu.", "term": 3, "levels": ["M2", "M3"], "types": ["mcq"]},
+            {"id": "V1.TC.03", "text": "Sắp xếp được các từ thành câu đúng; nhận biết dấu chấm, dấu chấm hỏi cuối câu.", "term": 3, "levels": ["M2", "M3"], "types": ["mcq", "dung_sai"]}
+          ]}
+        ]},
+        {"code": "DH", "title": "Đọc hiểu", "contents": [
+          {"title": "Đọc hiểu văn bản ngắn", "outcomes": [
+            {"id": "V1.DH.01", "text": "Trả lời được câu hỏi về chi tiết, nhân vật, sự việc trong bài đọc ngắn.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai"], "passage": true},
+            {"id": "V1.DH.02", "text": "Hiểu được điều chính được nói đến trong bài đọc ngắn.", "term": 3, "levels": ["M2", "M3"], "types": ["mcq"], "passage": true},
+            {"id": "V1.DH.03", "text": "Liên hệ được nội dung bài đọc với bản thân hoặc thực tế đơn giản.", "term": 3, "levels": ["M3"], "types": ["mcq"], "passage": true}
+          ]}
+        ]}
+      ]
+    }
+  }
+}

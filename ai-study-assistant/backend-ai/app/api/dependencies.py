@@ -92,3 +92,17 @@ async def require_admin(current_user: User = Depends(get_current_user)) -> User:
     if not is_admin(current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
     return current_user
+
+
+TEACHER_ROLES = {"teacher"}
+
+
+def is_teacher(user: User) -> bool:
+    return (user.role or "").strip().lower() in TEACHER_ROLES
+
+
+async def require_teacher(current_user: User = Depends(get_current_user)) -> User:
+    """Primary-school teachers only (Teacher role, created by an admin in app/api/endpoints/school_admin.py)."""
+    if not is_teacher(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teacher role required.")
+    return current_user

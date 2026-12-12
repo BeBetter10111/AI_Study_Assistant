@@ -12,6 +12,7 @@ import {
   listConversations,
   getConversation,
   deleteConversation,
+  getClassCode,
   getFamilyDevice,
 } from "./services/api";
 import ChatWindow from "./features/chatbot/ChatWindow";
@@ -38,6 +39,9 @@ import Icon from "./components/Icons";
 import KidApp from "./features/kids/KidApp";
 import KidPicker from "./features/kids/KidPicker";
 import FamilyPage from "./features/family/FamilyPage";
+import SchoolAdminPage from "./features/admin/SchoolAdminPage";
+import TeacherPage from "./features/teacher/TeacherPage";
+import ClassPicker from "./features/kids/ClassPicker";
 import { isPrimaryGrade } from "./features/kids/stars";
 
 const UPLOAD_CONCURRENCY = 3;
@@ -49,7 +53,7 @@ const EMPTY_LIBRARY = [];
 // on the same screen.
 const VIEWS = [
   "chat", "quiz", "exam", "speaking", "lecturer", "profile", "settings", "practice", "achievements", "admin", "library",
-  "family",
+  "family", "teacher", "school",
 ];
 const PRACTICE_VIEWS = ["practice", "achievements"];
 const readRoute = () => {
@@ -90,9 +94,11 @@ const AUTH_SCREEN = {
   VERIFY: "verify",
   RESET: "reset",
   KIDS: "kids", // family device: "Ai đang học?" avatar + PIN sign-in
+  CLASS: "class", // school device: class code, then avatar + PIN
 };
-// A family device opens on the children's sign-in screen; otherwise the normal login.
-const signInScreen = () => (getFamilyDevice() ? AUTH_SCREEN.KIDS : AUTH_SCREEN.LOGIN);
+// A school device opens on the class sign-in, a family device on the children's sign-in; otherwise the normal login.
+const signInScreen = () =>
+  getClassCode() ? AUTH_SCREEN.CLASS : getFamilyDevice() ? AUTH_SCREEN.KIDS : AUTH_SCREEN.LOGIN;
 
 function Navigate({ to, onNavigate }) {
   useEffect(() => {
@@ -164,6 +170,12 @@ export default function App() {
     setLoginNotice("Your session has expired. Please log in again.");
     setAuthScreen(signInScreen());
   }, []);
+
+  // A teacher who opens the app without a page in the address lands on their class.
+  const role = (profile?.role || "").toLowerCase();
+  useEffect(() => {
+    if (role === "teacher" && !window.location.hash.replace(/^#\/?/, "")) window.location.hash = "/teacher";
+  }, [role]);
 
   useEffect(() => {
     setUnauthorizedHandler(expireSession);
@@ -518,6 +530,11 @@ export default function App() {
           />
         );
 
+      case AUTH_SCREEN.CLASS:
+        return (
+          <ClassPicker onSignedIn={handleAuthenticated} onAdultLogin={() => setAuthScreen(AUTH_SCREEN.LOGIN)} />
+        );
+
       case AUTH_SCREEN.KIDS:
         return (
           <KidPicker
@@ -532,6 +549,7 @@ export default function App() {
             key={loginNotice || "login"}
             onAuthenticated={handleAuthenticated}
             onGoSignup={goSignup}
+            onGoClass={() => setAuthScreen(AUTH_SCREEN.CLASS)}
             onGoForgot={() => {
               setLoginNotice(null);
               setAuthScreen(AUTH_SCREEN.FORGOT);
@@ -577,6 +595,7 @@ export default function App() {
     ? uploads.find((u) => u.id === documentId)?.name || library.find((b) => b.id === documentId)?.filename
     : null;
   const isAdmin = (profile?.role || "").toLowerCase() === "admin";
+  const isTeacher = (profile?.role || "").toLowerCase() === "teacher";
   // Adults manage children; a school learner or a child account does not.
   const canManageFamily = Boolean(profile) && profile.grade_level == null && !profile.is_child;
   const openProblem = (slug) => navigate(`practice/${encodeURIComponent(slug)}`);
@@ -611,6 +630,7 @@ export default function App() {
         onLogout={() => setConfirmingLogout(true)}
         onClose={() => setNavOpen(false)}
         isAdmin={isAdmin}
+        isTeacher={isTeacher}
         showFamily={canManageFamily}
         streak={practiceStats?.streak}
         library={library}
@@ -704,6 +724,28 @@ export default function App() {
           <main className="view">
             {isAdmin ? (
               <LibraryAdminPage />
+            ) : (
+              <div className="page">
+                <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>
+              </div>
+            )}
+          </main>
+        )}
+        {view === "teacher" && (
+          <main className="view">
+            {isTeacher ? (
+              <TeacherPage />
+            ) : (
+              <div className="page">
+                <p className="page-sub">{profile ? "Trang này dành cho giáo viên." : "Loading…"}</p>
+              </div>
+            )}
+          </main>
+        )}
+        {view === "school" && (
+          <main className="view">
+            {isAdmin ? (
+              <SchoolAdminPage />
             ) : (
               <div className="page">
                 <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>

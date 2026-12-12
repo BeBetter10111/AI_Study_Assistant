@@ -26,7 +26,10 @@ from app.api.endpoints import (
     practice,
     practice_admin,
     quiz,
+    school,
+    school_admin,
     speech,
+    teacher,
 )
 from app.api.security.rate_limiter import limiter
 from app.config import settings
@@ -40,6 +43,7 @@ from app.core.security_check import enforce_jwt_secret
 from app.document_index.catalog import dispatch_forever
 from app.practice.authoring import jobs as authoring_jobs
 from app.rag import vector_store as vs
+from app.school import jobs as school_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +162,14 @@ async def lifespan(_app):
             logger.warning("Marked %d interrupted problem-generation job(s) as failed.", interrupted)
     except Exception:  # noqa: BLE001
         logger.warning("Could not recover problem-generation jobs", exc_info=True)
+    # Same for the AI steps of class practice tests (app/school/jobs.py): put them back so the teacher can retry.
+    try:
+        async with coredb.async_session() as session:
+            interrupted = await school_jobs.recover_interrupted(session)
+        if interrupted:
+            logger.warning("Reset %d interrupted practice-test AI job(s).", interrupted)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not recover practice-test AI jobs", exc_info=True)
 
     def _warm():
         try:
@@ -249,6 +261,9 @@ app.include_router(kids_vietnamese.router, prefix="/api/kids", tags=["kids"])
 app.include_router(kids_writing.router, prefix="/api/kids", tags=["kids"])
 app.include_router(practice.router, prefix="/api/practice", tags=["practice"])
 app.include_router(practice_admin.router, prefix="/api/practice/admin", tags=["practice-admin"])
+app.include_router(school_admin.router, prefix="/api/admin/school", tags=["school-admin"])
+app.include_router(teacher.router, prefix="/api/teacher", tags=["teacher"])
+app.include_router(school.router, prefix="/api/school", tags=["school"])
 
 @app.get("/health")
 async def health(response: Response, db: AsyncSession = Depends(get_db)):
