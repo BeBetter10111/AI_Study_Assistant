@@ -1,0 +1,590 @@
+"""Questions built by code (mẫu chuẩn): exact keys, valid pictures, no AI call.
+
+Every requirement whose questions are numbers, pictures or sounds (đếm, so sánh, cộng trừ, hình, đồng hồ, lịch, âm,
+vần, dấu thanh, chính tả) is written here from fixed sentence frames and numbers drawn by ``rng``; the key is
+computed, so it is right by construction, and picture tokens are written only here, always in the form the web app
+draws (``[[shape:<kind>:<colour>:<variant>]]``, ``[[clock:<hour>]]``). Requirements that need real sentences (bài
+toán có lời văn, đọc hiểu, từ ngữ) are left to the AI (``generation``).
+
+``make(outcome, level, qtype, rng, used, statements)`` returns one raw item (question, options / statements, answer,
+explanation, ``key``) or None when there is no frame for that cell. ``key`` names what the question asks (e.g.
+``cong|3|4``): two questions with the same key ask the same thing, so ``used`` keeps a paper free of repeats.
+"""
+from __future__ import annotations
+
+import random
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+from app.kids import phonics, spelling
+from app.kids.math1 import DAYS, read_number
+from app.kids.tv_practice import GAP, marked_word, plain
+
+Raw = Dict[str, Any]
+Built = Optional[Tuple[str, Raw]]
+TRIES = 40
+
+_THINGS = [("🍎", "quả táo"), ("🐟", "con cá"), ("⭐", "ngôi sao"), ("🎈", "quả bóng bay"), ("🐥", "con gà con"),
+           ("🌸", "bông hoa"), ("🚗", "chiếc ô tô"), ("🍌", "quả chuối"), ("🐞", "con bọ rùa"), ("✏️", "cái bút chì")]
+_ANIMALS = [("🐱", "con mèo"), ("🐶", "con chó"), ("🐰", "con thỏ"), ("🐷", "con lợn"), ("🐔", "con gà"),
+            ("🐸", "con ếch"), ("🐵", "con khỉ"), ("🐮", "con bò")]
+# Only the four shapes of the lớp 1 programme (thoi, bầu dục are taught later).
+_SHAPES = {"tron": "hình tròn", "vuong": "hình vuông", "tamgiac": "hình tam giác", "chunhat": "hình chữ nhật"}
+_COLOURS = ["do", "xanh", "vang", "tim"]
+_VARIANTS = {"tron": ["to", "nho", "vua"], "vuong": ["to", "nho", "vua"], "tamgiac": ["deu", "vuong", "bet"],
+             "chunhat": ["ngang", "dung", "dai"]}
+DS_QUESTION = "Đúng ghi Đ, sai ghi S:"
+
+
+# --- building blocks -------------------------------------------------------------------------------------------------
+def _mcq(question: str, right: str, wrong: Sequence[str], rng: random.Random, explanation: str = "") -> Raw:
+    options = [right]
+    for w in wrong:
+        if w not in options:
+            options.append(w)
+        if len(options) == 4:
+            break
+    if len(options) < 2:
+        raise ValueError(question)
+    rng.shuffle(options)
+    return {"question": question, "options": options, "answer": options.index(right), "explanation": explanation}
+
+
+def _num(question: str, answer: int, explanation: str = "") -> Raw:
+    return {"question": question, "answer": answer, "explanation": explanation}
+
+
+def _ds(pool: Sequence[Tuple[str, bool]], k: int, rng: random.Random, question: str = DS_QUESTION,
+        explanation: str = "") -> Optional[Raw]:
+    """``k`` statements from ``pool`` (text, truth) with both a true and a false one."""
+    seen: Dict[str, bool] = {}
+    for text, truth in pool:
+        seen.setdefault(text, truth)
+    true = [t for t, v in seen.items() if v]
+    false = [t for t, v in seen.items() if not v]
+    if not true or not false or len(seen) < k:
+        return None
+    picked = [rng.choice(true), rng.choice(false)]
+    rest = [t for t in seen if t not in picked]
+    rng.shuffle(rest)
+    picked += rest[: k - 2]
+    rng.shuffle(picked)
+    return {"question": question, "statements": picked, "answer": [seen[t] for t in picked],
+            "explanation": explanation}
+
+
+def _near(right: int, low: int, high: int, rng: random.Random, spread: Sequence[int] = (1, -1, 2, -2, 10, -10)) -> List[str]:
+    out = []
+    for d in spread:
+        n = right + d
+        if low <= n <= high and n != right and str(n) not in out:
+            out.append(str(n))
+    rng.shuffle(out)
+    return out[:3]
+
+
+def _sign(a: int, b: int) -> str:
+    return ">" if a > b else "<" if a < b else "="
+
+
+def _picture(n: int, emoji: str) -> str:
+    return " ".join(emoji * min(5, n - i) for i in range(0, n, 5))      # in fives, as on the school's ten-frames
+
+
+def _shape_token(kind: str, rng: random.Random) -> str:
+    return f"[[shape:{kind}:{rng.choice(_COLOURS)}:{rng.choice(_VARIANTS[kind])}]]"
+
+
+# --- Toán: numbers ---------------------------------------------------------------------------------------------------
+def _count(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Built:
+    """T1.SO.01 / T1.SO.07: đếm, đọc, viết số; chục và đơn vị; số liền trước, liền sau."""
+    if high <= 10:
+        if level == "M1":
+            n = rng.randint(2, 10)
+            emoji, name = rng.choice(_THINGS)
+            q = f"Có bao nhiêu {name}? {_picture(n, emoji)}"
+            why = f"Chạm vào từng hình và đếm: có {n} {name}."
+            if qtype == "mcq":
+                return f"dem|{n}", _mcq(q, str(n), _near(n, 1, 10, rng, (1, -1, 2)), rng, why)
+            if qtype == "dien_so":
+                return f"dem|{n}", _num(q, n, why)
+            return None
+        n = rng.randint(1, 9)
+        if qtype in ("mcq", "dien_so"):
+            if rng.random() < 0.5:
+                q, a, key = f"Số liền sau của {n} là số nào?", n + 1, f"sau|{n}"
+            else:
+                q, a, key = f"Số nào lớn hơn {n - 1} và bé hơn {n + 1}?", n, f"giua|{n}"
+            if qtype == "dien_so":
+                return key, _num(q, a, f"Đếm thêm 1 từ {a - 1} được {a}.")
+            return key, _mcq(q, str(a), _near(a, 0, 10, rng, (1, -1, 2)), rng, f"Đếm thêm 1 từ {a - 1} được {a}.")
+        return None
+    # phạm vi 100
+    n = rng.randint(11, 99)
+    tens, units = divmod(n, 10)
+    if qtype == "dung_sai":
+        pool = []
+        for m in rng.sample(range(11, 100), 6):
+            t, u = divmod(m, 10)
+            pool.append((f"Số {m} gồm {t} chục và {u} đơn vị.", True))
+            if u and u != t:
+                pool.append((f"Số {m} gồm {u} chục và {t} đơn vị.", False))
+            pool.append((f"Số liền sau của {m} là {m + 1}.", True))
+            pool.append((f"Số liền trước của {m} là {m + 1}.", False))
+        raw = _ds(pool, k, rng, explanation="Chữ số bên trái chỉ số chục, chữ số bên phải chỉ số đơn vị.")
+        return (f"ds_so|{'|'.join(raw['statements'])}", raw) if raw else None
+    if level == "M1":
+        if qtype == "mcq":
+            swapped = units * 10 + tens if units else n + 10
+            wrong = [read_number(m) for m in (swapped, n + 10 if n < 90 else n - 10, n + 1) if 0 <= m <= 100 and m != n]
+            return f"doc|{n}", _mcq(f"Số {n} đọc là:", read_number(n), wrong, rng,
+                                    "Đọc hàng chục trước rồi hàng đơn vị.")
+        return f"viet|{n}", _num(f"Số gồm {tens} chục và {units} đơn vị viết là: ?", n,
+                                 f"{tens} chục và {units} đơn vị là {n}.")
+    # M2
+    if qtype == "mcq":
+        while not units or units == tens:
+            n = rng.randint(11, 99)
+            tens, units = divmod(n, 10)
+        wrong = [f"{units} chục và {tens} đơn vị", f"{tens + units} chục", f"{tens} chục và {units + 1} đơn vị"]
+        return f"gom|{n}", _mcq(f"Số {n} gồm:", f"{tens} chục và {units} đơn vị", wrong, rng,
+                                f"Chữ số {tens} ở hàng chục, chữ số {units} ở hàng đơn vị.")
+    if rng.random() < 0.5:
+        return f"sau|{n}", _num(f"Số liền sau của {n} là: ?", n + 1, f"Thêm 1 vào {n} được {n + 1}.")
+    return f"truoc|{n}", _num(f"Số liền trước của {n} là: ?", n - 1, f"Bớt 1 từ {n} được {n - 1}.")
+
+
+def _compare(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Built:
+    """T1.SO.02 / T1.SO.08: so sánh, sắp xếp."""
+    low = 0 if high <= 10 else 10
+    span = (low, high if high <= 10 else 99)
+    if qtype == "dung_sai":
+        pool = []
+        for _ in range(6):
+            a, b = rng.randint(*span), rng.randint(*span)
+            right = _sign(a, b)
+            pool.append((f"{a} {right} {b}", True))
+            pool.append((f"{a} {'<' if right == '>' else '>'} {b}", False))
+        raw = _ds(pool, k, rng, explanation="Số nào đứng sau khi đếm thì lớn hơn."
+                  if high <= 10 else "So hàng chục trước, hàng chục bằng nhau mới so hàng đơn vị.")
+        return (f"ds_ss|{'|'.join(raw['statements'])}", raw) if raw else None
+    if level == "M1":
+        a, b = rng.randint(*span), rng.randint(*span)
+        if high > 10 and rng.random() < 0.5:          # the usual trap: same digits swapped (45 and 54)
+            t, u = divmod(a, 10)
+            if u and u != t:
+                b = u * 10 + t
+        if qtype == "mcq":
+            s = _sign(a, b)
+            return f"dau|{a}|{b}", _mcq(f"Chọn dấu thích hợp điền vào chỗ chấm: {a} … {b}", s,
+                                        [x for x in (">", "<", "=") if x != s], rng,
+                                        f"{a} {s} {b}.")
+        nums = rng.sample(range(span[0], span[1] + 1), 3)
+        big = rng.random() < 0.5
+        word, ans = ("lớn nhất", max(nums)) if big else ("bé nhất", min(nums))
+        return f"maxmin|{word}|{sorted(nums)}", _num(
+            f"Trong các số {', '.join(map(str, nums))}, số {word} là: ?", ans, f"Số {word} là {ans}.")
+    if level == "M2":
+        nums = rng.sample(range(span[0], span[1] + 1), 4)
+        if qtype == "mcq":
+            big = rng.random() < 0.5
+            word, ans = ("lớn nhất", max(nums)) if big else ("bé nhất", min(nums))
+            return f"maxmin|{word}|{sorted(nums)}", _mcq(
+                f"Trong các số {', '.join(map(str, nums))}, số {word} là:", str(ans),
+                [str(x) for x in nums if x != ans], rng, f"So sánh từng cặp số: số {word} là {ans}.")
+        three = sorted(nums[:3])
+        shown = nums[:3]
+        return f"xep|{three}", _num(
+            f"Xếp các số {', '.join(map(str, shown))} theo thứ tự từ bé đến lớn. Số đứng ở giữa là: ?", three[1],
+            f"Từ bé đến lớn: {', '.join(map(str, three))}.")
+    # M3: compare a sum with a number / the greatest number that fits
+    if qtype == "mcq":
+        a, b = _no_carry_pair(rng, high, "+")
+        total = a + b
+        c = max(span[0], min(span[1], total + rng.choice((-1, 0, 1))))
+        s = _sign(total, c)
+        return f"ssphep|{min(a, b)}|{max(a, b)}|{c}", _mcq(
+            f"Chọn dấu thích hợp điền vào chỗ chấm: {a} + {b} … {c}", s, [x for x in (">", "<", "=") if x != s],
+            rng, f"Tính trước: {a} + {b} = {total}, rồi so sánh {total} với {c}.")
+    c = rng.randint(span[0] + 2, span[1])
+    return f"lonnhat|{c}", _num(f"Số lớn nhất có thể điền vào chỗ trống là: ? < {c}", c - 1,
+                                f"Các số bé hơn {c} là …, {c - 2}, {c - 1}; số lớn nhất là {c - 1}.")
+
+
+def _parts(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.SO.03: tách, gộp số trong phạm vi 10."""
+    whole = rng.randint(3, 10)
+    part = rng.randint(1, whole - 1)
+    rest = whole - part
+    key = f"tach|{whole}|{min(part, rest)}"
+    if level == "M1":
+        q, a, why = f"{whole} gồm {part} và ?", rest, f"{part} và {rest} gộp lại được {whole}."
+    else:
+        emoji, name = rng.choice(_THINGS)
+        q = (f"Có {whole} {name} chia vào hai đĩa. Đĩa thứ nhất có {part} {name}. "
+             f"Đĩa thứ hai có mấy {name}?")
+        a, why = rest, f"{whole} gồm {part} và {rest}."
+        key = f"tach_loi|{whole}|{part}"
+    if qtype == "mcq":
+        return key, _mcq(q, str(a), _near(a, 0, 10, rng, (1, -1, 2)), rng, why)
+    if qtype == "dien_so":
+        return key, _num(q, a, why)
+    return None
+
+
+def _no_carry_pair(rng: random.Random, high: int, op: str) -> Tuple[int, int]:
+    if high <= 10:
+        if op == "+":
+            a = rng.randint(0, 9)
+            return a, rng.randint(1, 10 - a)
+        a = rng.randint(2, 10)
+        return a, rng.randint(1, a)
+    if op == "+":
+        a = rng.randint(1, 8) * 10 + rng.randint(0, 8)
+        b_t = rng.randint(0, 9 - a // 10)
+        b_u = rng.randint(0, 9 - a % 10)
+        b = b_t * 10 + b_u
+        return a, (b if b else 1 if a % 10 < 9 else 10)
+    a = rng.randint(2, 9) * 10 + rng.randint(1, 9)
+    b = rng.randint(0, a // 10 - 1) * 10 + rng.randint(0, a % 10)
+    return a, (b if b else 1)
+
+
+def _sums(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Built:
+    """T1.SO.04 / T1.SO.09: cộng, trừ (không nhớ)."""
+    op = rng.choice("+-")
+    a, b = _no_carry_pair(rng, high, op)
+    r = a + b if op == "+" else a - b
+    key = f"phep|{op}|{min(a, b) if op == '+' else a}|{max(a, b) if op == '+' else b}"
+    spread = (1, -1, 2, 10, -10) if high > 10 else (1, -1, 2, -2)
+    if qtype == "dung_sai":
+        pool = []
+        for _ in range(5):
+            o = rng.choice("+-")
+            x, y = _no_carry_pair(rng, high, o)
+            z = x + y if o == "+" else x - y
+            pool.append((f"{x} {o} {y} = {z}", True))
+            wrong = z + rng.choice([w for w in (1, -1, 10, -10) if 0 <= z + w <= high])
+            pool.append((f"{x} {o} {y} = {wrong}", False))
+        raw = _ds(pool, k, rng, explanation="Tính lại từng phép tính rồi so với kết quả đã ghi.")
+        return (f"ds_phep|{'|'.join(raw['statements'])}", raw) if raw else None
+    if level == "M1":
+        q = f"{a} {op} {b} = ?"
+        why = f"{a} {op} {b} = {r}."
+        if qtype == "mcq":
+            return key, _mcq(q, str(r), _near(r, 0, high, rng, spread), rng, why)
+        return key, _num(q, r, why)
+    # M2: the missing number of a sum
+    if op == "+":
+        q, ans, why = f"Điền số thích hợp: ? + {b} = {r}", a, f"Lấy {r} - {b} = {a}."
+    else:
+        q, ans, why = f"Điền số thích hợp: {a} - ? = {r}", b, f"Lấy {a} - {r} = {b}."
+    key = f"thieu|{key}"
+    if qtype == "mcq":
+        return key, _mcq(q, str(ans), _near(ans, 0, high, rng, spread), rng, why)
+    return key, _num(q, ans, why)
+
+
+def _two_ops(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.SO.05: hai dấu phép tính, từ trái sang phải, trong phạm vi 10."""
+    a = rng.randint(1, 8)
+    b = rng.randint(1, 10 - a)
+    c = rng.randint(1, a + b)
+    r = a + b - c
+    if level == "M2":
+        q, ans = f"{a} + {b} - {c} = ?", r
+        why = f"Tính từ trái sang phải: {a} + {b} = {a + b}, {a + b} - {c} = {r}."
+        key = f"hai|{a}|{b}|{c}"
+    else:
+        q, ans = f"Điền số thích hợp: {a} + ? - {c} = {r}", b
+        why = f"{r} + {c} = {r + c}, mà {a} + {b} = {r + c} nên số cần điền là {b}."
+        key = f"hai_thieu|{a}|{b}|{c}"
+    if qtype == "mcq":
+        return key, _mcq(q, str(ans), _near(ans, 0, 10, rng, (1, -1, 2, -2)), rng, why)
+    if qtype == "dien_so":
+        return key, _num(q, ans, why)
+    return None
+
+
+# --- Toán: shapes, positions, clocks, calendar -------------------------------------------------------------------------
+def _positions(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.HH.01: vị trí trái – phải – ở giữa, in a row of animals (seen from the pupil's side)."""
+    n = rng.choice((3, 5)) if qtype == "mcq" else rng.choice((3, 4, 5))
+    row = rng.sample(_ANIMALS, n)
+    pictures = "  ".join(e for e, _ in row)
+    intro = f"Các con vật xếp thành một hàng (nhìn từ trái sang phải): {pictures}."
+    names = [name for _, name in row]
+    if qtype == "mcq":
+        i = rng.randrange(n - 1)
+        form = rng.choice(("giua", "phai", "trai")) if level == "M1" else rng.choice(("phai", "trai"))
+        key = f"vitri|{'|'.join(names)}|{form}|{i}"
+        if form == "giua":
+            right, q = names[n // 2], f"{intro} Con vật đứng ở giữa hàng là:"
+            why = f"Hàng có {n} con, con đứng giữa là {names[n // 2]}."
+        elif form == "phai":
+            right, q = names[i + 1], f"{intro} Con vật đứng ngay bên phải {names[i]} là:"
+            why = f"Ngay bên phải {names[i]} là {names[i + 1]}."
+        else:
+            right, q = names[i], f"{intro} Con vật đứng ngay bên trái {names[i + 1]} là:"
+            why = f"Ngay bên trái {names[i + 1]} là {names[i]}."
+        return key, _mcq(q, right, [x for x in names if x != right], rng, why)
+    pool = []
+    for i in range(n - 1):
+        pool.append((f"{names[i + 1].capitalize()} đứng ngay bên phải {names[i]}.", True))
+        pool.append((f"{names[i].capitalize()} đứng ngay bên phải {names[i + 1]}.", False))
+    raw = _ds(pool, k, rng, question=f"{intro} {DS_QUESTION}", explanation="Nhìn hàng từ trái sang phải.")
+    return (f"ds_vitri|{'|'.join(names)}", raw) if raw else None
+
+
+def _shapes(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.HH.02: hình vuông, tròn, tam giác, chữ nhật."""
+    kinds = list(_SHAPES)
+    target = rng.choice(kinds)
+    if level == "M1" and qtype == "mcq":
+        if rng.random() < 0.5:
+            confusable = {"vuong": "chunhat", "chunhat": "vuong", "tron": "vuong", "tamgiac": "vuong"}[target]
+            others = [confusable] + [x for x in kinds if x not in (target, confusable)]
+            right = _shape_token(target, rng)
+            return f"chonhinh|{target}", _mcq(f"Hình nào là {_SHAPES[target]}?", right,
+                                              [_shape_token(x, rng) for x in others], rng,
+                                              _RULES[target])
+        token = _shape_token(target, rng)
+        return f"tenhinh|{target}", _mcq(f"{token} Đây là hình gì?", _SHAPES[target],
+                                         [_SHAPES[x] for x in kinds if x != target], rng, _RULES[target])
+    # count shapes in a row
+    size = rng.randint(4, 6) if level == "M1" else rng.randint(6, 9)
+    seq = [rng.choice(kinds) for _ in range(size)]
+    if seq.count(target) == 0:
+        seq[rng.randrange(size)] = target
+    row = " ".join(_shape_token(x, rng) for x in seq)
+    if level == "M3":
+        other = rng.choice([x for x in kinds if x != target])
+        if seq.count(other) == 0:
+            seq[(seq.index(target) + 1) % size] = other
+            row = " ".join(_shape_token(x, rng) for x in seq)
+        a, b = seq.count(target), seq.count(other)
+        if a == b:
+            return None
+        if a < b:
+            target, other, a, b = other, target, b, a
+        q = f"Số {_SHAPES[target]} nhiều hơn số {_SHAPES[other]} mấy hình? {row}"
+        ans = a - b
+        why = f"Có {a} {_SHAPES[target]} và {b} {_SHAPES[other]}; {a} - {b} = {ans}."
+        key = f"hondem|{target}|{other}|{a}|{b}"
+    else:
+        ans = seq.count(target)
+        q = f"Có mấy {_SHAPES[target]}? {row}"
+        why = f"Đếm từng {_SHAPES[target]}: có {ans} hình."
+        key = f"demhinh|{target}|{ans}"
+    if qtype == "mcq":
+        return key, _mcq(q, str(ans), _near(ans, 0, 10, rng, (1, -1, 2)), rng, why)
+    if qtype == "dien_so":
+        return key, _num(q, ans, why)
+    return None
+
+
+_RULES = {
+    "tron": "Hình tròn tròn đều, không có góc.",
+    "vuong": "Hình vuông có 4 cạnh dài bằng nhau.",
+    "tamgiac": "Hình tam giác có 3 cạnh.",
+    "chunhat": "Hình chữ nhật có 4 cạnh, 2 cạnh dài và 2 cạnh ngắn.",
+}
+
+
+def _clocks(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.HH.05: giờ đúng."""
+    h = rng.randint(1, 12)
+    if level == "M1":
+        q = f"[[clock:{h}]] Đồng hồ chỉ mấy giờ?"
+        why = f"Kim dài chỉ số 12, kim ngắn chỉ số {h}: {h} giờ."
+        if qtype == "mcq":
+            wrong = [f"{x} giờ" for x in (12 if h != 12 else 6, h % 12 + 1, (h - 2) % 12 + 1) if x != h]
+            return f"gio|{h}", _mcq(q, f"{h} giờ", wrong, rng, why)
+        return f"gio|{h}", _num(f"[[clock:{h}]] Đồng hồ chỉ ? giờ.", h, why)
+    if qtype == "mcq":
+        others = [x for x in (12 if h != 12 else 6, h % 12 + 1, (h + 5) % 12 + 1) if x != h]
+        return f"chongio|{h}", _mcq(f"Đồng hồ nào chỉ {h} giờ?", f"[[clock:{h}]]",
+                                    [f"[[clock:{x}]]" for x in others], rng,
+                                    f"Kim ngắn chỉ số {h}, kim dài chỉ số 12.")
+    h = rng.randint(1, 10)
+    d = rng.randint(1, 12 - h)
+    return f"saugio|{h}|{d}", _num(f"[[clock:{h}]] Đồng hồ đang chỉ {h} giờ. Sau {d} giờ nữa là mấy giờ? Trả lời: ? giờ.",
+                                   h + d, f"{h} + {d} = {h + d}: sau {d} giờ nữa là {h + d} giờ.")
+
+
+def _calendar(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.HH.06: các ngày trong tuần, lịch tờ."""
+    i = rng.randrange(7)
+    today = DAYS[i]
+    if qtype == "dung_sai":
+        pool = []
+        for j in rng.sample(range(7), 4):
+            pool.append((f"Sau {DAYS[j]} là {DAYS[(j + 1) % 7]}.", True))
+            pool.append((f"Sau {DAYS[j]} là {DAYS[(j + 2) % 7]}.", False))
+        pool.append(("Một tuần lễ có 7 ngày.", True))
+        raw = _ds(pool, k, rng, explanation="Thứ tự các ngày: " + ", ".join(DAYS) + ".")
+        return (f"ds_lich|{'|'.join(raw['statements'])}", raw) if raw else None
+    if qtype != "mcq":
+        return None
+    if level == "M1":
+        tomorrow = rng.random() < 0.5
+        right = DAYS[(i + 1) % 7] if tomorrow else DAYS[(i - 1) % 7]
+        word = "Ngày mai" if tomorrow else "Hôm qua"
+        return f"lich|{word}|{i}", _mcq(f"Hôm nay là {today}. {word} là:", right,
+                                        [DAYS[(i + d) % 7] for d in (2, -2, 1, -1) if DAYS[(i + d) % 7] != right],
+                                        rng, "Thứ tự các ngày: " + ", ".join(DAYS) + ".")
+    if level == "M2":
+        date = rng.randint(1, 30)
+        right = f"{DAYS[(i + 1) % 7]}, ngày {date + 1}"
+        wrong = [f"{DAYS[(i + 1) % 7]}, ngày {date}", f"{DAYS[(i - 1) % 7]}, ngày {date + 1}",
+                 f"{DAYS[(i + 2) % 7]}, ngày {date + 1}"]
+        return f"lichngay|{i}|{date}", _mcq(f"Tờ lịch hôm nay ghi: {today}, ngày {date}. Ngày mai là:", right, wrong,
+                                            rng, "Ngày mai là thứ liền sau và ngày liền sau.")
+    d = rng.randint(2, 3)
+    right = DAYS[(i + d) % 7]
+    return f"lichsau|{i}|{d}", _mcq(f"Hôm nay là {today}. Còn {d} ngày nữa là:", right,
+                                    [DAYS[(i + x) % 7] for x in (d - 1, d + 1, 1) if DAYS[(i + x) % 7] != right],
+                                    rng, f"Đếm tiếp {d} ngày từ {today}: " + ", ".join(
+                                        DAYS[(i + x) % 7] for x in range(1, d + 1)) + ".")
+
+
+# --- Tiếng Việt: âm, vần, dấu thanh, chính tả (from the Học vần and Chính tả banks) ---------------------------------
+def _bank(bank, topic: str):
+    return list(bank.TOPICS[topic].items)
+
+
+def _word(it) -> str:
+    return marked_word(it.text) or plain(it.text)
+
+
+def _phrase(it) -> str:
+    return plain(it.text)
+
+
+# Letters that write one sound (c/k/q, g/gh, ng/ngh): never offered against each other as "another sound".
+_SAME_SOUND = [{"c", "k", "q"}, {"g", "gh"}, {"ng", "ngh"}]
+
+
+def _same_sound(a: str, b: str) -> bool:
+    return a == b or any(a in g and b in g for g in _SAME_SOUND)
+
+
+def _has(word: str, topic: str, value: str) -> str:
+    """“Tiếng “cá” có âm đầu c.” / “… có vần eo.” / “… có dấu sắc.” / “… không có dấu thanh.”"""
+    if topic == "tv_dau_thanh":
+        return f"Tiếng “{word}” không có dấu thanh." if value == "không dấu" else f"Tiếng “{word}” có {value}."
+    return f"Tiếng “{word}” có {'âm đầu' if topic == 'tv_am_dau' else 'vần'} {value}."
+
+
+def _sound(level: str, qtype: str, rng: random.Random, k: int, topic: str) -> Built:
+    """V1.AV.01 (âm đầu) / V1.AV.03 (vần) / V1.AV.02 (dấu thanh)."""
+    what = {"tv_am_dau": "âm đầu", "tv_van": "vần", "tv_dau_thanh": "dấu thanh"}[topic]
+    items = _bank(phonics, topic)
+    it = rng.choice(items)
+    w, ans = _word(it), it.answer
+    if qtype == "dung_sai":
+        pool = []
+        for x in rng.sample(items, 5):
+            pool.append((_has(_word(x), topic, x.answer), True))
+            wrong = next((o for o in x.options if not _same_sound(o, x.answer)), None)
+            if wrong:
+                pool.append((_has(_word(x), topic, wrong), False))
+        raw = _ds(pool, k, rng, explanation=f"Đọc to từng tiếng và tìm {what}.")
+        return (f"ds_{topic}|{'|'.join(raw['statements'])}", raw) if raw else None
+    if qtype != "mcq":
+        return None
+    if level == "M1":
+        return f"{topic}|{w}", _mcq(f"{_phrase(it)}: tiếng “{w}” có {what} gì?", ans,
+                                    [o for o in it.options if not _same_sound(o, ans)], rng, _has(w, topic, ans))
+    # M2 / M3: find the word that has the sound
+    others = [x for x in items if not _same_sound(x.answer, ans) and _word(x) != w]
+    wrong = [_word(x) for x in rng.sample(others, min(3, len(others)))]
+    if topic == "tv_dau_thanh":
+        q = "Tiếng nào không có dấu thanh?" if ans == "không dấu" else f"Tiếng nào có {ans}?"
+    else:
+        q = f"Tiếng nào có {what} {ans}?"
+    return f"{topic}_tim|{ans}", _mcq(q, w, wrong, rng, _has(w, topic, ans))
+
+
+def _join(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """V1.AV.02: dấu thanh (M1, M3, Đ/S); ghép âm, vần thành tiếng (M2)."""
+    if qtype == "dung_sai" or level != "M2":
+        return _sound(level, qtype, rng, k, "tv_dau_thanh")
+    it = rng.choice(_bank(phonics, "tv_ghep_tieng"))
+    return f"ghep|{it.text}", _mcq(f"Ghép {it.text} được tiếng nào?", it.answer,
+                                   [o for o in it.options if o != it.answer], rng,
+                                   f"{it.text} → {it.answer}.")
+
+
+_SPELL_TOPICS = ("tv_c_k", "tv_g_gh", "tv_ng_ngh")
+_SPELL_RULE = "Viết k, gh, ngh trước e, ê, i; viết c, g, ng trước các chữ còn lại."
+
+
+def _spell(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """V1.AV.04: c/k, g/gh, ng/ngh."""
+    items = [it for t in _SPELL_TOPICS for it in _bank(spelling, t)]
+    it = rng.choice(items)
+    right = it.text.replace(GAP, it.answer)
+    wrongs = [it.text.replace(GAP, o) for o in it.options if o != it.answer]
+    if qtype == "dung_sai":
+        pool = []
+        for x in rng.sample(items, 5):
+            pool.append((f"“{x.text.replace(GAP, x.answer)}” viết đúng chính tả.", True))
+            bad = next(o for o in x.options if o != x.answer)
+            pool.append((f"“{x.text.replace(GAP, bad)}” viết đúng chính tả.", False))
+        raw = _ds(pool, k, rng, explanation=_SPELL_RULE)
+        return (f"ds_ct|{'|'.join(raw['statements'])}", raw) if raw else None
+    if qtype != "mcq":
+        return None
+    if level == "M1":
+        return f"ct|{it.text}", _mcq(f"Chọn chữ đúng điền vào chỗ chấm: {it.text.replace(GAP, '…')}", it.answer,
+                                     [o for o in it.options if o != it.answer], rng, _SPELL_RULE)
+    return f"ct_tu|{it.text}", _mcq("Từ nào viết đúng chính tả?", right, wrongs, rng, _SPELL_RULE)
+
+
+# --- dispatch --------------------------------------------------------------------------------------------------------
+_GENERATORS: Dict[str, Callable[[str, str, random.Random, int], Built]] = {
+    "T1.SO.01": lambda lv, t, r, k: _count(lv, t, r, k, 10),
+    "T1.SO.02": lambda lv, t, r, k: _compare(lv, t, r, k, 10),
+    "T1.SO.03": _parts,
+    "T1.SO.04": lambda lv, t, r, k: _sums(lv, t, r, k, 10),
+    "T1.SO.05": _two_ops,
+    "T1.SO.07": lambda lv, t, r, k: _count(lv, t, r, k, 100),
+    "T1.SO.08": lambda lv, t, r, k: _compare(lv, t, r, k, 100),
+    "T1.SO.09": lambda lv, t, r, k: _sums(lv, t, r, k, 100),
+    "T1.HH.01": _positions,
+    "T1.HH.02": _shapes,
+    "T1.HH.05": _clocks,
+    "T1.HH.06": _calendar,
+    "V1.AV.01": lambda lv, t, r, k: _sound(lv, t, r, k, "tv_am_dau"),
+    "V1.AV.02": _join,
+    "V1.AV.03": lambda lv, t, r, k: _sound(lv, t, r, k, "tv_van"),
+    "V1.AV.04": _spell,
+}
+
+
+def covers(outcome: str) -> bool:
+    return outcome in _GENERATORS
+
+
+def make(outcome: str, level: str, qtype: str, rng: random.Random, used: Set[str],
+         statements: Optional[int] = None) -> Optional[Raw]:
+    """One question for a blueprint cell, not asking what ``used`` already asks; None if no frame fits."""
+    gen = _GENERATORS.get(outcome)
+    if gen is None:
+        return None
+    for _ in range(TRIES):
+        try:
+            built = gen(level, qtype, rng, statements or 2)
+        except (ValueError, IndexError):
+            continue
+        if built is None:          # no frame for this cell, or this draw did not fit: draw again
+            continue
+        key, raw = built
+        if key in used:
+            continue
+        used.add(key)
+        return {**raw, "key": key}
+    return None
+
+
+__all__ = ["covers", "make"]

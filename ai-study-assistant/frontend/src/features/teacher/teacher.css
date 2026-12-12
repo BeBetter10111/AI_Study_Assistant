@@ -345,3 +345,24 @@ td .tc-bar-row {
   border-radius: 999px;
   background: var(--accent);
 }
+
+/* Pictures of a question as pupils see them (PaperEditor) */
+.tc-figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #fff;
+}
+.tc-figure .kid-figure {
+  width: 72px;
+  height: 72px;
+  margin: 0;
+}
+.tc-figure .kid-figure--row {
+  width: 48px;
+  height: 48px;
+}

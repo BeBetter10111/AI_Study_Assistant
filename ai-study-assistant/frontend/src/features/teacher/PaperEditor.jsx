@@ -1,8 +1,24 @@
 import { useState } from "react";
 import { getErrorMessage, teacherApi } from "../../services/api";
+import Figures from "../kids/KidFigure";
 import { LEVEL_NAMES, TYPE_NAMES, fmt } from "./labels";
 
 const LETTERS = "ABCD";
+const SOURCES = {
+  template: ["Mẫu chuẩn", "Câu do hệ thống tạo theo mẫu: đáp án và hình vẽ được tính sẵn, luôn đúng."],
+  ai: ["AI viết", "Câu do AI viết; hệ thống đã kiểm tra lại đáp án và đối chiếu với ma trận."],
+  teacher: ["Thầy/cô sửa", "Câu đã được thầy/cô sửa."],
+};
+
+// The pictures of a text ([[shape:…]], [[clock:…]]) as pupils will see them, under the field that holds the code.
+function Preview({ text }) {
+  if (!text || !text.includes("[[")) return null;
+  return (
+    <div className="tc-figure" aria-label="Hình học sinh sẽ thấy">
+      <Figures text={text} />
+    </div>
+  );
+}
 
 // One editable item per blueprint slot: the slot fixes the outcome, the level and the points; the teacher (or the AI)
 // writes the question and the key. The server writes the marking guide and runs the đối chiếu again on save.
@@ -104,6 +120,11 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
               <span className="tc-muted" title={slot.requirement}>
                 {slot.outcome} – {slot.requirement}
               </span>
+              {SOURCES[items[slot.no]?.source] && (
+                <span className="badge" title={SOURCES[items[slot.no].source][1]}>
+                  {SOURCES[items[slot.no].source][0]}
+                </span>
+              )}
               {c && (issues.length ? <span className="badge badge--err">⚠ Chưa đạt</span> : <span className="badge badge--ok">✓ Khớp</span>)}
             </div>
             {issues.length > 0 && (
@@ -140,6 +161,7 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
               <label className="field tc-grow">
                 <span className="label">Câu hỏi</span>
                 <textarea className="input" rows={2} value={d.question} readOnly={readOnly} onChange={(e) => update(slot.no, { question: e.target.value })} />
+                <Preview text={d.question} />
               </label>
             </div>
 
@@ -163,6 +185,7 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
                       placeholder={i < 3 ? "Phương án" : "Phương án (không bắt buộc)"}
                       onChange={(e) => update(slot.no, { options: d.options.map((x, j) => (j === i ? e.target.value : x)) })}
                     />
+                    <Preview text={o} />
                   </label>
                 ))}
               </div>

@@ -198,8 +198,8 @@ async def test_full_flow_pupils_take_the_test_and_the_teacher_sees_statistics(ap
     # A teacher edit that breaks the key blocks publishing until fixed.
     items = exam["items"]
     broken = [dict(it) for it in items]
-    target = next(it for it in broken if it["type"] == "dien_so")
-    target["answer"] = target["answer"] + 1
+    target = next(it for it in broken if it["type"] == "mcq")
+    target["answer"] = len(target["options"])          # points at no option
     res = await app_client.put(f"/api/teacher/exams/{eid}/paper", headers=teacher, json={"items": broken})
     assert not res.json()["check"]["ok"]
     assert (await app_client.post(f"/api/teacher/exams/{eid}/publish", headers=teacher)).status_code == 422

@@ -105,6 +105,9 @@ class ItemIn(BaseModel):
     explanation: str = Field(default="", max_length=paper.MAX_TEXT)
 
 
+_CONTENT = ("type", "question", "options", "statements", "answer")
+
+
 class PaperIn(BaseModel):
     items: List[ItemIn] = Field(max_length=bp.MAX_QUESTIONS)
 
@@ -180,6 +183,8 @@ def exam_detail(exam: ClassExam, cls: SchoolClass) -> Dict[str, Any]:
     out["passage"] = (doc or {}).get("passage") or opts.get("passage")
     out["items"] = (doc or {}).get("items")
     out["check"] = _loads(exam.check_json, None)
+    done = jobs.progress_of(exam.id) if exam.status == "generating" else None
+    out["progress"] = {"done": done[0], "total": done[1]} if done else None
     return out
 
 
@@ -381,14 +386,22 @@ async def save_paper(exam_id: str, payload: PaperIn, db: AsyncSession = Depends(
     _need(exam, "blueprint_approved", "paper_ready", what="sửa đề")
     rows = _loads(exam.blueprint_json, [])
     given = {i.no: i.model_dump() for i in payload.items}
+    doc = _loads(exam.paper_json, {}) or {}
+    before = {it.get("no"): it for it in doc.get("items") or []}
     items = []
     for slot in generation.slots(rows):
         raw = given.get(slot["no"]) or {"type": slot["type"], "question": ""}
         item, _ = paper.finish_item(raw, no=slot["no"], row={"id": slot["row"], "outcome": slot["outcome"],
                                                              "level": slot["level"]},
                                     points=slot["points"], qtype=raw.get("type") or slot["type"])
+        old = before.get(slot["no"]) or {}
+        if all(old.get(k) == item.get(k) for k in _CONTENT):
+            for k in ("key", "source", "warnings"):     # unchanged: still the code's / the AI's question
+                if old.get(k):
+                    item[k] = old[k]
+        else:
+            item["source"] = "teacher"
         items.append(item)
-    doc = _loads(exam.paper_json, {}) or {}
     passage = doc.get("passage") or jobs.settings_of(exam).get("passage")
     exam.paper_json = json.dumps({"passage": passage, "items": items}, ensure_ascii=False)
     exam.check_json = json.dumps(paper.check(items, rows), ensure_ascii=False)

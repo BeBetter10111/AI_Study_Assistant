@@ -94,10 +94,18 @@ def fake_llm(*, bad_first=False):
                              {"outcome": "T1.SO.08", "level": "M2", "count": 3},
                              {"outcome": "T1.SO.10", "level": "M3", "count": 2},
                              {"outcome": "NGOAI.PHAM.VI", "level": "M1", "count": 2}]}
-        if name == "Review":
-            return {"matches_requirement": True, "level_ok": True, "clear": True, "answer_correct": True}
+        if name == "ReviewBatch":
+            nos = [int(n) for n in re.findall(r"^- Câu (\d+) ", prompt, re.M)]
+            return {"reviews": [{"no": n, "matches_requirement": True, "level_ok": True, "clear": True,
+                                 "answer_correct": True} for n in nos]}
         k = int(re.search(r"Viết (\d+) câu", prompt).group(1))
         seed = calls["n"] * 7
+        if name == "WordBatch":
+            wrong = bad_first and calls["n"] < 4
+            return {"questions": [{"question": f"Lan có {20 + seed % 40 + i} cái kẹo, mẹ cho thêm "
+                                               f"{11 if not wrong else 19} cái. Hỏi Lan có tất cả bao nhiêu cái kẹo?",
+                                   "expression": f"{20 + seed % 40 + i} + {11 if not wrong else 19}",
+                                   "explanation": "Thêm vào thì làm phép cộng."} for i in range(k)]}
         if name == "MCQBatch":
             return {"questions": [{"question": f"Tính: {10 + seed % 50 + i} + 1 = ?",
                                    "options": [str(11 + seed % 50 + i), "5", "9"], "answer_index": 0,
@@ -112,6 +120,7 @@ def fake_llm(*, bad_first=False):
                                               f"{seed % 30 + i + 40} < {seed % 30 + i}", "50 > 5",
                                               "3 = 4"][:4],
                                "answers": [True, False, True, False]} for i in range(k)]}
+    llm.calls = calls
     return llm
 
 

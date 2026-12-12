@@ -41,6 +41,9 @@ _BLANK_EXPR_RE = re.compile(_EXPR + r"\s*=\s*(?:\?|…|\.{2,}|_+|□)")
 _FULL_EXPR_RE = re.compile(r"^\s*" + _EXPR + r"\s*=\s*(\d+)\s*$")
 _COMPARE_RE = re.compile(r"^\s*(\d+)\s*([<>=])\s*(\d+)\s*$")
 _WORD_RE = re.compile(r"\w+", re.UNICODE)
+# A question that points at a picture it does not have ("quan sát hình dưới đây…") cannot be answered.
+_PICTURE_TALK_RE = re.compile(r"hình vẽ|hình (?:bên|dưới|sau)(?: đây)?|bức tranh|trong tranh|quan sát (?:hình|tranh)",
+                              re.IGNORECASE)
 
 
 # --- points and guide ------------------------------------------------------------------------------------------------
@@ -72,8 +75,19 @@ def guide_for(item: Mapping[str, Any]) -> str:
 
 
 # --- item cleaning ---------------------------------------------------------------------------------------------------
+def _repair_tokens(text: str) -> str:
+    """``[[vuong:do:to]]`` (the "shape:" forgotten) → ``[[shape:vuong:do:to]]`` when the rest is a valid shape."""
+    def fix(m: re.Match) -> str:
+        parts = m.group(1).split(":")
+        if len(parts) == 3 and parts[0] in SHAPE_KINDS and parts[1] in SHAPE_COLOURS \
+                and parts[2] in SHAPE_VARIANTS[parts[0]]:
+            return f"[[shape:{m.group(1)}]]"
+        return m.group(0)
+    return _TOKEN_RE.sub(fix, text)
+
+
 def _text(v: Any, limit: int) -> str:
-    return re.sub(r"\s+", " ", str(v or "")).strip()[:limit]
+    return _repair_tokens(re.sub(r"\s+", " ", str(v or "")).strip()[:limit])
 
 
 def clean_item(raw: Mapping[str, Any], *, qtype: str) -> Tuple[Optional[Dict[str, Any]], List[str]]:
@@ -204,7 +218,13 @@ def range_problems(item: Mapping[str, Any]) -> List[str]:
 
 
 def _words(item: Mapping[str, Any]) -> set:
-    return {w.lower() for text in _all_text(item) for w in _WORD_RE.findall(_strip_tokens(text))}
+    """Words of a question, its pictures counted as words (two questions about different pictures differ)."""
+    out = set()
+    for text in _all_text(item):
+        out |= {m.group(0) for m in _TOKEN_RE.finditer(text)}
+        out |= {w.lower() for w in _WORD_RE.findall(_strip_tokens(text))}
+        out |= {w for w in _strip_tokens(text).split() if w and not _WORD_RE.search(w)}   # emoji pictures
+    return out
 
 
 def similarity(a: Mapping[str, Any], b: Mapping[str, Any]) -> float:
@@ -212,6 +232,34 @@ def similarity(a: Mapping[str, Any], b: Mapping[str, Any]) -> float:
     if not wa or not wb:
         return 0.0
     return len(wa & wb) / len(wa | wb)
+
+
+def _key_text(item: Mapping[str, Any]) -> str:
+    """The right answer as text (the option, the number, or the Đ/S statements)."""
+    a, t = item.get("answer"), item.get("type")
+    if t == "mcq" and isinstance(a, int) and 0 <= a < len(item.get("options") or []):
+        return str(item["options"][a]).lower()
+    if t == "dung_sai" and isinstance(a, list):
+        return "|".join(f"{s}={v}" for s, v in zip(item.get("statements") or [], a)).lower()
+    return str(a)
+
+
+def _content(item: Mapping[str, Any]) -> str:
+    return re.sub(r"\s+", " ", " ".join(_all_text(item))).strip().lower()
+
+
+def duplicate(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """Two questions that ask the same thing.
+
+    Code-built questions carry a ``key`` naming what they ask: equal keys repeat, different keys do not. Otherwise
+    the same text is a repeat, and so is a question that shares most words (pictures included) AND has the same
+    answer ("3 + 4 = ?" and "4 + 3 = ?"); a counting question about 3 apples and one about 5 apples is not.
+    """
+    if a.get("key") and b.get("key"):
+        return a["key"] == b["key"]
+    if _content(a) and _content(a) == _content(b):
+        return True
+    return similarity(a, b) >= DUPLICATE_SIMILARITY and _key_text(a) == _key_text(b)
 
 
 def item_problems(item: Mapping[str, Any]) -> List[str]:
@@ -224,6 +272,9 @@ def item_problems(item: Mapping[str, Any]) -> List[str]:
         out += token_problems(text)
     out += arithmetic_problems(item)
     out += range_problems(item)
+    texts = _all_text(item)
+    if _PICTURE_TALK_RE.search(item.get("question", "")) and not any(_TOKEN_RE.search(t) for t in texts):
+        out.append("Câu nhắc tới hình vẽ nhưng không có hình nào.")
     if item.get("type") == "dung_sai" and item.get("statements"):
         each = float(item.get("points", 0)) / len(item["statements"])
         if _quarters(each) is None:
@@ -265,7 +316,7 @@ def check(items: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]])
             issues.append(f"Dạng câu {QTYPE_NAMES.get(item.get('type'), item.get('type'))} không dùng cho yêu cầu {o.id}.")
         issues += item_problems(item)
         for prev in items[:idx]:
-            if similarity(prev, item) >= DUPLICATE_SIMILARITY:
+            if prev.get("question") and duplicate(prev, item):
                 issues.append(f"Trùng ý với câu {prev.get('no')}.")
                 break
         q = _quarters(float(item.get("points", 0)))
@@ -299,6 +350,9 @@ def finish_item(raw: Mapping[str, Any], *, no: int, row: Mapping[str, Any], poin
                             "options": raw.get("options"), "statements": raw.get("statements"),
                             "answer": raw.get("answer")})
     item.update(no=no, row=row["id"], outcome=row["outcome"], level=row["level"], points=float(points))
+    for extra in ("key", "source"):              # what a code-built question asks / who wrote it
+        if isinstance(raw.get(extra), str) and raw[extra]:
+            item[extra] = raw[extra][:200]
     item = {k: v for k, v in item.items() if v is not None or k == "answer"}
     if cleaned is not None:
         item["guide"] = guide_for(item)
@@ -452,5 +506,5 @@ def to_docx(*, title: str, class_name: str, subject: str, term: str, duration_mi
     return buf.getvalue()
 
 
-__all__ = ["QTYPES", "QTYPE_NAMES", "check", "clean_item", "dung_sai_parts", "finish_item", "grade", "guide_for",
+__all__ = ["QTYPES", "QTYPE_NAMES", "check", "clean_item", "duplicate", "dung_sai_parts", "finish_item", "grade", "guide_for",
            "public_items", "review_items", "to_docx"]

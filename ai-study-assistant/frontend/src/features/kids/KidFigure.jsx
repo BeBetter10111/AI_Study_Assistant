@@ -7,7 +7,7 @@ const TOKEN = /(\[\[[a-z_]+(?::[a-z0-9_]+)*\]\])/;
 const COLOURS = { do: "#ef5350", xanh: "#42a5f5", vang: "#ffca28", tim: "#ab47bc" };
 const STROKE = { stroke: "#3b3355", strokeWidth: 4, strokeLinejoin: "round" };
 
-function Shape({ kind, colour, variant }) {
+function Shape({ kind, colour, variant, many }) {
   const fill = COLOURS[colour] || COLOURS.xanh;
   let body = null;
   if (kind === "tron") {
@@ -37,19 +37,19 @@ function Shape({ kind, colour, variant }) {
   }
   if (!body) return null;
   return (
-    <svg className="kid-figure" viewBox="0 0 160 160" role="img" aria-label="hình">
+    <svg className={`kid-figure${many ? " kid-figure--row" : ""}`} viewBox="0 0 160 160" role="img" aria-label="hình">
       {body}
     </svg>
   );
 }
 
-function Clock({ hour }) {
+function Clock({ hour, many }) {
   const h = Number(hour) % 12;
   const hourAngle = (h * 30 * Math.PI) / 180;
   const hx = 80 + 34 * Math.sin(hourAngle);
   const hy = 80 - 34 * Math.cos(hourAngle);
   return (
-    <svg className="kid-figure kid-figure--clock" viewBox="0 0 160 160" role="img" aria-label="đồng hồ">
+    <svg className={`kid-figure kid-figure--clock${many ? " kid-figure--row" : ""}`} viewBox="0 0 160 160" role="img" aria-label="đồng hồ">
       <circle cx="80" cy="80" r="72" fill="#fffdf5" stroke="#3b3355" strokeWidth="5" />
       {Array.from({ length: 12 }, (_, i) => {
         const n = i + 1;
@@ -77,16 +77,18 @@ function Clock({ hour }) {
   );
 }
 
-function Figure({ token }) {
+function Figure({ token, many }) {
   const [name, ...args] = token.slice(2, -2).split(":");
-  if (name === "shape") return <Shape kind={args[0]} colour={args[1]} variant={args[2]} />;
-  if (name === "clock") return <Clock hour={args[0]} />;
+  if (name === "shape") return <Shape kind={args[0]} colour={args[1]} variant={args[2]} many={many} />;
+  if (name === "clock") return <Clock hour={args[0]} many={many} />;
   return null;
 }
 
+// Several pictures in one text (a row of shapes to count) are drawn small, side by side.
 export default function Figures({ text }) {
-  return (text || "")
-    .split(TOKEN)
-    .map((part, i) => (i % 2 ? <Figure key={i} token={part} /> : part))
+  const parts = (text || "").split(TOKEN);
+  const many = parts.length > 3;
+  return parts
+    .map((part, i) => (i % 2 ? <Figure key={i} token={part} many={many} /> : part))
     .filter((part) => part !== "");
 }

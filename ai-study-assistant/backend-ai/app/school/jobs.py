@@ -11,8 +11,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import uuid
-from typing import Callable, Optional, Set
+from typing import Callable, Dict, Optional, Set, Tuple
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
@@ -27,6 +28,12 @@ logger = logging.getLogger(__name__)
 
 _tasks: Set[asyncio.Task] = set()
 _llm_factory: Optional[Callable[[], generation.LLM]] = None
+# Questions written so far by a running paper job: exam id → (done, total). In memory: the job runs in this process.
+_progress: Dict[uuid.UUID, Tuple[int, int]] = {}
+
+
+def progress_of(exam_id: uuid.UUID) -> Optional[Tuple[int, int]]:
+    return _progress.get(exam_id)
 
 
 def llm() -> generation.LLM:
@@ -125,11 +132,16 @@ async def _run_paper(exam_id: uuid.UUID) -> None:
         grade = cls.grade
         subj = curriculum.subject(cls.grade, exam.subject)
         passage = settings_of(exam).get("passage")
+    def tell(done: int, total: int) -> None:
+        _progress[exam_id] = (done, total)
+
     try:
+        # A new draw each time: "Sinh đề" again gives a different paper.
         items = await run_in_threadpool(generation.make_paper, llm(), grade=grade, subject_title=subj.title,
-                                        rows=rows, passage=passage)
+                                        rows=rows, passage=passage, seed=secrets.randbits(64), progress=tell)
         report = paper.check(items, rows)
     except Exception:  # noqa: BLE001 - recorded for the teacher
+        _progress.pop(exam_id, None)
         logger.warning("Paper job for exam %s failed", exam_id, exc_info=True)
         async with coredb.async_session() as session:
             exam = await session.get(ClassExam, exam_id)
@@ -138,6 +150,7 @@ async def _run_paper(exam_id: uuid.UUID) -> None:
                 exam.job_error = "AI gặp lỗi khi sinh đề. Thầy/cô bấm “Sinh đề” để thử lại."
                 await session.commit()
         return
+    _progress.pop(exam_id, None)
     async with coredb.async_session() as session:
         exam = await session.get(ClassExam, exam_id)
         if exam is None or exam.status != "generating":
