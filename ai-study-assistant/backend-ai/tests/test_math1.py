@@ -104,3 +104,18 @@ async def test_session_and_marking(app_client):
 async def test_math_is_for_lop1(app_client):
     headers, _ = await _register(app_client, "kidm2", 2)
     assert (await app_client.get("/api/kids/math/topics", headers=headers)).json() == []
+
+
+def test_picture_tokens_hold_no_gap_or_mark():
+    # "_" is an item's gap and "*" a marked word: a token holding one was cut in two on screen ("chu_nhat").
+    for it in math1.ITEMS.values():
+        for token in re.findall(r"\[\[.*?\]\]", it.text):
+            assert "_" not in token and "*" not in token, it.id
+        assert it.text.count("_") == ("_" in re.sub(r"\[\[.*?\]\]", "", it.text)), it.id
+
+
+def test_every_shape_is_asked_including_thoi_and_bau_duc():
+    kinds = {re.match(r"\[\[shape:(\w+):", it.text).group(1) for it in math1.TOPICS["m1_hinh"].items}
+    assert kinds == set(math1.SHAPES) == {"tron", "vuong", "tamgiac", "chunhat", "thoi", "bauduc"}
+    for it in math1.TOPICS["m1_hinh"].items:      # each choice is a shape the web app can draw and name
+        assert set(it.options) <= set(math1.SHAPES.values()) and len(it.options) == 4

@@ -18,13 +18,14 @@ an item id is ``<topic>:<index>`` in its list, so **only add items at the end of
 topic's code: stored answers refer to the ids.
 
 A picture in an item's text is a token the web app draws: ``[[shape:<kind>:<colour>:<variant>]]`` (kind: tron,
-vuong, tam_giac, chu_nhat) and ``[[clock:<hour>]]``. Every item is read aloud (lớp 1 cannot read yet): ``say_for``.
+vuong, tamgiac, chunhat, thoi, bauduc: letters only, see ``SHAPES``) and ``[[clock:<hour>]]``. Every item is read aloud (lớp 1 cannot read yet): ``say_for``.
 """
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from app.kids.tv_practice import GAP, Bank, Item, Topic
+from app.kids.tv_practice import GAP, MARK, Bank, Item, Topic
 
 GRADE = 1
 
@@ -142,29 +143,53 @@ def _read_rows() -> List[Row]:
     return rows
 
 
-SHAPES = {"tron": "hình tròn", "vuong": "hình vuông", "tam_giac": "hình tam giác", "chu_nhat": "hình chữ nhật"}
+# Shape kinds in a picture token: letters only. "_" is the gap of an item and "*" marks a word, so a token holding
+# either would be cut there by the web app (``_build`` checks it).
+SHAPES = {"tron": "hình tròn", "vuong": "hình vuông", "tamgiac": "hình tam giác", "chunhat": "hình chữ nhật",
+          "thoi": "hình thoi", "bauduc": "hình bầu dục"}
+_FIRST_FOUR = ["tron", "vuong", "tamgiac", "chunhat"]     # the first items: keep their order (ids refer to it)
 _COLOURS = ["do", "xanh", "vang", "tim"]
-_VARIANTS = {"tron": ["to", "nho"], "vuong": ["to", "nho"], "tam_giac": ["deu", "vuong", "bet"],
-             "chu_nhat": ["ngang", "dung"]}
+_VARIANTS = {"tron": ["to", "nho"], "vuong": ["to", "nho"], "tamgiac": ["deu", "vuong", "bet"],
+             "chunhat": ["ngang", "dung"]}
+# Added later (appended, so the ids above stay): hình thoi and hình bầu dục, and the shapes each is mistaken for
+# among the choices (vuông / thoi / chữ nhật, tròn / bầu dục).
+_MORE_SHAPES = [
+    ("thoi", "do", "dung", ["vuong", "chunhat", "tamgiac"]),
+    ("bauduc", "xanh", "ngang", ["tron", "chunhat", "thoi"]),
+    ("thoi", "xanh", "ngang", ["vuong", "chunhat", "bauduc"]),
+    ("bauduc", "do", "dung", ["tron", "chunhat", "tamgiac"]),
+    ("tron", "xanh", "vua", ["bauduc", "vuong", "thoi"]),
+    ("vuong", "tim", "vua", ["thoi", "chunhat", "tron"]),
+    ("thoi", "vang", "dung", ["vuong", "tamgiac", "bauduc"]),
+    ("bauduc", "tim", "ngang", ["tron", "thoi", "chunhat"]),
+    ("chunhat", "xanh", "dai", ["vuong", "thoi", "bauduc"]),
+    ("thoi", "tim", "ngang", ["chunhat", "vuong", "tron"]),
+    ("bauduc", "vang", "dung", ["tron", "vuong", "thoi"]),
+]
 
 
 def _shape_rows() -> List[Row]:
     rows = []
     for i, colour in enumerate(_COLOURS):
-        for kind, name in SHAPES.items():
+        for kind in _FIRST_FOUR:
+            name = SHAPES[kind]
             variants = _VARIANTS[kind]
             variant = variants[i % len(variants)]
-            others = [n for k, n in SHAPES.items() if k != kind]
+            others = [SHAPES[k] for k in _FIRST_FOUR if k != kind]
             rows.append((f"[[shape:{kind}:{colour}:{variant}]]", [name, *others], name, "Đây là hình gì?"))
     for i, colour in enumerate(reversed(_COLOURS)):
-        for kind, name in SHAPES.items():
+        for kind in _FIRST_FOUR:
+            name = SHAPES[kind]
             variants = _VARIANTS[kind]
             variant = variants[(i + 1) % len(variants)]
             text = f"[[shape:{kind}:{colour}:{variant}]]"
             if any(r[0] == text for r in rows):
                 continue
-            others = [n for k, n in SHAPES.items() if k != kind]
+            others = [SHAPES[k] for k in _FIRST_FOUR if k != kind]
             rows.append((text, [name, *others], name, "Đây là hình gì?"))
+    for kind, colour, variant, mistaken_for in _MORE_SHAPES:
+        rows.append((f"[[shape:{kind}:{colour}:{variant}]]", [SHAPES[kind], *(SHAPES[k] for k in mistaken_for)],
+                     SHAPES[kind], "Đây là hình gì?"))
     return rows
 
 
@@ -219,9 +244,11 @@ _SPECS = [
      "Chỉ số trên lịch, bảng số cho con đọc; chú ý các số có 1, 4, 5 ở hàng đơn vị (21, 24, 25).",
      "đọc sai số", "Số này đọc là gì?", _read_rows),
     ("m1_hinh", "🔺 Hình phẳng", "Toán 1: nhận dạng hình",
-     "Hình tròn không có góc. Hình vuông có 4 cạnh dài bằng nhau. Hình chữ nhật có 4 cạnh, 2 cạnh dài và 2 cạnh "
-     "ngắn. Hình tam giác có 3 cạnh.",
-     "Cùng con tìm các hình trong nhà: mặt đồng hồ (tròn), cửa (chữ nhật), miếng bánh cắt chéo (tam giác).",
+     "Hình tròn tròn đều, không có góc; hình bầu dục giống quả trứng, dài hơn hình tròn. Hình vuông có 4 cạnh dài "
+     "bằng nhau và 4 góc vuông. Hình thoi cũng có 4 cạnh bằng nhau nhưng trông như bị nghiêng, đứng trên một góc. "
+     "Hình chữ nhật có 4 cạnh, 2 cạnh dài và 2 cạnh ngắn. Hình tam giác có 3 cạnh.",
+     "Cùng con tìm các hình trong nhà: mặt đồng hồ (tròn), quả trứng (bầu dục), cửa (chữ nhật), miếng bánh cắt "
+     "chéo (tam giác), con diều (thoi).",
      "nhầm tên hình", "Đây là hình gì?", _shape_rows),
     ("m1_xem_gio", "🕒 Xem giờ", "Toán 1: xem giờ đúng",
      "Kim ngắn chỉ giờ, kim dài chỉ phút. Kim dài chỉ số 12 thì là giờ đúng: kim ngắn chỉ số mấy là mấy giờ.",
@@ -242,6 +269,8 @@ def _build() -> Tuple[List[Topic], Dict[str, str]]:
             options = tuple(options)
             assert answer in options and len(set(options)) == len(options), (code, text, options)
             assert text.count(GAP) <= 1, (code, text)
+            for token in re.findall(r"\[\[.*?\]\]", text):
+                assert GAP not in token and MARK not in token, (code, text)
             item = Item(f"{code}:{i}", code, text, options, answer)
             items.append(item)
             said[item.id] = say
