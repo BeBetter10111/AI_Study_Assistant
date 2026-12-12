@@ -1,0 +1,160 @@
+{
+  "grade": 1,
+  "topics": [
+    {
+      "code": "en_hello",
+      "title": "👋 Chào hỏi",
+      "label": "Tiếng Anh: chào hỏi",
+      "parent_tip": "Mỗi sáng chào con “Good morning”, tối chúc “Good night”; khi con nhận quà nhắc con nói “Thank you”.",
+      "words": [
+        ["hello", "🙋", "xin chào"],
+        ["goodbye", "👋", "tạm biệt"],
+        ["good morning", "🌅", "chào buổi sáng"],
+        ["good night", "🌙", "chúc ngủ ngon"],
+        ["thank you", "🙏", "cảm ơn"],
+        ["sorry", "🙇", "xin lỗi"]
+      ]
+    },
+    {
+      "code": "en_numbers",
+      "title": "🔢 Số đếm",
+      "label": "Tiếng Anh: số đếm 1–10",
+      "parent_tip": "Đếm đồ vật trong nhà bằng tiếng Anh cùng con: one, two, three… khi lên cầu thang hoặc xếp đồ chơi.",
+      "words": [
+        ["one", "1", "số một"],
+        ["two", "2", "số hai"],
+        ["three", "3", "số ba"],
+        ["four", "4", "số bốn"],
+        ["five", "5", "số năm"],
+        ["six", "6", "số sáu"],
+        ["seven", "7", "số bảy"],
+        ["eight", "8", "số tám"],
+        ["nine", "9", "số chín"],
+        ["ten", "10", "số mười"]
+      ]
+    },
+    {
+      "code": "en_colors",
+      "title": "🎨 Màu sắc",
+      "label": "Tiếng Anh: màu sắc",
+      "parent_tip": "Khi tô màu hoặc mặc quần áo, hỏi con “What colour?” rồi cùng nói tên màu: red, blue, green…",
+      "words": [
+        ["red", "🔴", "màu đỏ"],
+        ["blue", "🔵", "màu xanh dương"],
+        ["green", "🟢", "màu xanh lá"],
+        ["yellow", "🟡", "màu vàng"],
+        ["orange", "🟠", "màu cam"],
+        ["purple", "🟣", "màu tím"],
+        ["black", "⚫", "màu đen"],
+        ["white", "⚪", "màu trắng"],
+        ["brown", "🟤", "màu nâu"]
+      ]
+    },
+    {
+      "code": "en_animals",
+      "title": "🐶 Con vật",
+      "label": "Tiếng Anh: con vật",
+      "parent_tip": "Xem tranh hoặc đi sở thú, chỉ vào con vật và nói tên tiếng Anh; cho con bắt chước tiếng kêu để nhớ lâu.",
+      "words": [
+        ["cat", "🐱", "con mèo"],
+        ["dog", "🐶", "con chó"],
+        ["fish", "🐟", "con cá"],
+        ["bird", "🐦", "con chim"],
+        ["duck", "🦆", "con vịt"],
+        ["chicken", "🐔", "con gà"],
+        ["pig", "🐷", "con lợn"],
+        ["cow", "🐮", "con bò"],
+        ["monkey", "🐵", "con khỉ"],
+        ["elephant", "🐘", "con voi"],
+        ["lion", "🦁", "con sư tử"],
+        ["tiger", "🐯", "con hổ"],
+        ["rabbit", "🐰", "con thỏ"],
+        ["frog", "🐸", "con ếch"],
+        ["bear", "🐻", "con gấu"],
+        ["horse", "🐴", "con ngựa"]
+      ]
+    },
+    {
+      "code": "en_family",
+      "title": "👨‍👩‍👧 Gia đình",
+      "label": "Tiếng Anh: gia đình",
+      "parent_tip": "Xem ảnh gia đình cùng con và hỏi “Who is this?” — “This is my mother.”",
+      "words": [
+        ["father", "👨", "bố"],
+        ["mother", "👩", "mẹ"],
+        ["brother", "👦", "anh trai, em trai"],
+        ["sister", "👧", "chị gái, em gái"],
+        ["baby", "👶", "em bé"],
+        ["grandfather", "👴", "ông"],
+        ["grandmother", "👵", "bà"]
+      ]
+    },
+    {
+      "code": "en_body",
+      "title": "👃 Cơ thể",
+      "label": "Tiếng Anh: các bộ phận cơ thể",
+      "parent_tip": "Chơi “Touch your nose!”: bố mẹ nói, con chạm đúng chỗ — rồi đổi vai cho con ra lệnh.",
+      "words": [
+        ["eye", "👁️", "con mắt"],
+        ["ear", "👂", "cái tai"],
+        ["nose", "👃", "cái mũi"],
+        ["mouth", "👄", "cái miệng"],
+        ["hand", "✋", "bàn tay"],
+        ["foot", "🦶", "bàn chân"],
+        ["leg", "🦵", "cái chân"],
+        ["tooth", "🦷", "cái răng"]
+      ]
+    },
+    {
+      "code": "en_school",
+      "title": "🎒 Đồ dùng học tập",
+      "label": "Tiếng Anh: đồ dùng học tập",
+      "parent_tip": "Khi soạn cặp, cho con vừa cất từng món vừa nói: book, pencil, ruler…",
+      "words": [
+        ["book", "📖", "quyển sách"],
+        ["pen", "🖊️", "cái bút mực"],
+        ["pencil", "✏️", "cái bút chì"],
+        ["ruler", "📏", "cái thước kẻ"],
+        ["bag", "🎒", "cái cặp"],
+        ["crayon", "🖍️", "bút sáp màu"],
+        ["scissors", "✂️", "cái kéo"],
+        ["chair", "🪑", "cái ghế"]
+      ]
+    },
+    {
+      "code": "en_food",
+      "title": "🍎 Đồ ăn",
+      "label": "Tiếng Anh: đồ ăn, hoa quả",
+      "parent_tip": "Trong bữa ăn, hỏi con “Do you like apples?” và cho con trả lời “Yes” hoặc “No”.",
+      "words": [
+        ["apple", "🍎", "quả táo"],
+        ["banana", "🍌", "quả chuối"],
+        ["orange", "🍊", "quả cam"],
+        ["grapes", "🍇", "quả nho"],
+        ["milk", "🥛", "sữa"],
+        ["bread", "🍞", "bánh mì"],
+        ["egg", "🥚", "quả trứng"],
+        ["cake", "🍰", "bánh ngọt"],
+        ["rice", "🍚", "cơm"],
+        ["ice cream", "🍦", "kem"],
+        ["water", "💧", "nước"]
+      ]
+    },
+    {
+      "code": "en_toys",
+      "title": "🧸 Đồ chơi",
+      "label": "Tiếng Anh: đồ chơi",
+      "parent_tip": "Khi chơi cùng con, gọi tên đồ chơi bằng tiếng Anh: “Give me the ball, please!”",
+      "words": [
+        ["ball", "⚽", "quả bóng"],
+        ["teddy bear", "🧸", "gấu bông"],
+        ["kite", "🪁", "cái diều"],
+        ["car", "🚗", "ô tô"],
+        ["robot", "🤖", "người máy"],
+        ["train", "🚂", "tàu hỏa"],
+        ["balloon", "🎈", "bóng bay"],
+        ["drum", "🥁", "cái trống"]
+      ]
+    }
+  ]
+}

@@ -341,6 +341,14 @@ class Bank:
     def ask_for(self, skill: str) -> Optional[str]:
         return self.topics[skill].ask
 
+    def rule_for_item(self, it: Item) -> str:
+        """What is shown after a wrong answer: the topic's rule (a bank may say something about the item itself)."""
+        return self.rule_for(it.skill)
+
+    def meaning_for(self, it: Item) -> Optional[str]:
+        """The meaning of the item's word, for a bank of foreign words (Tiếng Anh); None elsewhere."""
+        return None
+
     def listen_for(self, skill: str) -> bool:
         return self.topics[skill].listen
 

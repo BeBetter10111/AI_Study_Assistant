@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from app.kids import grammar, math1, phonics, reading, spelling, writing
+from app.kids import english, grammar, math1, phonics, reading, spelling, writing
 from app.kids import worksheet as ws
 
 STRONG_MIN, STRONG_ACC = 5, 90
@@ -61,9 +61,9 @@ TIPS = {
                       "“nhiều hơn”, “mỗi”, “chia đều”, rồi vẽ sơ đồ hoặc dùng đồ vật thật để con thấy phép tính.",
 }
 
-# Skills practised by choosing (Tiếng Việt ``tv_*``, Toán lớp 1 ``m1_*``): label, mistake, tip per topic.
+# Skills practised by choosing (Tiếng Việt ``tv_*``, Toán lớp 1 ``m1_*``, Tiếng Anh ``en_*``): label, mistake, tip.
 _TV_TOPICS = {**phonics.TOPICS, **spelling.TOPICS, **grammar.TOPICS, **reading.TOPICS, **writing.TOPICS,
-              **math1.TOPICS}
+              **math1.TOPICS, **english.TOPICS}
 
 _OP_WORD = {"add": "cộng", "sub": "trừ", "mul": "nhân", "div": "chia"}
 

@@ -17,30 +17,49 @@ export const speakable = (text) =>
 
 export const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
 
-// The browser's Vietnamese voice, best first. Without one, Chrome reads Vietnamese with an English voice, which a
-// child cannot understand, so we never speak without it. Edge's online voices (HoaiMy, NamMinh) sound the best.
-export const pickVietnameseVoice = () => {
+// The browser's voice for a language ("vi", "en"), best first. Without a Vietnamese one, Chrome reads Vietnamese
+// with an English voice, which a child cannot understand, so we never speak a language without its own voice.
+// Edge's online voices (HoaiMy, NamMinh; Aria, Jenny…) sound the best. English: American or British first.
+const LANG = { vi: /^vi([-_]|$)/i, en: /^en([-_]|$)/i };
+export const pickVoice = (lang = "vi") => {
   if (!canSpeak) return null;
-  const vi = window.speechSynthesis.getVoices().filter((v) => /^vi([-_]|$)/i.test(v.lang));
-  const score = (v) => (/natural|online|hoaimy|namminh/i.test(v.name) ? 3 : /google/i.test(v.name) ? 2 : 1);
-  return vi.sort((a, b) => score(b) - score(a))[0] || null;
+  const voices = window.speechSynthesis.getVoices().filter((v) => LANG[lang].test(v.lang));
+  const score = (v) =>
+    (/natural|online|hoaimy|namminh/i.test(v.name) ? 4 : /google/i.test(v.name) ? 2 : 1) +
+    (lang === "en" && /^en[-_](us|gb)/i.test(v.lang) ? 1 : 0);
+  return voices.sort((a, b) => score(b) - score(a))[0] || null;
 };
+export const pickVietnameseVoice = () => pickVoice("vi");
 
-// Speak `text` in Vietnamese, a little slower for young listeners. False when this device has no Vietnamese voice.
-export const speakVietnamese = (text, onEnd) => {
-  const voice = pickVietnameseVoice();
-  if (!voice) return false;
+// Speak several parts one after another, each in its own language: [{text, lang: "vi" | "en"}] (a plain string is
+// Vietnamese). A little slower for young listeners, English slower still. False, and silent, when this device lacks
+// a voice for one of the languages.
+export const speakParts = (parts, onEnd) => {
+  const list = (Array.isArray(parts) ? parts : [parts])
+    .map((p) => (typeof p === "string" ? { text: p, lang: "vi" } : p))
+    .map((p) => ({ ...p, text: speakable(p.text) }))
+    .filter((p) => p.text);
+  if (!list.length) return false;
+  const voices = list.map((p) => pickVoice(p.lang || "vi"));
+  if (voices.some((v) => !v)) return false;
   const synth = window.speechSynthesis;
   synth.cancel();
-  const utter = new SpeechSynthesisUtterance(speakable(text));
-  utter.voice = voice;
-  utter.lang = voice.lang;
-  utter.rate = 0.9;
-  utter.onend = () => onEnd?.();
-  utter.onerror = () => onEnd?.();
-  synth.speak(utter);
+  list.forEach((p, i) => {
+    const utter = new SpeechSynthesisUtterance(p.text);
+    utter.voice = voices[i];
+    utter.lang = voices[i].lang;
+    utter.rate = p.lang === "en" ? 0.8 : 0.9;
+    if (i === list.length - 1) {
+      utter.onend = () => onEnd?.();
+      utter.onerror = () => onEnd?.();
+    }
+    synth.speak(utter);
+  });
   return true;
 };
+
+// Speak `text` in Vietnamese. False when this device has no Vietnamese voice.
+export const speakVietnamese = (text, onEnd) => speakParts([{ text, lang: "vi" }], onEnd);
 
 export const stopSpeaking = () => {
   if (canSpeak) window.speechSynthesis.cancel();
@@ -50,17 +69,19 @@ export const stopSpeaking = () => {
 const MATH_WORDS = { "+": "cộng", "−": "trừ", "-": "trừ", "×": "nhân", ":": "chia", "=": "bằng" };
 export const sayMath = (sum) => (sum || "").replace(/[+−\-×:=]/g, (op) => ` ${MATH_WORDS[op]} `).replace(/\s+/g, " ").trim();
 
-// Read `text` aloud whenever it changes, while `enabled` (lớp 1: a child who cannot read yet). Silent on a device
-// without a Vietnamese voice: the 🔊 buttons say how to install one. Stops when the component leaves.
-export function useSpeakOnShow(text, enabled) {
+// Read `content` (a text, or parts as for speakParts) aloud whenever it changes, while `enabled` (lớp 1: a child who
+// cannot read yet). Silent on a device without the voice: the 🔊 buttons say how to install one. Stops when the
+// component leaves.
+export function useSpeakOnShow(content, enabled) {
+  const key = content && typeof content !== "string" ? JSON.stringify(content) : content;
   useEffect(() => {
-    if (!enabled || !text) return undefined;
+    if (!enabled || !key) return undefined;
     // A moment's delay: an answer's "Đúng rồi!" is not cut off by the next question, and a quick tap-through
     // does not queue up speech.
-    const timer = setTimeout(() => speakVietnamese(text), 250);
+    const timer = setTimeout(() => speakParts(key.startsWith("[") ? JSON.parse(key) : key), 250);
     return () => {
       clearTimeout(timer);
       stopSpeaking();
     };
-  }, [text, enabled]);
+  }, [key, enabled]);
 }

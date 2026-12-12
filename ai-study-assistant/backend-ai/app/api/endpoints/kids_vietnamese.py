@@ -2,7 +2,9 @@
 (``words``, app/kids/grammar.py), both run by app/kids/tv_practice.py, and đọc hiểu (``reading``,
 app/kids/reading.py): a passage with its questions, marked and stored the same way. Toán lớp 1 by choosing
 (``math``: đếm, so sánh, tách / gộp số, hình, xem giờ… app/kids/math1.py) runs on the same engine, so it is served
-here too.
+here too, and so does Tiếng Anh (``english``: hear a word, pick its picture — app/kids/english.py), with
+
+``GET  /api/kids/english/words``    the words of the topics the learner is taught, as picture cards (Học từ).
 
 ``GET  /api/kids/reading/passages`` the passages up to the learner's grade, with the last result of each;
 ``POST /api/kids/reading/start``    one passage (the one asked for, or the next one to read) with its questions;
@@ -26,15 +28,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
-from app.kids import grade_of, grammar, math1, phonics, reading, spelling
+from app.kids import english, grade_of, grammar, math1, phonics, reading, spelling
 from app.kids import tv_practice as tv
 from app.models.models import SkillAttempt, User
 
 router = APIRouter()
 
-BANKS = {"math": math1.BANK, "phonics": phonics.BANK, "spelling": spelling.BANK, "words": grammar.BANK, "reading": reading.BANK}
-BankName = Literal["math", "phonics", "spelling", "words"]            # topic-based sessions
-AnyBank = Literal["math", "phonics", "spelling", "words", "reading"]
+BANKS = {"english": english.BANK, "math": math1.BANK, "phonics": phonics.BANK, "spelling": spelling.BANK, "words": grammar.BANK, "reading": reading.BANK}
+BankName = Literal["english", "math", "phonics", "spelling", "words"]            # topic-based sessions
+AnyBank = Literal["english", "math", "phonics", "spelling", "words", "reading"]
 HISTORY_DAYS = 60
 HISTORY_ROWS = 600
 
@@ -59,6 +61,7 @@ class ItemOut(BaseModel):
     rule: str
     say: Optional[str] = None     # to read aloud with the item (a child who cannot read yet), if any
     listen: bool = False          # the text is only heard: show its picture, not its words
+    meaning: Optional[str] = None # Tiếng Anh: the word's meaning in Vietnamese
 
 
 class PassageOut(BaseModel):
@@ -180,6 +183,25 @@ async def reading_start(request: Request, payload: ReadingStartIn, db: AsyncSess
         for q, ev in zip(passage.questions, passage.evidence)])
 
 
+class WordOut(BaseModel):
+    word: str
+    picture: str
+    meaning: str
+
+
+class WordTopicOut(BaseModel):
+    code: str
+    title: str
+    words: List[WordOut]
+
+
+@router.get("/english/words", response_model=List[WordTopicOut])
+async def english_words(learner: User = Depends(require_learner)):
+    return [WordTopicOut(code=t.code, title=t.title,
+                         words=[WordOut(word=w.word, picture=w.picture, meaning=w.meaning) for w in t.words])
+            for t in english.word_topics_for_grade(grade_of(learner))]
+
+
 @router.get("/{bank_name}/topics", response_model=List[TopicOut])
 async def tv_topics(bank_name: BankName, db: AsyncSession = Depends(get_db),
                     learner: User = Depends(require_learner)):
@@ -208,8 +230,8 @@ async def tv_start(request: Request, bank_name: BankName, payload: StartIn, db: 
     title = bank.topics[payload.topic].title if payload.topic else "Trộn các bài"
     return SessionOut(topic=payload.topic, title=title, items=[ItemOut(
         id=it.id, topic=it.skill, ask=bank.ask_for(it.skill), text=it.text,
-        options=tv.shuffled_options(it, rng), answer=it.answer, rule=bank.rule_for(it.skill),
-        say=bank.say_for(it), listen=bank.listen_for(it.skill),
+        options=tv.shuffled_options(it, rng), answer=it.answer, rule=bank.rule_for_item(it),
+        say=bank.say_for(it), listen=bank.listen_for(it.skill), meaning=bank.meaning_for(it),
     ) for it in items])
 
 
@@ -239,7 +261,7 @@ async def tv_finish(request: Request, bank_name: AnyBank, payload: FinishIn, db:
         if not m.correct and m.item.id not in seen:
             seen.add(m.item.id)
             missed.append(MissOut(id=m.item.id, text=m.item.text, full=m.item.full, given=m.given,
-                                  answer=m.item.answer, rule=bank.rule_for(m.item.skill)))
+                                  answer=m.item.answer, rule=bank.rule_for_item(m.item)))
     total = len(marked)
     return ResultOut(correct=correct, total=total, message=bank.message(correct, total),
                      star=bank.earns_star(correct, total), missed=missed)

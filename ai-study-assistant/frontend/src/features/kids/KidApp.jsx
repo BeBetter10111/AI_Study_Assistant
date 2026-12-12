@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
 import KidDrill from "./KidDrill";
+import KidEnglish from "./KidEnglish";
 import KidReading from "./KidReading";
 import KidWriting from "./KidWriting";
 import KidTvPractice from "./KidTvPractice";
@@ -39,10 +40,11 @@ const SUBJECT_EMOJI = {
 // what the year is about: học vần first, then chính tả and đọc, then sums. Each tile says its name when tapped, and
 // every exercise behind them reads its questions aloud (`readAloud`). "Hỏi bài", "Làm bài tập" and "Sách của em"
 // need typing or reading, so they are left out; the stars stay one tap away in the top bar.
-const GRADE1_VIEWS = ["phonics", "math", "spelling", "reading", "drill", "review"];
+const GRADE1_VIEWS = ["phonics", "math", "english", "spelling", "reading", "drill", "review"];
 
 const TILES = [
   { view: "math", emoji: "🔢", title: "Toán", sub: "Đếm, so sánh, hình, xem giờ", tone: "green", maxGrade: 1 },
+  { view: "english", emoji: "🌍", title: "Tiếng Anh", sub: "Nghe từ, nhìn hình, nhớ nghĩa", tone: "orange" },
   { view: "phonics", emoji: "🔡", title: "Học vần", sub: "Âm, vần, dấu thanh, ghép tiếng", tone: "pink", maxGrade: 1 },
   { view: "ask", emoji: "💬", title: "Hỏi bài", sub: "Hỏi điều em muốn biết", tone: "blue" },
   { view: "homework", emoji: "✏️", title: "Làm bài tập", sub: "Mình gợi ý từng bước", tone: "orange" },
@@ -76,12 +78,13 @@ const TITLES = {
   drill: "Nhẩm nhanh",
   phonics: "Học vần",
   math: "Toán",
+  english: "Tiếng Anh",
   spelling: "Chính tả",
   words: "Luyện từ và câu",
   reading: "Đọc hiểu",
   writing: "Viết đoạn văn",
 };
-const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "math", "phonics", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
+const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "english", "math", "phonics", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
 
 const firstName = (profile) => {
   const full = (profile?.full_name || "").trim();
@@ -241,6 +244,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
         {!timeUp && ["math", "phonics", "spelling", "words"].includes(view) && (
           <KidTvPractice key={view} bank={view} onStar={earnStar} readAloud={firstGrade} />
         )}
+        {!timeUp && view === "english" && <KidEnglish onStar={earnStar} readAloud={firstGrade} />}
         {!timeUp && view === "reading" && <KidReading onStar={earnStar} />}
         {!timeUp && view === "writing" && <KidWriting onStar={earnStar} />}
       </div>
@@ -440,10 +444,10 @@ function ParentGate({ onClose, onUnlocked, onSwitchChild }) {
 function VoiceHelp() {
   return (
     <details className="kid-gate-help">
-      <summary>🔊 Nút “Nghe” không đọc tiếng Việt?</summary>
+      <summary>🔊 Nút “Nghe” không đọc tiếng Việt / tiếng Anh?</summary>
       <p>
-        Máy cần có giọng đọc tiếng Việt. Cách nhanh nhất là mở trang này bằng Microsoft Edge (có sẵn giọng HoaiMy,
-        NamMinh). Hoặc cài thêm:
+        Máy cần có giọng đọc tiếng Việt (và tiếng Anh cho phần Tiếng Anh — hầu hết máy đã có sẵn). Cách nhanh nhất là
+        mở trang này bằng Microsoft Edge (có sẵn giọng HoaiMy, NamMinh và giọng tiếng Anh). Hoặc cài thêm:
       </p>
       <ul>
         <li>
