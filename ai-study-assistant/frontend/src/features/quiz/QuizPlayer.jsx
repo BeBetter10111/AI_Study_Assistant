@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { generateQuiz, getErrorMessage, submitQuizResult } from "../../services/api";
 
+import { useT } from "../../i18n/useT";
 const STATUS = {
   IDLE: "idle",
   LOADING: "loading",
@@ -15,7 +16,8 @@ const DIFFICULTY_LABEL = {
   hard: { text: "Hard", tone: "err" },
 };
 
-export default function QuizPlayer({ documentId = null, scopeLabel = "All documents", prefillTopic = "" }) {
+export default function QuizPlayer({ documentId = null, scopeLabel, prefillTopic = "" }) {
+  const t = useT();
   const [topic, setTopic] = useState("");
   // Exam-prep mode can send the user here with a weak topic to practise.
   useEffect(() => {
@@ -52,7 +54,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
       const { quiz_id, questions: generatedQuestions, difficulty } = response.data;
 
       if (!generatedQuestions || generatedQuestions.length === 0) {
-        throw new Error("No questions could be generated for this topic.");
+        throw new Error(t("No questions could be generated for this topic."));
       }
 
       setQuizId(quiz_id);
@@ -67,7 +69,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
       setStatus(STATUS.PLAYING);
     } catch (err) {
       const detail =
-        getErrorMessage(err, err.message || "Could not generate the quiz.");
+        getErrorMessage(err, err.message || t("Could not generate the quiz."));
       setErrorMessage(detail);
       setStatus(STATUS.ERROR);
     }
@@ -141,8 +143,8 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
     return (
       <div className="page">
         <header className="page-head">
-          <h1 className="page-title">Create a multiple-choice quiz</h1>
-          <p className="page-sub">Enter a topic and questions will be generated from your documents.</p>
+          <h1 className="page-title">{t("Create a multiple-choice quiz")}</h1>
+          <p className="page-sub">{t("Enter a topic and questions will be generated from your documents.")}</p>
         </header>
 
         <form
@@ -155,12 +157,12 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
         >
           <div className="field">
             <label className="label" htmlFor="quiz-topic">
-              Topic
+              {t("Topic")}
             </label>
             <input
               id="quiz-topic"
               className="input"
-              placeholder="Example: Stack data structure"
+              placeholder={t("Example: Stack data structure")}
               value={topic}
               onChange={(event) => setTopic(event.target.value)}
               disabled={isLoading}
@@ -168,7 +170,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
           </div>
           <div className="field">
             <label className="label" htmlFor="quiz-count">
-              Number of questions
+              {t("Number of questions")}
             </label>
             <input
               id="quiz-count"
@@ -182,7 +184,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
             />
           </div>
           <p className="field-hint">
-            Scope: {scopeLabel}. Difficulty automatically adjusts based on your results.
+            {t("Scope: {scope}. Difficulty automatically adjusts based on your results.", { scope: scopeLabel })}
           </p>
           {errorMessage && (
             <p className="note note--err" role="alert">
@@ -191,7 +193,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
           )}
           <div className="actions">
             <button type="submit" className="btn btn--primary btn--lg" disabled={isLoading || !topic.trim()}>
-              {isLoading ? "Generating…" : "Generate quiz"}
+              {isLoading ? t("Generating…") : t("Generate quiz")}
             </button>
           </div>
         </form>
@@ -208,24 +210,24 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
     return (
       <div className="page">
         <header className="page-head">
-          <h1 className="page-title">Results</h1>
-          <p className="page-sub">You completed the quiz.</p>
+          <h1 className="page-title">{t("Results")}</h1>
+          <p className="page-sub">{t("You completed the quiz.")}</p>
         </header>
         <section className="card card-pad" style={{ display: "grid", gap: 16 }}>
           <div>
             <div className="result-score">
               {score}/{questions.length}
             </div>
-            <p className="page-sub">You answered {pct}% correctly.</p>
+            <p className="page-sub">{t("You answered {pct}% correctly.", { pct })}</p>
           </div>
           {next && (
             <p>
-              Next difficulty: <span className={`badge badge--${next.tone}`}>{next.text}</span>
+              {t("Next difficulty:")} <span className={`badge badge--${next.tone}`}>{t(next.text)}</span>
             </p>
           )}
           <div className="actions">
             <button type="button" className="btn btn--primary btn--lg" onClick={handleRestart}>
-              Create another quiz
+              {t("Create another quiz")}
             </button>
           </div>
         </section>
@@ -243,10 +245,10 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
     <div className="page">
       <div className="quiz-meta">
         <span>
-          Question {currentIndex + 1}/{questions.length}
+          {t("Question")} {currentIndex + 1}/{questions.length}
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
-          {diffLabel && <span className={`badge badge--${diffLabel.tone}`}>{diffLabel.text}</span>}
+          {diffLabel && <span className={`badge badge--${diffLabel.tone}`}>{t(diffLabel.text)}</span>}
           Score: {score}
         </span>
       </div>
@@ -294,10 +296,11 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
           {nextDifficulty && (
             <p className="field-hint" style={{ marginTop: 10 }}>
               {nextDifficulty === currentDifficulty
-                ? `Difficulty unchanged: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`
-                : nextDifficulty === "hard" || DIFFICULTY_LEVELS.indexOf(nextDifficulty) > DIFFICULTY_LEVELS.indexOf(currentDifficulty)
-                  ? `Increased: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`
-                  : `Decreased: ${DIFFICULTY_LABEL[nextDifficulty]?.text}`}
+                ? t("Difficulty unchanged: {level}", { level: t(DIFFICULTY_LABEL[nextDifficulty]?.text || "") })
+                : nextDifficulty === "hard" ||
+                    DIFFICULTY_LEVELS.indexOf(nextDifficulty) > DIFFICULTY_LEVELS.indexOf(currentDifficulty)
+                  ? t("Increased: {level}", { level: t(DIFFICULTY_LABEL[nextDifficulty]?.text || "") })
+                  : t("Decreased: {level}", { level: t(DIFFICULTY_LABEL[nextDifficulty]?.text || "") })}
             </p>
           )}
         </>
@@ -306,7 +309,7 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
       <div className="quiz-actions">
         {!isAnswerRevealed && (
           <button type="button" className="btn btn--lg" onClick={handleUseHint}>
-            Use hint ({hintsUsedThisQuestion})
+            {t("Use hint (")}{hintsUsedThisQuestion})
           </button>
         )}
         {!isAnswerRevealed ? (
@@ -316,11 +319,11 @@ export default function QuizPlayer({ documentId = null, scopeLabel = "All docume
             onClick={handleSubmitAnswer}
             disabled={selectedOption === null}
           >
-            Submit answer
+            {t("Submit answer")}
           </button>
         ) : (
           <button type="button" className="btn btn--primary btn--lg" onClick={handleNext}>
-            {currentIndex + 1 >= questions.length ? "View results" : "Next question"}
+            {currentIndex + 1 >= questions.length ? t("View results") : t("Next question")}
           </button>
         )}
       </div>

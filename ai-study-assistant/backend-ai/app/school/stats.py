@@ -130,3 +130,62 @@ def mastery_table(roster: Sequence[Mapping[str, Any]], topics: Sequence[Tuple[st
                         "average": round(sum(c["percent"] for c in known) / len(known)) if known else None,
                         "weak": sum(c["level"] == "weak" for c in known)})
     return {"topics": summary, "rows": rows}
+
+
+# --- semester ranking (admin "Xếp hạng", teacher's term filter) -----------------------------------------------------
+SEMESTER_TERMS = {1: ("giua_hk1", "cuoi_hk1"), 2: ("giua_hk2", "cuoi_hk2")}
+
+
+def pupil_averages(exams: Sequence[Mapping[str, Any]], attempts: Sequence[Mapping[str, Any]]) -> Dict[str, Dict]:
+    """{pupil id: {"average", "taken"}}: mean FIRST score over the given exams the pupil took (at least one)."""
+    by_exam: Dict[str, List[Mapping[str, Any]]] = {}
+    for a in attempts:
+        by_exam.setdefault(a["exam_id"], []).append(a)
+    firsts: Dict[str, List[float]] = {}
+    for e in exams:
+        for pupil, s in per_student(by_exam.get(e["id"], [])).items():
+            firsts.setdefault(pupil, []).append(s["first"])
+    return {p: {"average": round(sum(v) / len(v), 2), "taken": len(v)} for p, v in firsts.items()}
+
+
+def top_ranked(entries: Sequence[Mapping[str, Any]], top: int) -> List[Dict[str, Any]]:
+    """Best ``average`` first with competition ranks (1, 2, 2, 4); everyone tied with place ``top`` is kept."""
+    ordered = sorted(entries, key=lambda e: (-e["average"], -e["taken"], e["name"]))
+    out: List[Dict[str, Any]] = []
+    for i, e in enumerate(ordered):
+        rank = out[-1]["rank"] if out and out[-1]["average"] == e["average"] else i + 1
+        if rank > top:
+            break
+        out.append({**e, "rank": rank})
+    return out
+
+
+def semester_ranking(classes: Sequence[Mapping[str, Any]], exams: Sequence[Mapping[str, Any]],
+                     pupils: Sequence[Mapping[str, Any]], attempts: Sequence[Mapping[str, Any]],
+                     top: int = 3) -> Dict[str, Any]:
+    """Top ``top`` pupils of every class and of all the given classes together.
+
+    ``classes``: {id, name}; ``exams``: {id, class_id} already limited to the semester (published or closed);
+    ``pupils``: {id, name, avatar, class_id}; ``attempts``: attempt dicts of those exams. A pupil's score is the mean
+    of their first scores over their class's exams they took; pupils who took none are not ranked.
+    """
+    by_class_exams: Dict[str, List[Mapping[str, Any]]] = {}
+    for e in exams:
+        by_class_exams.setdefault(e["class_id"], []).append(e)
+    names = {c["id"]: c["name"] for c in classes}
+    entries_by_class: Dict[str, List[Dict[str, Any]]] = {}
+    for cid, class_exams in by_class_exams.items():
+        ids = {e["id"] for e in class_exams}
+        averages = pupil_averages(class_exams, [a for a in attempts if a["exam_id"] in ids])
+        for p in pupils:
+            if p["class_id"] == cid and p["id"] in averages:
+                entries_by_class.setdefault(cid, []).append({
+                    "id": p["id"], "name": p["name"], "avatar": p.get("avatar"), "class_id": cid,
+                    "class_name": names.get(cid, ""), **averages[p["id"]], "assigned": len(class_exams)})
+    every = [e for v in entries_by_class.values() for e in v]
+    return {
+        "overall": top_ranked(every, top),
+        "classes": [{"id": c["id"], "name": c["name"], "assigned": len(by_class_exams.get(c["id"], [])),
+                     "ranked": len(entries_by_class.get(c["id"], [])),
+                     "top": top_ranked(entries_by_class.get(c["id"], []), top)} for c in classes],
+    }

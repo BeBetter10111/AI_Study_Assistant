@@ -399,3 +399,132 @@ td .tc-bar-row {
 .tc-mastery tfoot th {
   border-top: 2px solid var(--border);
 }
+
+/* school admin: toolbar, class table, class panel, ranking */
+.tc-actions-cell {
+  width: 1%;
+  white-space: nowrap;
+}
+.tc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.tc-toolbar .input {
+  width: auto;
+}
+.tc-toolbar .tc-search {
+  flex: 1 1 280px;
+  min-width: 220px;
+}
+.btn.btn--sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.input.input--sm {
+  height: 30px;
+  font-size: 13px;
+  width: auto;
+}
+.tc-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tc-sort.is-on {
+  color: var(--accent, inherit);
+  text-decoration: underline;
+}
+.tc-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent, inherit);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.tc-badge {
+  margin-left: 6px;
+}
+.tc-classes tr.is-open > td {
+  background: var(--surface-2);
+}
+.tc-class-panel-row > td {
+  padding: 0 !important;
+}
+.tc-class-panel {
+  padding: 12px 14px 16px;
+  border-left: 3px solid var(--border);
+  background: var(--surface);
+}
+.tc-pupils-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 14px 0 6px;
+}
+.tc-pupils td {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.tc-pupils tr.is-focus > td {
+  background: var(--warn-bg);
+}
+.tc-rank {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tc-rank li {
+  display: grid;
+  grid-template-columns: 34px 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+}
+.tc-rank-medal {
+  font-size: 20px;
+  text-align: center;
+}
+.tc-rank-score {
+  font-size: 16px;
+}
+.tc-rank-taken {
+  min-width: 48px;
+  text-align: right;
+}
+.tc-rank-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.tc-rank-grid .card + .card {
+  margin-top: 0;
+}
+.tc-toolbar--plain {
+  margin-bottom: 10px;
+}
+.tc-actions-cell .tc-row-actions {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+@media (max-width: 720px) {
+  .tc-actions-cell {
+    white-space: normal;
+  }
+  .tc-actions-cell .tc-row-actions {
+    flex-wrap: wrap;
+  }
+}

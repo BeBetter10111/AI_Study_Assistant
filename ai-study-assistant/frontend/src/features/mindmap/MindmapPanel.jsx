@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getDocumentMindmap, getErrorMessage } from "../../services/api";
 
+import { useT } from "../../i18n/useT";
 const LABEL_MAX = 26;
 const PAD = 40;
 const FRAME_W = 860; // layout frame (SVG user units); the viewBox is then fitted to what is actually used
@@ -118,6 +119,7 @@ function fitViewBox(nodes, pos) {
 }
 
 export default function MindmapPanel({ documentId, onClose }) {
+  const t = useT();
   const [state, setState] = useState({ loading: true, error: null, data: null });
   const [selected, setSelected] = useState(null);
   const [hovered, setHovered] = useState(null);
@@ -128,12 +130,12 @@ export default function MindmapPanel({ documentId, onClose }) {
       .then((res) => !cancelled && setState({ loading: false, error: null, data: res.data }))
       .catch((err) =>
         !cancelled &&
-        setState({ loading: false, error: getErrorMessage(err, "Could not load the mind map."), data: null })
+        setState({ loading: false, error: getErrorMessage(err, t("Could not load the mind map.")), data: null })
       );
     return () => {
       cancelled = true;
     };
-  }, [documentId]);
+  }, [documentId, t]);
 
   const { nodes, edges } = state.data || { nodes: [], edges: [] };
   const stats = state.data?.stats || {};
@@ -167,24 +169,24 @@ export default function MindmapPanel({ documentId, onClose }) {
     : [];
 
   return (
-    <div className="mindmap" role="region" aria-label="Mind map">
+    <div className="mindmap" role="region" aria-label={t("Mind map")}>
       <div className="mindmap-head">
-        <b>Mind map</b>
+        <b>{t("Mind map")}</b>
         {state.data?.enabled && nodes.length > 0 && (
           <span className="mindmap-stats">
-            {nodes.length} key concepts · {edges.length} relationships
-            {stats.total_nodes > nodes.length ? ` (of ${stats.total_nodes} extracted)` : ""}
+            {t("{nodes} key concepts · {edges} relationships", { nodes: nodes.length, edges: edges.length })}
+            {stats.total_nodes > nodes.length ? t(" (of {n} extracted)", { n: stats.total_nodes }) : ""}
           </span>
         )}
-        <button type="button" className="mindmap-close" onClick={onClose} aria-label="Close mind map">×</button>
+        <button type="button" className="mindmap-close" onClick={onClose} aria-label={t("Close mind map")}>{t("×")}</button>
       </div>
-      {state.loading && <p className="msg-extra">Loading…</p>}
+      {state.loading && <p className="msg-extra">{t("Loading…")}</p>}
       {state.error && <p className="note note--err">{state.error}</p>}
       {state.data && !state.data.enabled && (
         <p className="msg-extra">The knowledge graph is disabled (set KG_ENABLED=true in the backend and re-upload the document).</p>
       )}
       {state.data?.enabled && nodes.length === 0 && (
-        <p className="msg-extra">No clear concept relationships were found in this document.</p>
+        <p className="msg-extra">{t("No clear concept relationships were found in this document.")}</p>
       )}
       {nodes.length > 0 && (
         <div className="mindmap-canvas">
@@ -232,7 +234,7 @@ export default function MindmapPanel({ documentId, onClose }) {
         <div className="mindmap-detail">
           <b>{byId.get(selected).name}</b>
           {byId.get(selected).chunk_indices?.length > 0 &&
-            ` — appears in passage${byId.get(selected).chunk_indices.length === 1 ? "" : "s"} ${byId.get(selected).chunk_indices.slice(0, 8).join(", ")}`}
+            t(" — appears in passages {list}", { list: byId.get(selected).chunk_indices.slice(0, 8).join(", ") })}
           {selectedRelations.length > 0 && (
             <ul>{selectedRelations.map((r) => <li key={r}>{r}</li>)}</ul>
           )}

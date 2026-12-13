@@ -491,11 +491,15 @@ async def class_mastery(db: AsyncSession = Depends(get_db), teacher: User = Depe
 
 
 @router.get("/stats/students")
-async def class_statistics(db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
+async def class_statistics(semester: Optional[int] = Query(None, ge=1, le=2), db: AsyncSession = Depends(get_db),
+                           teacher: User = Depends(require_teacher)):
+    """Scores of every pupil on every published test; ``semester`` 1/2 keeps that semester's tests only (the same
+    tests the admin's ranking counts)."""
     cls = await my_class(db, teacher)
-    exams = (await db.execute(select(ClassExam).where(ClassExam.class_id == cls.id,
-                                                      ClassExam.status.in_(("published", "closed")))
-                              .order_by(ClassExam.published_at))).scalars().all()
+    query = select(ClassExam).where(ClassExam.class_id == cls.id, ClassExam.status.in_(("published", "closed")))
+    if semester is not None:
+        query = query.where(ClassExam.term.in_(stats.SEMESTER_TERMS[semester]))
+    exams = (await db.execute(query.order_by(ClassExam.published_at))).scalars().all()
     attempts = (await db.execute(select(ClassExamAttempt).where(
         ClassExamAttempt.exam_id.in_([e.id for e in exams] or [uuid.uuid4()])))).scalars().all()
     roster = await _roster(db, cls)

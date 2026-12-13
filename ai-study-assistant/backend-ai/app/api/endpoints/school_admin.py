@@ -7,11 +7,12 @@
 """
 import secrets
 import string
+import unicodedata
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func, or_, select
@@ -22,7 +23,8 @@ from app.api.endpoints.auth import MAX_PASSWORD_LENGTH, pwd_context
 from app.api.endpoints.family import _PIN_RE, _clean_name
 from app.config import settings
 from app.kids import family
-from app.models.models import ClassExam, SchoolClass, User
+from app.models.models import ClassExam, ClassExamAttempt, SchoolClass, User
+from app.school import stats
 
 router = APIRouter()
 
@@ -229,6 +231,69 @@ async def delete_teacher(teacher_id: str, db: AsyncSession = Depends(get_db), _a
     await db.flush()
     await db.delete(teacher)
     await db.commit()
+
+
+# --- search and ranking ----------------------------------------------------------------------------------------------
+SEARCH_LIMIT = 50
+
+
+def fold(text: str) -> str:
+    """Lower case without accents ("Hải" -> "hai", "Đức" -> "duc"), for searching names."""
+    text = (text or "").lower().replace("đ", "d")
+    return "".join(c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn")
+
+
+@router.get("/students")
+async def search_students(q: str = Query("", max_length=60), grade: Optional[int] = Query(None, ge=1, le=5),
+                          class_id: Optional[str] = None, db: AsyncSession = Depends(get_db),
+                          _admin: User = Depends(require_admin)):
+    """Pupils of every class whose name contains ``q`` (case and accents ignored), at most ``SEARCH_LIMIT``."""
+    query = select(User, SchoolClass).join(SchoolClass, User.school_class_id == SchoolClass.id)
+    if grade is not None:
+        query = query.where(SchoolClass.grade == grade)
+    if class_id:
+        query = query.where(SchoolClass.id == _uuid(class_id))
+    rows = (await db.execute(query.order_by(SchoolClass.grade, SchoolClass.name, User.full_name))).all()
+    words = fold(q).split()
+    found = [(u, c) for u, c in rows if all(w in fold(u.full_name or u.username) for w in words)]
+    return {"total": len(found), "students": [
+        {**student_out(u), "class": {"id": str(c.id), "name": c.name, "grade": c.grade, "school_year": c.school_year}}
+        for u, c in found[:SEARCH_LIMIT]]}
+
+
+@router.get("/rankings")
+async def rankings(school_year: Optional[str] = None, semester: int = Query(1, ge=1, le=2),
+                   grade: Optional[int] = Query(None, ge=1, le=5),
+                   subject: Optional[Literal["toan", "tieng_viet"]] = None, top: int = Query(3, ge=1, le=10),
+                   db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
+    """Top pupils of the semester per class and overall: mean first score over the class tests given that semester."""
+    query = select(SchoolClass)
+    if school_year:
+        query = query.where(SchoolClass.school_year == school_year.strip())
+    if grade is not None:
+        query = query.where(SchoolClass.grade == grade)
+    classes = (await db.execute(query.order_by(SchoolClass.grade, SchoolClass.name))).scalars().all()
+    class_ids = [c.id for c in classes]
+    exam_query = select(ClassExam).where(ClassExam.class_id.in_(class_ids or [uuid.uuid4()]),
+                                         ClassExam.status.in_(("published", "closed")),
+                                         ClassExam.term.in_(stats.SEMESTER_TERMS[semester]))
+    if subject:
+        exam_query = exam_query.where(ClassExam.subject == subject)
+    exams = (await db.execute(exam_query)).scalars().all()
+    attempts = (await db.execute(select(ClassExamAttempt).where(
+        ClassExamAttempt.exam_id.in_([e.id for e in exams] or [uuid.uuid4()])))).scalars().all()
+    pupils = (await db.execute(select(User).where(User.school_class_id.in_(class_ids or [uuid.uuid4()])))).scalars().all()
+    result = stats.semester_ranking(
+        [{"id": str(c.id), "name": c.name} for c in classes],
+        [{"id": str(e.id), "class_id": str(e.class_id)} for e in exams],
+        [{"id": str(u.id), "name": u.full_name or u.username, "avatar": u.avatar, "class_id": str(u.school_class_id)}
+         for u in pupils],
+        [{"exam_id": str(a.exam_id), "student_id": str(a.student_id), "score": a.score,
+          "submitted_at": a.submitted_at} for a in attempts],
+        top=top,
+    )
+    return {"school_year": school_year, "semester": semester, "grade": grade, "subject": subject, "top": top,
+            "exams": len(exams), **result}
 
 
 # --- classes ---------------------------------------------------------------------------------------------------------

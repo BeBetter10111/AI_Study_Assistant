@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getErrorMessage, teacherApi } from "../../services/api";
 import { LEVEL_NAMES } from "./labels";
 
+import { useT } from "../../i18n/useT";
 const parsePoints = (text) =>
   text
     .split(/[;\s]+/)
@@ -11,6 +12,7 @@ const parsePoints = (text) =>
 // The teacher's own matrix: one row per (yêu cầu cần đạt, mức). Only outcomes of the programme scope can be picked;
 // points are computed by the server unless the teacher types them (e.g. "1; 1; 1,5").
 export default function BlueprintEditor({ exam, onSaved, onCancel }) {
+  const t = useT();
   const [scope, setScope] = useState(null);
   const [rows, setRows] = useState(() =>
     (exam.blueprint?.rows || []).map((r) => ({
@@ -28,8 +30,8 @@ export default function BlueprintEditor({ exam, onSaved, onCancel }) {
     teacherApi
       .curriculum(exam.subject, exam.term)
       .then((r) => setScope(r.data))
-      .catch((err) => setError(getErrorMessage(err, "Không tải được phạm vi chương trình.")));
-  }, [exam.subject, exam.term]);
+      .catch((err) => setError(getErrorMessage(err, t("Không tải được phạm vi chương trình."))));
+  }, [exam.subject, exam.term, t]);
 
   const outcomes = useMemo(() => Object.fromEntries((scope?.outcomes || []).map((o) => [o.id, o])), [scope]);
   const topics = useMemo(() => {
@@ -61,28 +63,27 @@ export default function BlueprintEditor({ exam, onSaved, onCancel }) {
       const res = await teacherApi.saveBlueprint(exam.id, payload);
       onSaved(res.data);
     } catch (err) {
-      setError(getErrorMessage(err, "Không lưu được ma trận."));
+      setError(getErrorMessage(err, t("Không lưu được ma trận.")));
     } finally {
       setBusy(false);
     }
   };
 
-  if (!scope) return error ? <p className="note note--err">{error}</p> : <p className="tc-muted">Đang tải phạm vi chương trình…</p>;
+  if (!scope) return error ? <p className="note note--err">{error}</p> : <p className="tc-muted">{t("Đang tải phạm vi chương trình…")}</p>;
 
   return (
     <div className="tc-editor">
       {scope.note && <p className="note">{scope.note}</p>}
       <p className="tc-muted">
-        Chỉ chọn được yêu cầu cần đạt thuộc phạm vi đã học đến thời điểm kiểm tra. Đề cần đủ ba mức độ và tổng điểm
-        đúng bằng 10.
+        {t("Chỉ chọn được yêu cầu cần đạt thuộc phạm vi đã học đến thời điểm kiểm tra. Đề cần đủ ba mức độ và tổng điểm đúng bằng 10.")}
       </p>
       <table className="tc-grid tc-edit-grid">
         <thead>
           <tr>
-            <th>Yêu cầu cần đạt</th>
-            <th>Mức độ</th>
-            <th>Số câu</th>
-            {manualPoints && <th>Điểm từng câu</th>}
+            <th>{t("Yêu cầu cần đạt")}</th>
+            <th>{t("Mức độ")}</th>
+            <th>{t("Số câu")}</th>
+            {manualPoints && <th>{t("Điểm từng câu")}</th>}
             <th />
           </tr>
         </thead>
@@ -116,7 +117,7 @@ export default function BlueprintEditor({ exam, onSaved, onCancel }) {
                   <select className="input" value={r.level} onChange={(e) => setRow(i, { level: e.target.value })}>
                     {(o?.levels || ["M1", "M2", "M3"]).map((lv) => (
                       <option key={lv} value={lv}>
-                        {LEVEL_NAMES[lv]}
+                        {t(LEVEL_NAMES[lv])}
                       </option>
                     ))}
                   </select>
@@ -136,7 +137,7 @@ export default function BlueprintEditor({ exam, onSaved, onCancel }) {
                     <input
                       className="input"
                       value={r.points}
-                      placeholder="VD: 1; 1; 1,5"
+                      placeholder={t("VD: 1; 1; 1,5")}
                       onChange={(e) => setRow(i, { points: e.target.value })}
                     />
                   </td>
@@ -153,23 +154,22 @@ export default function BlueprintEditor({ exam, onSaved, onCancel }) {
       </table>
       <div className="actions tc-actions-left">
         <button type="button" className="btn" onClick={addRow}>
-          + Thêm dòng
+          {t("+ Thêm dòng")}
         </button>
         <label className="tc-check">
-          <input type="checkbox" checked={manualPoints} onChange={(e) => setManualPoints(e.target.checked)} /> Tự nhập điểm
-          từng câu (bội của 0,25)
+          <input type="checkbox" checked={manualPoints} onChange={(e) => setManualPoints(e.target.checked)} /> {t("Tự nhập điểm từng câu (bội của 0,25)")}
         </label>
-        <span className="tc-muted">Tổng: {total} câu</span>
+        <span className="tc-muted">{t("Tổng: {n} câu", { n: total })}</span>
       </div>
       {error && <p className="note note--err">{error}</p>}
       <div className="actions">
         {onCancel && (
           <button type="button" className="btn" onClick={onCancel}>
-            Hủy
+            {t("Hủy")}
           </button>
         )}
         <button type="button" className="btn btn--primary" onClick={save} disabled={busy || !rows.length}>
-          {busy ? "Đang lưu…" : "Lưu ma trận"}
+          {busy ? t("Đang lưu…") : t("Lưu ma trận")}
         </button>
       </div>
     </div>

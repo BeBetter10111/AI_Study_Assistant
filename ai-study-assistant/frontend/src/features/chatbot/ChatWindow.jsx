@@ -4,13 +4,15 @@ import MindmapPanel from "../mindmap/MindmapPanel";
 import ConfidenceBadge from "./ConfidenceBadge";
 import { askQuestionStream, createConversation, downloadDocument, getErrorMessage } from "../../services/api";
 
+import { useT } from "../../i18n/useT";
 function CitationSource({ citation, number }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const location = [
-    citation.lesson && `Bài ${citation.lesson}`,
-    citation.page_number != null && `Page ${citation.page_number}`,
-    citation.slide_number != null && `Slide ${citation.slide_number}`,
+    citation.lesson && t("Lesson {n}", { n: citation.lesson }),
+    citation.page_number != null && t("Page {n}", { n: citation.page_number }),
+    citation.slide_number != null && t("Slide {n}", { n: citation.slide_number }),
     citation.lesson_title || citation.slide_title || citation.section_title,
   ].filter(Boolean).join(" · ");
 
@@ -27,7 +29,7 @@ function CitationSource({ citation, number }) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      setError(err.response?.status === 404 ? "Source is no longer available." : "Could not download the source.");
+      setError(err.response?.status === 404 ? t("Source is no longer available.") : t("Could not download the source."));
     } finally {
       setBusy(false);
     }
@@ -39,7 +41,7 @@ function CitationSource({ citation, number }) {
       <div>{citation.content}</div>
       {citation.document_id && (
         <button type="button" className="msg-action" onClick={download} disabled={busy}>
-          {busy ? "Downloading…" : "Download source"}
+          {busy ? t("Downloading…") : t("Download source")}
         </button>
       )}
       {error && <div role="alert">{error}</div>}
@@ -51,13 +53,14 @@ function CitationSource({ citation, number }) {
 // when the user opens a different conversation, so these values only need to be read during initialization.
 export default function ChatWindow({
   documentId = null,
-  scopeLabel = "All documents",
+  scopeLabel,
   hasDocuments = false,
   conversationId = null,
   initialMessages = [],
   onConversationCreated = () => {},
   onActivity = () => {},
 }) {
+  const t = useT();
   const [messages, setMessages] = useState(initialMessages);
   const conversationRef = useRef(conversationId);
   const [input, setInput] = useState("");
@@ -147,7 +150,7 @@ export default function ChatWindow({
         console.warn("Could not create a conversation; this chat will not be saved:", err?.message);
         // Conversation limit reached (403): the assistant can still respond, but explain why this conversation was not saved.
         if (err?.response?.status === 403) {
-          saveWarning = `${getErrorMessage(err, "")} This conversation will not be saved.`.trim();
+          saveWarning = `${getErrorMessage(err, "")} ${t("This conversation will not be saved.")}`.trim();
         }
       }
     }
@@ -219,13 +222,13 @@ export default function ChatWindow({
       );
       if (!answered && !failed) {
         markPartial();
-        setError("The assistant did not return an answer. Please try again.");
+        setError(t("The assistant did not return an answer. Please try again."));
       }
     } catch (err) {
       markPartial();
       // The user clicked "Stop": this is not an error; keep only the received portion.
       if (err?.name !== "AbortError") {
-        setError(err.message || "An error occurred while connecting to the AI assistant.");
+        setError(err.message || t("An error occurred while connecting to the AI assistant."));
       }
     } finally {
       abortRef.current = null;
@@ -249,11 +252,11 @@ export default function ChatWindow({
       <div className="chat-scroll" ref={scrollRef}>
         {isEmpty ? (
           <div className="hero">
-            <h1 className="hero-title">What would you like to study today?</h1>
+            <h1 className="hero-title">{t("What would you like to study today?")}</h1>
             <p className="hero-sub">
               {hasDocuments
-                ? "Ask anything about the documents you uploaded."
-                : "Upload documents from the sidebar, then ask questions about their content."}
+                ? t("Ask anything about the documents you uploaded.")
+                : t("Upload documents from the sidebar, then ask questions about their content.")}
             </p>
           </div>
         ) : (
@@ -274,32 +277,32 @@ export default function ChatWindow({
                   />
                   {message.ttsText && typeof window !== "undefined" && window.speechSynthesis && (
                     <button type="button" className="msg-action" onClick={() => speak(message.ttsText, index)}>
-                      {speakingIndex === index ? "Stop reading" : "Listen to pronunciation"}
+                      {speakingIndex === index ? t("Stop reading") : t("Listen to pronunciation")}
                     </button>
                   )}
                   {message.intent === "homework_hint" && index === messages.length - 1 && !isLoading && (
                     // Homework coach: the learner asks for the next hint or answers in the text box.
                     <div className="msg-extra">
                       <button type="button" className="msg-action" onClick={() => handleSend("Gợi ý tiếp")}>
-                        💡 Gợi ý tiếp
+                        {t("💡 Gợi ý tiếp")}
                       </button>{" "}
-                      <span>hoặc gõ câu trả lời của bạn vào ô bên dưới ✏️</span>
+                      <span>{t("hoặc gõ câu trả lời của bạn vào ô bên dưới ✏️")}</span>
                     </div>
                   )}
-                  {message.toolUsed && <p className="msg-extra">Tool used: {message.toolUsed}</p>}
-                  {message.partial && <p className="msg-extra">The answer is incomplete (stopped or interrupted).</p>}
+                  {message.toolUsed && <p className="msg-extra">{t("Tool used:")} {message.toolUsed}</p>}
+                  {message.partial && <p className="msg-extra">{t("The answer is incomplete (stopped or interrupted).")}</p>}
                   {message.cached && (
-                    <p className="msg-extra">Answer from a previously asked, similar question.</p>
+                    <p className="msg-extra">{t("Answer from a previously asked, similar question.")}</p>
                   )}
                   {message.steps && message.steps.length > 0 && (
                     <details className="msg-extra">
-                      <summary>View processing steps</summary>
+                      <summary>{t("View processing steps")}</summary>
                       <StepList steps={message.steps} />
                     </details>
                   )}
                   {message.citations && message.citations.length > 0 && (
                     <details className="msg-extra">
-                      <summary>Citations ({message.citations.length})</summary>
+                      <summary>{t("Citations (")}{message.citations.length})</summary>
                       <ul className="sources">
                         {message.citations.map((citation, cIndex) => (
                           <CitationSource key={cIndex} citation={citation} number={cIndex + 1} />
@@ -314,7 +317,7 @@ export default function ChatWindow({
               <div className="live msg-extra" role="status">
                 {steps.length === 0 ? (
                   <span className="step">
-                    <span className="spinner" /> Starting…
+                    <span className="spinner" /> {t("Starting…")}
                   </span>
                 ) : (
                   <StepList steps={steps} />
@@ -340,8 +343,8 @@ export default function ChatWindow({
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask a question about your documents…"
-            aria-label="Question"
+            placeholder={t("Ask a question about your documents…")}
+            aria-label={t("Question")}
             rows={1}
             disabled={isLoading}
           />
@@ -351,11 +354,11 @@ export default function ChatWindow({
             </span>
             {documentId && (
               <button type="button" className="msg-action" onClick={() => setShowMindmap((v) => !v)} aria-pressed={showMindmap}>
-                Mind map
+                {t("Mind map")}
               </button>
             )}
             {isLoading ? (
-              <button type="button" className="send" onClick={handleStop} aria-label="Stop answer" title="Stop">
+              <button type="button" className="send" onClick={handleStop} aria-label={t("Stop answer")} title={t("Stop")}>
                 <Icon name="stop" size={17} />
               </button>
             ) : (
@@ -364,7 +367,7 @@ export default function ChatWindow({
                 className="send"
                 onClick={handleSend}
                 disabled={!input.trim()}
-                aria-label="Send question"
+                aria-label={t("Send question")}
               >
                 <Icon name="send" size={17} />
               </button>

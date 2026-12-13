@@ -18,6 +18,7 @@ import {
 import ChatWindow from "./features/chatbot/ChatWindow";
 import QuizPlayer from "./features/quiz/QuizPlayer";
 import LoginPage from "./features/auth/LoginPage";
+import LanguageSwitch from "./i18n/LanguageSwitch";
 import SignupPage from "./features/auth/SignupPage";
 import ForgotPasswordPage from "./features/auth/ForgotPasswordPage";
 import VerifyCodePage from "./features/auth/VerifyCodePage";
@@ -44,6 +45,7 @@ import TeacherPage from "./features/teacher/TeacherPage";
 import ClassPicker from "./features/kids/ClassPicker";
 import { isPrimaryGrade } from "./features/kids/stars";
 
+import { useT } from "./i18n/useT";
 const UPLOAD_CONCURRENCY = 3;
 const ALLOWED_EXT = /\.(pdf|docx|pptx|md)$/i;
 const DONE_STATUSES = ["embedded", "failed"];
@@ -108,6 +110,7 @@ function Navigate({ to, onNavigate }) {
 }
 
 export default function App() {
+  const t = useT();
   const [userEmail, setUserEmail] = useState(() => {
     const savedToken = localStorage.getItem("auth_token");
     const savedEmail = localStorage.getItem("auth_email");
@@ -167,9 +170,9 @@ export default function App() {
     setInitialMessages([]);
     setChatKey((k) => k + 1);
     setResetToken(null);
-    setLoginNotice("Your session has expired. Please log in again.");
+    setLoginNotice(t("Your session has expired. Please log in again."));
     setAuthScreen(signInScreen());
-  }, []);
+  }, [t]);
 
   // A teacher who opens the app without a page in the address lands on their class.
   const role = (profile?.role || "").toLowerCase();
@@ -229,7 +232,7 @@ export default function App() {
     setAuthToken(null);
     localStorage.removeItem("auth_token");
     localStorage.removeItem("auth_email");
-    goLogin("Your password has been updated. Please log in with your new password.");
+    goLogin(t("Your password has been updated. Please log in with your new password."));
   };
 
   // Forget everything of the signed-in account (logout, or switching between a parent and a child).
@@ -298,8 +301,7 @@ export default function App() {
       file,
       name: file.name,
     }));
-    setUploads((prev) => [
-      ...items.map(({ key, name }) => ({ key, name, id: null, status: "uploading", error: null })),
+    setUploads((prev) => [ ...items.map(({ key, name }) => ({ key, name, id: null, status: "uploading", error: null })),
       ...prev,
     ]);
 
@@ -313,7 +315,7 @@ export default function App() {
         } catch (err) {
           updateUpload(item.key, {
             status: "failed",
-            error: getErrorMessage(err, "Failed to upload file."),
+            error: getErrorMessage(err, t("Failed to upload file.")),
           });
         }
       }
@@ -420,7 +422,7 @@ export default function App() {
       setDocumentId(res.data.document_id || null);
       setChatKey((k) => k + 1);
     } catch (err) {
-      setNotice(getErrorMessage(err, "Couldn't open this conversation."));
+      setNotice(getErrorMessage(err, t("Couldn't open this conversation.")));
       refreshConversations();
     }
   };
@@ -452,7 +454,7 @@ export default function App() {
         if (conversationId === target.id) startNewChat();
       }
     } catch (err) {
-      setNotice(getErrorMessage(err, "Couldn't delete. Please try again."));
+      setNotice(getErrorMessage(err, t("Couldn't delete. Please try again.")));
     }
   };
 
@@ -476,6 +478,18 @@ export default function App() {
 
 
   if (!userEmail) {
+    const authPage = renderAuthScreen();
+    // The children's sign-in screens are always Vietnamese; the grown-up ones get the VI | EN switch.
+    if (authScreen === AUTH_SCREEN.KIDS || authScreen === AUTH_SCREEN.CLASS) return authPage;
+    return (
+      <>
+        {authPage}
+        <LanguageSwitch className="auth-lang" />
+      </>
+    );
+  }
+
+  function renderAuthScreen() {
     switch (authScreen) {
       case AUTH_SCREEN.SIGNUP:
         return (
@@ -599,7 +613,7 @@ export default function App() {
   // Adults manage children; a school learner or a child account does not.
   const canManageFamily = Boolean(profile) && profile.grade_level == null && !profile.is_child;
   const openProblem = (slug) => navigate(`practice/${encodeURIComponent(slug)}`);
-  const scopeLabel = scopeName || "All documents";
+  const scopeLabel = scopeName || t("All documents");
 
   return (
     <div className="app" data-nav={navOpen ? "open" : "closed"}>
@@ -639,7 +653,7 @@ export default function App() {
       {kidMode && !profile?.is_child && (
         // A grown-up opened the full app from the kids screen: one tap goes back before handing the device over.
         <button type="button" className="kid-return" onClick={() => setKidOverride(false)}>
-          🧒 Back to kids screen
+          {t("🧒 Back to kids screen")}
         </button>
       )}
 
@@ -648,12 +662,12 @@ export default function App() {
           <button
             type="button"
             className="icon-btn"
-            aria-label="Open sidebar"
+            aria-label={t("Open sidebar")}
             onClick={() => setNavOpen(true)}
           >
             <Icon name="menu" size={20} />
           </button>
-          <span className="brand">AI Study Assistant</span>
+          <span className="brand">{t("AI Study Assistant")}</span>
         </div>
 
         {/* Keep Q&A / Quiz in memory so their content is preserved when navigating between pages. */}
@@ -715,7 +729,7 @@ export default function App() {
               <ProblemAdminPage onTryProblem={openProblem} />
             ) : (
               <div className="page">
-                <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>
+                <p className="page-sub">{profile ? t("This page is for administrators only.") : t("Loading…")}</p>
               </div>
             )}
           </main>
@@ -726,7 +740,7 @@ export default function App() {
               <LibraryAdminPage />
             ) : (
               <div className="page">
-                <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>
+                <p className="page-sub">{profile ? t("This page is for administrators only.") : t("Loading…")}</p>
               </div>
             )}
           </main>
@@ -737,7 +751,7 @@ export default function App() {
               <TeacherPage />
             ) : (
               <div className="page">
-                <p className="page-sub">{profile ? "Trang này dành cho giáo viên." : "Loading…"}</p>
+                <p className="page-sub">{profile ? t("Trang này dành cho giáo viên.") : t("Loading…")}</p>
               </div>
             )}
           </main>
@@ -748,7 +762,7 @@ export default function App() {
               <SchoolAdminPage />
             ) : (
               <div className="page">
-                <p className="page-sub">{profile ? "This page is for administrators only." : "Loading…"}</p>
+                <p className="page-sub">{profile ? t("This page is for administrators only.") : t("Loading…")}</p>
               </div>
             )}
           </main>
@@ -759,7 +773,7 @@ export default function App() {
               <FamilyPage onHandToChild={handToChild} />
             ) : (
               <div className="page">
-                <p className="page-sub">{profile ? "The Family page is for parent accounts." : "Loading…"}</p>
+                <p className="page-sub">{profile ? t("The Family page is for parent accounts.") : t("Loading…")}</p>
               </div>
             )}
           </main>
@@ -782,9 +796,9 @@ export default function App() {
 
       {confirmingLogout && (
         <ConfirmDialog
-          title="Log out?"
-          message="You'll need to log in again to continue. Your documents and conversations are saved."
-          confirmLabel="Log out"
+          title={t("Log out?")}
+          message={t("You'll need to log in again to continue. Your documents and conversations are saved.")}
+          confirmLabel={t("Log out")}
           danger
           onConfirm={handleLogout}
           onCancel={() => setConfirmingLogout(false)}
@@ -793,11 +807,11 @@ export default function App() {
 
       {pendingDelete && (
         <ConfirmDialog
-          title={pendingDelete.type === "document" ? "Delete document?" : "Delete conversation?"}
+          title={pendingDelete.type === "document" ? t("Delete document?") : t("Delete conversation?")}
           message={
             pendingDelete.type === "document"
-              ? `“${pendingDelete.name}” will be deleted along with all of its processed data. This can't be undone. Your chat history and quizzes are kept.`
-              : `All messages in “${pendingDelete.name}” will be deleted. This can't be undone.`
+              ? t("“{name}” will be deleted along with all of its processed data. This can't be undone. Your chat history and quizzes are kept.", { name: pendingDelete.name })
+              : t("All messages in “{name}” will be deleted. This can't be undone.", { name: pendingDelete.name })
           }
           confirmLabel="Delete"
           danger

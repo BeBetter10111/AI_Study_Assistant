@@ -1380,3 +1380,18 @@ p {
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* VI | EN switch under the account button (i18n/LanguageSwitch.jsx) */
+.sb-lang {
+  display: flex;
+  margin: 6px 8px 2px;
+}
+.sb-lang button {
+  flex: 1;
+}
+.auth-lang {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+}

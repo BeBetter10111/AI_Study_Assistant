@@ -3,18 +3,21 @@ import { getErrorMessage, teacherApi } from "../../services/api";
 import Figures from "../kids/KidFigure";
 import { LEVEL_NAMES, TYPE_NAMES, fmt } from "./labels";
 
+import { msg } from "../../i18n/language";
+import { useT } from "../../i18n/useT";
 const LETTERS = "ABCD";
 const SOURCES = {
-  template: ["Mẫu chuẩn", "Câu do hệ thống tạo theo mẫu: đáp án và hình vẽ được tính sẵn, luôn đúng."],
-  ai: ["AI viết", "Câu do AI viết; hệ thống đã kiểm tra lại đáp án và đối chiếu với ma trận."],
-  teacher: ["Thầy/cô sửa", "Câu đã được thầy/cô sửa."],
+  template: [msg("Mẫu chuẩn"), msg("Câu do hệ thống tạo theo mẫu: đáp án và hình vẽ được tính sẵn, luôn đúng.")],
+  ai: [msg("AI viết"), msg("Câu do AI viết; hệ thống đã kiểm tra lại đáp án và đối chiếu với ma trận.")],
+  teacher: [msg("Thầy/cô sửa"), msg("Câu đã được thầy/cô sửa.")],
 };
 
 // The pictures of a text ([[shape:…]], [[clock:…]]) as pupils will see them, under the field that holds the code.
 function Preview({ text }) {
+  const t = useT();
   if (!text || !text.includes("[[")) return null;
   return (
-    <div className="tc-figure" aria-label="Hình học sinh sẽ thấy">
+    <div className="tc-figure" aria-label={t("Hình học sinh sẽ thấy")}>
       <Figures text={text} />
     </div>
   );
@@ -51,6 +54,7 @@ const toPayload = (d) => {
 };
 
 export default function PaperEditor({ exam, readOnly, onSaved }) {
+  const t = useT();
   const slots = exam.slots || [];
   const items = Object.fromEntries((exam.items || []).map((it) => [it.no, it]));
   const checks = Object.fromEntries((exam.check?.items || []).map((c) => [c.no, c]));
@@ -74,7 +78,7 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
       setDirty(false);
       onSaved(res.data);
     } catch (err) {
-      setError(getErrorMessage(err, "Không lưu được đề."));
+      setError(getErrorMessage(err, t("Không lưu được đề.")));
     } finally {
       setBusy(false);
     }
@@ -86,8 +90,8 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
       {check && (
         <div className={`note ${check.ok ? "note--ok" : "note--err"}`}>
           {check.ok
-            ? `Đối chiếu xong: cả ${slots.length} câu khớp ma trận và bản đặc tả, tổng điểm 10.`
-            : "Đề còn câu chưa khớp ma trận/đặc tả (dấu ⚠). Sửa xong mới giao được cho lớp."}
+            ? t("Đối chiếu xong: cả {n} câu khớp ma trận và bản đặc tả, tổng điểm 10.", { n: slots.length })
+            : t("Đề còn câu chưa khớp ma trận/đặc tả (dấu ⚠). Sửa xong mới giao được cho lớp.")}
           {check.errors?.length > 0 && (
             <ul>
               {check.errors.map((e) => (
@@ -95,13 +99,13 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
               ))}
             </ul>
           )}
-          {check.warnings > 0 && <div>AI rà soát có {check.warnings} lưu ý (không chặn giao đề) — xem từng câu.</div>}
+          {check.warnings > 0 && <div>{t("AI rà soát có")} {check.warnings} lưu ý (không chặn giao đề) — xem từng câu.</div>}
         </div>
       )}
 
       {exam.passage && (
         <div className="card card-pad tc-passage">
-          <b>Bài đọc: {exam.passage.title}</b>
+          <b>{t("Bài đọc:")} {exam.passage.title}</b>
           <p>{exam.passage.text}</p>
         </div>
       )}
@@ -114,18 +118,18 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
         return (
           <div key={slot.no} className={`card card-pad tc-item${issues.length ? " has-issues" : ""}`}>
             <div className="tc-item-head">
-              <b>Câu {slot.no}</b>
-              <span className="badge">{LEVEL_NAMES[slot.level]}</span>
-              <span className="badge">{fmt(slot.points)} điểm</span>
+              <b>{t("Câu")} {slot.no}</b>
+              <span className="badge">{t(LEVEL_NAMES[slot.level])}</span>
+              <span className="badge">{t("{n} điểm", { n: fmt(slot.points) })}</span>
               <span className="tc-muted" title={slot.requirement}>
                 {slot.outcome} – {slot.requirement}
               </span>
               {SOURCES[items[slot.no]?.source] && (
-                <span className="badge" title={SOURCES[items[slot.no].source][1]}>
-                  {SOURCES[items[slot.no].source][0]}
+                <span className="badge" title={t(SOURCES[items[slot.no].source][1])}>
+                  {t(SOURCES[items[slot.no].source][0])}
                 </span>
               )}
-              {c && (issues.length ? <span className="badge badge--err">⚠ Chưa đạt</span> : <span className="badge badge--ok">✓ Khớp</span>)}
+              {c && (issues.length ? <span className="badge badge--err">{t("⚠ Chưa đạt")}</span> : <span className="badge badge--ok">{t("✓ Khớp")}</span>)}
             </div>
             {issues.length > 0 && (
               <ul className="tc-issues">
@@ -144,22 +148,22 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
 
             <div className="tc-item-row">
               <label className="field">
-                <span className="label">Dạng câu</span>
+                <span className="label">{t("Dạng câu")}</span>
                 <select
                   className="input"
                   value={d.type}
                   disabled={readOnly}
                   onChange={(e) => update(slot.no, { ...blank({ ...slot, type: e.target.value }), question: d.question, explanation: d.explanation })}
                 >
-                  {slot.types.map((t) => (
-                    <option key={t} value={t}>
-                      {TYPE_NAMES[t]}
+                  {slot.types.map((tp) => (
+                    <option key={tp} value={tp}>
+                      {t(TYPE_NAMES[tp])}
                     </option>
                   ))}
                 </select>
               </label>
               <label className="field tc-grow">
-                <span className="label">Câu hỏi</span>
+                <span className="label">{t("Câu hỏi")}</span>
                 <textarea className="input" rows={2} value={d.question} readOnly={readOnly} onChange={(e) => update(slot.no, { question: e.target.value })} />
                 <Preview text={d.question} />
               </label>
@@ -175,14 +179,14 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
                       checked={Number(d.answer) === i}
                       disabled={readOnly}
                       onChange={() => update(slot.no, { answer: i })}
-                      aria-label={`Đáp án đúng là ${LETTERS[i]}`}
+                      aria-label={t("Đáp án đúng là {letter}", { letter: LETTERS[i] })}
                     />
                     <b>{LETTERS[i]}.</b>
                     <input
                       className="input"
                       value={o}
                       readOnly={readOnly}
-                      placeholder={i < 3 ? "Phương án" : "Phương án (không bắt buộc)"}
+                      placeholder={i < 3 ? t("Phương án") : t("Phương án (không bắt buộc)")}
                       onChange={(e) => update(slot.no, { options: d.options.map((x, j) => (j === i ? e.target.value : x)) })}
                     />
                     <Preview text={o} />
@@ -204,8 +208,8 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
                     />
                     <div className="segmented">
                       {[
-                        [true, "Đ"],
-                        [false, "S"],
+                        [true, t("Đ")],
+                        [false, t("S")],
                       ].map(([v, label]) => (
                         <button
                           key={label}
@@ -223,15 +227,15 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
                 {!readOnly && (
                   <p className="tc-muted">
                     {slot.statements
-                      ? `Với ${fmt(slot.points)} điểm, câu Đúng/Sai cần đúng ${slot.statements} ý (mỗi ý là bội của 0,25 điểm).`
-                      : "Số điểm của câu này không chia đều được cho các ý: nên chọn dạng khác."}
+                      ? t("Với {points} điểm, câu Đúng/Sai cần đúng {n} ý (mỗi ý là bội của 0,25 điểm).", { points: fmt(slot.points), n: slot.statements })
+                      : t("Số điểm của câu này không chia đều được cho các ý: nên chọn dạng khác.")}
                     {d.statements.length < 4 && (
                       <button
                         type="button"
                         className="btn tc-small"
                         onClick={() => update(slot.no, { statements: [...d.statements, ""], answer: [...d.answer, true] })}
                       >
-                        + ý
+                        {t("+ ý")}
                       </button>
                     )}
                     {d.statements.length > 2 && (
@@ -240,7 +244,7 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
                         className="btn tc-small"
                         onClick={() => update(slot.no, { statements: d.statements.slice(0, -1), answer: d.answer.slice(0, -1) })}
                       >
-                        − ý
+                        {t("− ý")}
                       </button>
                     )}
                   </p>
@@ -250,7 +254,7 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
 
             {d.type === "dien_so" && (
               <label className="field tc-narrow">
-                <span className="label">Đáp án (số)</span>
+                <span className="label">{t("Đáp án (số)")}</span>
                 <input
                   className="input input--num"
                   inputMode="numeric"
@@ -262,12 +266,12 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
             )}
 
             <label className="field">
-              <span className="label">Giải thích ngắn {slot.level === "M3" ? "(bắt buộc với câu Mức 3)" : "(không bắt buộc)"}</span>
+              <span className="label">{t("Giải thích ngắn")} {slot.level === "M3" ? t("(bắt buộc với câu Mức 3)") : t("(không bắt buộc)")}</span>
               <input className="input" value={d.explanation || ""} readOnly={readOnly} onChange={(e) => update(slot.no, { explanation: e.target.value })} />
             </label>
             {items[slot.no]?.guide && !dirty && (
               <p className="tc-guide">
-                <b>Hướng dẫn chấm:</b> {items[slot.no].guide}
+                <b>{t("Hướng dẫn chấm:")}</b> {items[slot.no].guide}
               </p>
             )}
           </div>
@@ -277,9 +281,9 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
       {error && <p className="note note--err">{error}</p>}
       {!readOnly && (
         <div className="actions tc-sticky">
-          {dirty && <span className="tc-muted">Có thay đổi chưa lưu</span>}
+          {dirty && <span className="tc-muted">{t("Có thay đổi chưa lưu")}</span>}
           <button type="button" className="btn btn--primary" onClick={save} disabled={busy}>
-            {busy ? "Đang lưu và đối chiếu…" : "Lưu và đối chiếu lại"}
+            {busy ? t("Đang lưu và đối chiếu…") : t("Lưu và đối chiếu lại")}
           </button>
         </div>
       )}

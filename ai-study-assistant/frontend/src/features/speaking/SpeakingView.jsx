@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getErrorMessage, getSpeechStatus, practiceSpeech } from "../../services/api";
 
+import { useT } from "../../i18n/useT";
 const MIME_CANDIDATES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 const pickMime = () =>
   typeof MediaRecorder === "undefined" ? "" : MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m)) || "";
@@ -18,13 +19,14 @@ function Metric({ label, value, hint }) {
 
 // Colour-coded comparison between the reference sentence and what the recogniser heard.
 function Alignment({ ops }) {
+  const t = useT();
   return (
     <p className="align">
       {ops.map((o, i) => {
         if (o.type === "equal") return <span key={i} className="w w--ok">{o.hyp} </span>;
-        if (o.type === "sub") return <span key={i} className="w w--bad" title={`Reference: ${o.ref}`}>{o.hyp} </span>;
-        if (o.type === "del") return <span key={i} className="w w--miss" title="Omitted">{o.ref} </span>;
-        return <span key={i} className="w w--extra" title="Extra word">{o.hyp} </span>;
+        if (o.type === "sub") return <span key={i} className="w w--bad" title={t("Reference: {word}", { word: o.ref })}>{o.hyp} </span>;
+        if (o.type === "del") return <span key={i} className="w w--miss" title={t("Omitted")}>{o.ref} </span>;
+        return <span key={i} className="w w--extra" title={t("Extra word")}>{o.hyp} </span>;
       })}
     </p>
   );
@@ -32,6 +34,7 @@ function Alignment({ ops }) {
 
 // Speaking practice: listen to a model sentence (browser TTS), record, get Whisper transcript + feedback.
 export default function SpeakingView() {
+  const t = useT();
   const [status, setStatus] = useState(null);
   const [language, setLanguage] = useState("en");
   const [reference, setReference] = useState("");
@@ -52,7 +55,7 @@ export default function SpeakingView() {
   }, []);
 
   const stopStream = () => {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current?.getTracks().forEach((tp) => tp.stop());
     streamRef.current = null;
     clearInterval(timerRef.current);
   };
@@ -80,7 +83,7 @@ export default function SpeakingView() {
       const res = await practiceSpeech(blob, `recording.${extFor(mime)}`, language, reference.trim());
       setResult(res.data);
     } catch (err) {
-      setError(getErrorMessage(err, "Could not analyze the recording."));
+      setError(getErrorMessage(err, t("Could not analyze the recording.")));
     } finally {
       setBusy(false);
     }
@@ -90,7 +93,7 @@ export default function SpeakingView() {
     setError(null);
     setResult(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setError("This browser does not support recording (HTTPS or localhost is required).");
+      setError(t("This browser does not support recording (HTTPS or localhost is required)."));
       return;
     }
     try {
@@ -113,7 +116,7 @@ export default function SpeakingView() {
       setSeconds(0);
       timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
     } catch {
-      setError("Microphone access failed. Please allow microphone access for this page.");
+      setError(t("Microphone access failed. Please allow microphone access for this page."));
     }
   };
 
@@ -134,12 +137,12 @@ export default function SpeakingView() {
   return (
     <div className="page">
       <header className="page-head">
-        <h1 className="page-title">Speaking Practice</h1>
-        <p className="page-sub">Listen to a sample, record yourself, and receive feedback on accuracy, pace, pauses, and clarity.</p>
+        <h1 className="page-title">{t("Speaking Practice")}</h1>
+        <p className="page-sub">{t("Listen to a sample, record yourself, and receive feedback on accuracy, pace, pauses, and clarity.")}</p>
       </header>
       {unavailable && (
         <p className="note note--err">
-          Speech recognition is not enabled on the server. Install <code>faster-whisper</code> and set <code>STT_ENABLED=true</code>.
+          {t("Speech recognition is not enabled on the server. Install")} <code>{t("faster-whisper")}</code> {t("and set")} <code>STT_ENABLED=true</code>.
         </p>
       )}
       {error && <p className="note note--err">{error}</p>}
@@ -147,36 +150,36 @@ export default function SpeakingView() {
       <section className="card card-pad" style={{ display: "grid", gap: 14 }}>
         <div className="exam-row">
           <div className="field">
-            <label htmlFor="sp-lang">Language</label>
+            <label htmlFor="sp-lang">{t("Language")}</label>
             <select id="sp-lang" className="input" value={language} onChange={(e) => setLanguage(e.target.value)}>
-              <option value="en">English</option>
-              <option value="vi">Vietnamese</option>
-              <option value="auto">Auto-detect</option>
+              <option value="en">{t("English")}</option>
+              <option value="vi">{t("Vietnamese")}</option>
+              <option value="auto">{t("Auto-detect")}</option>
             </select>
           </div>
           <div className="field">
-            <label htmlFor="sp-rate">Sample playback speed: {rate.toFixed(1)}×</label>
+            <label htmlFor="sp-rate">{t("Sample playback speed:")} {rate.toFixed(1)}×</label>
             <input id="sp-rate" type="range" min={0.6} max={1.2} step={0.1} value={rate} onChange={(e) => setRate(Number(e.target.value))} />
           </div>
         </div>
         <div className="field">
-          <label htmlFor="sp-ref">Sample sentence (optional — leave blank for free speech)</label>
+          <label htmlFor="sp-ref">{t("Sample sentence (optional — leave blank for free speech)")}</label>
           <textarea id="sp-ref" className="input" rows={3} maxLength={2000} value={reference} onChange={(e) => setReference(e.target.value)}
-            placeholder="The weather is lovely today, so I decided to go for a walk." />
+            placeholder={t("The weather is lovely today, so I decided to go for a walk.")} />
         </div>
         <div className="actions">
-          <button type="button" className="btn" onClick={speak} disabled={!reference.trim()}>Listen to sample</button>
+          <button type="button" className="btn" onClick={speak} disabled={!reference.trim()}>{t("Listen to sample")}</button>
           {!recording ? (
             <button type="button" className="btn btn--primary btn--lg" onClick={start} disabled={busy || unavailable}>
-              {busy ? "Analyzing…" : "Start recording"}
+              {busy ? t("Analyzing…") : t("Start recording")}
             </button>
           ) : (
             <button type="button" className="btn btn--primary btn--lg rec" onClick={stop}>
-              Stop ({seconds}s / {maxSeconds}s)
+              {t("Stop (")}{seconds}s / {maxSeconds}s)
             </button>
           )}
         </div>
-        <p className="field-hint">The recording is processed temporarily for recognition and is not saved on the server. Samples use the browser&apos;s speech voice.</p>
+        <p className="field-hint">{t("The recording is processed temporarily for recognition and is not saved on the server. Samples use the browser's speech voice.")}</p>
         {audioUrl && <audio controls src={audioUrl} style={{ width: "100%" }} />}
       </section>
 
@@ -184,27 +187,27 @@ export default function SpeakingView() {
         <section className="card card-pad" style={{ display: "grid", gap: 14, marginTop: 14 }}>
           <div style={{ display: "flex", alignItems: "baseline", gap: 12 }}>
             <div className="result-score">{result.overall_score != null ? Math.round(result.overall_score) : "—"}</div>
-            <span className="field-hint">Overall score /100</span>
+            <span className="field-hint">{t("Overall score /100")}</span>
           </div>
           <div>
-            <h3 className="card-title">{result.reference ? "Compared with sample" : "Recognized speech"}</h3>
-            {result.reference ? <Alignment ops={result.reference.alignment} /> : <p>{result.transcript || "(could not recognize speech)"}</p>}
+            <h3 className="card-title">{result.reference ? t("Compared with sample") : t("Recognized speech")}</h3>
+            {result.reference ? <Alignment ops={result.reference.alignment} /> : <p>{result.transcript || t("(could not recognize speech)")}</p>}
             {result.reference && (
               <p className="field-hint">
-                Green: correct · Red: different word · Gray: omitted · Purple: extra word. Accuracy {Math.round(result.reference.accuracy * 100)}% (WER {result.reference.wer}).
+                {t("Green: correct · Red: different word · Gray: omitted · Purple: extra word. Accuracy")} {Math.round(result.reference.accuracy * 100)}% (WER {result.reference.wer}).
               </p>
             )}
           </div>
           <div className="metrics">
-            <Metric label="Words/min" value={m.wpm} hint={`Comfortable range ${m.pace_band[0]}–${m.pace_band[1]}`} />
-            <Metric label="Long pauses" value={m.long_pauses} hint="Silence ≥ 0.7 seconds" />
-            <Metric label="Fillers" value={m.fillers} />
-            <Metric label="Clarity" value={m.clarity != null ? `${Math.round(m.clarity)}%` : null}
-              hint="Recognition confidence, used as an indication of pronunciation clarity (not a phoneme assessment)" />
+            <Metric label={t("Words/min")} value={m.wpm} hint={t("Comfortable range {low}–{high}", { low: m.pace_band[0], high: m.pace_band[1] })} />
+            <Metric label={t("Long pauses")} value={m.long_pauses} hint={t("Silence ≥ 0.7 seconds")} />
+            <Metric label={t("Fillers")} value={m.fillers} />
+            <Metric label={t("Clarity")} value={m.clarity != null ? `${Math.round(m.clarity)}%` : null}
+              hint={t("Recognition confidence, used as an indication of pronunciation clarity (not a phoneme assessment)")} />
           </div>
           {m.low_confidence_words.length > 0 && (
             <div>
-              <h3 className="card-title">Words to practice</h3>
+              <h3 className="card-title">{t("Words to practice")}</h3>
               <div className="chips">
                 {m.low_confidence_words.map((w, i) => <span key={i} className="badge badge--warn">{w.word} · {Math.round(w.confidence * 100)}%</span>)}
               </div>
@@ -212,14 +215,14 @@ export default function SpeakingView() {
           )}
           {result.grammar?.suggestions?.length > 0 && (
             <div>
-              <h3 className="card-title">Grammar</h3>
-              <p className="explain">Suggestion: {result.grammar.corrected}</p>
+              <h3 className="card-title">{t("Grammar")}</h3>
+              <p className="explain">{t("Suggestion:")} {result.grammar.corrected}</p>
               <ul>{result.grammar.suggestions.map((s, i) => <li key={i}>{s}</li>)}</ul>
             </div>
           )}
           <div>
-            <h3 className="card-title">Feedback</h3>
-            <ul>{result.tips.map((t, i) => <li key={i}>{t}</li>)}</ul>
+            <h3 className="card-title">{t("Feedback")}</h3>
+            <ul>{result.tips.map((tp, i) => <li key={i}>{tp}</li>)}</ul>
           </div>
         </section>
       )}

@@ -4,10 +4,12 @@ import { getErrorMessage, updateProfile } from "../../services/api";
 import { SCHOOL_SERIES } from "../../utils/library";
 import { displayName, initials, roleLabel } from "../../utils/user";
 
+import { useT } from "../../i18n/useT";
 // School grade (1–12). Empty = adult learner. Any grade turns on child mode in chat: simpler, age-appropriate
 // answers and safety checks.
 const GRADE_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
-const gradeLabel = (g) => (g <= 5 ? `Grade ${g} (primary)` : g <= 9 ? `Grade ${g} (lower secondary)` : `Grade ${g}`);
+const gradeLabel = (t, g) =>
+  t(g <= 5 ? "Grade {g} (primary)" : g <= 9 ? "Grade {g} (lower secondary)" : "Grade {g}", { g });
 
 const joinedText = (iso) => {
   const date = iso ? new Date(iso) : null;
@@ -16,6 +18,7 @@ const joinedText = (iso) => {
 };
 
 export default function ProfilePage({ profile, onUpdated }) {
+  const t = useT();
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({
     username: "", full_name: "", phone: "", grade_level: "", textbook_series: "",
@@ -27,7 +30,7 @@ export default function ProfilePage({ profile, onUpdated }) {
   if (!profile) {
     return (
       <div className="page">
-        <p className="page-sub">Loading profile…</p>
+        <p className="page-sub">{t("Loading profile…")}</p>
       </div>
     );
   }
@@ -59,7 +62,7 @@ export default function ProfilePage({ profile, onUpdated }) {
     e.preventDefault();
     if (saving) return;
     if (form.username.trim().length < 3) {
-      setError("Username must be at least 3 characters.");
+      setError(t("Username must be at least 3 characters."));
       return;
     }
     setSaving(true);
@@ -77,7 +80,7 @@ export default function ProfilePage({ profile, onUpdated }) {
       setEditing(false);
       setSaved(true);
     } catch (err) {
-      setError(getErrorMessage(err, "Could not save changes. Please try again."));
+      setError(getErrorMessage(err, t("Could not save changes. Please try again.")));
     } finally {
       setSaving(false);
     }
@@ -89,8 +92,8 @@ export default function ProfilePage({ profile, onUpdated }) {
   return (
     <div className="page">
       <header className="page-head">
-        <h1 className="page-title">Profile</h1>
-        <p className="page-sub">Manage your account information.</p>
+        <h1 className="page-title">{t("Profile")}</h1>
+        <p className="page-sub">{t("Manage your account information.")}</p>
       </header>
 
       <section className="card card-pad">
@@ -108,26 +111,26 @@ export default function ProfilePage({ profile, onUpdated }) {
           </div>
           {!editing && (
             <button type="button" className="btn btn--primary" onClick={startEdit}>
-              Edit
+              {t("Edit")}
             </button>
           )}
         </div>
       </section>
 
       <form className="card card-pad" onSubmit={handleSave} noValidate>
-        <h2 className="card-title">Personal information</h2>
-        <p className="card-sub">Update your name and phone number.</p>
+        <h2 className="card-title">{t("Personal information")}</h2>
+        <p className="card-sub">{t("Update your name and phone number.")}</p>
 
         {saved && !editing && (
           <p className="note note--ok" role="status" style={{ marginTop: 16 }}>
-            Changes saved.
+            {t("Changes saved.")}
           </p>
         )}
 
         <div className="form-grid" style={{ marginTop: 20 }}>
           <div className="field">
             <label className="label" htmlFor="pf-username">
-              Username
+              {t("Username")}
             </label>
             <input
               id="pf-username"
@@ -141,7 +144,7 @@ export default function ProfilePage({ profile, onUpdated }) {
           </div>
           <div className="field">
             <label className="label" htmlFor="pf-fullname">
-              Full name
+              {t("Full name")}
             </label>
             <input
               id="pf-fullname"
@@ -149,23 +152,23 @@ export default function ProfilePage({ profile, onUpdated }) {
               value={value("full_name")}
               onChange={setField("full_name")}
               readOnly={!editing}
-              placeholder={editing ? "Jane Doe" : "Not provided"}
+              placeholder={editing ? "Jane Doe" : t("Not provided")}
               autoComplete="name"
               maxLength={255}
             />
           </div>
           <div className="field">
             <label className="label" htmlFor="pf-email">
-              Email
+              {t("Email")}
             </label>
             <input id="pf-email" className="input" value={profile.email} readOnly />
             {editing && (
-              <span className="field-hint">Email is used for password recovery and cannot be edited here.</span>
+              <span className="field-hint">{t("Email is used for password recovery and cannot be edited here.")}</span>
             )}
           </div>
           <div className="field">
             <label className="label" htmlFor="pf-phone">
-              Phone number
+              {t("Phone number")}
             </label>
             <input
               id="pf-phone"
@@ -174,14 +177,14 @@ export default function ProfilePage({ profile, onUpdated }) {
               value={value("phone")}
               onChange={setField("phone")}
               readOnly={!editing}
-              placeholder={editing ? "(555) 555-5555" : "Not provided"}
+              placeholder={editing ? "(555) 555-5555" : t("Not provided")}
               autoComplete="tel"
               maxLength={30}
             />
           </div>
           <div className="field">
             <label className="label" htmlFor="pf-grade">
-              School grade
+              {t("School grade")}
             </label>
             <select
               id="pf-grade"
@@ -190,21 +193,21 @@ export default function ProfilePage({ profile, onUpdated }) {
               onChange={setField("grade_level")}
               disabled={!editing}
             >
-              <option value="">Not a school student</option>
+              <option value="">{t("Not a school student")}</option>
               {GRADE_OPTIONS.map((g) => (
                 <option key={g} value={String(g)}>
-                  {gradeLabel(g)}
+                  {gradeLabel(t, g)}
                 </option>
               ))}
             </select>
             <span className="field-hint">
-              Setting a grade turns on child mode: simpler answers for that age and safety checks.
+              {t("Setting a grade turns on child mode: simpler answers for that age and safety checks.")}
             </span>
           </div>
           {(editing ? form.grade_level : profile.grade_level) && (
             <div className="field">
               <label className="label" htmlFor="pf-series">
-                Textbook series
+                {t("Textbook series")}
               </label>
               <select
                 id="pf-series"
@@ -213,14 +216,14 @@ export default function ProfilePage({ profile, onUpdated }) {
                 onChange={setField("textbook_series")}
                 disabled={!editing}
               >
-                <option value="">Any series of my grade</option>
+                <option value="">{t("Any series of my grade")}</option>
                 {SCHOOL_SERIES.map(([code, name]) => (
                   <option key={code} value={code}>
                     {name}
                   </option>
                 ))}
               </select>
-              <span className="field-hint">The textbooks your school uses. Answers will come from those books.</span>
+              <span className="field-hint">{t("The textbooks your school uses. Answers will come from those books.")}</span>
             </div>
           )}
         </div>
@@ -234,17 +237,17 @@ export default function ProfilePage({ profile, onUpdated }) {
         {editing && (
           <div className="actions" style={{ marginTop: 20 }}>
             <button type="submit" className="btn btn--primary" disabled={saving}>
-              {saving ? "Saving…" : "Save changes"}
+              {saving ? t("Saving…") : t("Save changes")}
             </button>
             <button type="button" className="btn" onClick={cancelEdit} disabled={saving}>
-              Cancel
+              {t("Cancel")}
             </button>
           </div>
         )}
 
         {joined && !editing && (
           <p className="field-hint" style={{ marginTop: 20 }}>
-            Joined {joined}
+            {t("Joined")} {joined}
           </p>
         )}
       </form>

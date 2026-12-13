@@ -1,4 +1,8 @@
 import axios from "axios";
+import { getLanguage, translate } from "../i18n/language";
+
+// Messages for the grown-up screens, in the chosen interface language.
+const tr = (text, vars) => translate(getLanguage(), text, vars);
 
 // Where the backend lives. VITE_API_BASE_URL is baked in at build time; when it is missing (e.g. a production
 // build without frontend/.env.local), default to the page's host on port 8000 — the backend port published by
@@ -40,9 +44,10 @@ const htmlInsteadOfJson = (response) => {
 api.interceptors.response.use(
   (response) => {
     if (!htmlInsteadOfJson(response)) return response;
-    const detail =
-      `The API at ${response.config?.baseURL || "(not set)"} returned a web page instead of JSON. ` +
-      "Check VITE_API_BASE_URL and that the backend is running.";
+    const detail = tr(
+      "The API at {url} returned a web page instead of JSON. Check VITE_API_BASE_URL and that the backend is running.",
+      { url: response.config?.baseURL || tr("(not set)") },
+    );
     console.error(detail, response.config?.url);
     const error = new Error(detail);
     error.config = response.config;
@@ -70,10 +75,9 @@ export const formatDetail = (detail) => {
 
 export const getErrorMessage = (err, fallback) => {
   if (err && !err.response && err.request) {
-    return (
-      `Cannot reach the server at ${api.defaults.baseURL || "(VITE_API_BASE_URL is not set)"}. ` +
-      "Please check that the backend is running."
-    );
+    return tr("Cannot reach the server at {url}. Please check that the backend is running.", {
+      url: api.defaults.baseURL || tr("(VITE_API_BASE_URL is not set)"),
+    });
   }
   return formatDetail(err?.response?.data?.detail) || fallback;
 };
@@ -271,7 +275,7 @@ export const askQuestionStream = async (
 
   if (response.status === 401) notifyUnauthorized();
   if (!response.ok || !response.body) {
-    let detail = "An error occurred while connecting to the AI assistant.";
+    let detail = tr("An error occurred while connecting to the AI assistant.");
     try {
       detail = formatDetail((await response.json()).detail) || detail;
     } catch {
@@ -364,6 +368,8 @@ export const schoolAdmin = {
   createStudent: (classId, data) => api.post(`/admin/school/classes/${classId}/students`, data),
   updateStudent: (id, data) => api.patch(`/admin/school/students/${id}`, data),
   deleteStudent: (id) => api.delete(`/admin/school/students/${id}`),
+  searchStudents: (params) => api.get("/admin/school/students", { params }),
+  rankings: (params) => api.get("/admin/school/rankings", { params }),
 };
 
 export const teacherApi = {
@@ -385,7 +391,7 @@ export const teacherApi = {
   exportDocx: (id, answers = true) =>
     api.get(`/teacher/exams/${id}/export`, { params: { answers }, responseType: "blob" }),
   examStats: (id) => api.get(`/teacher/exams/${id}/stats`),
-  classStats: () => api.get("/teacher/stats/students"),
+  classStats: (semester) => api.get("/teacher/stats/students", { params: semester ? { semester } : {} }),
   classMastery: () => api.get("/teacher/stats/mastery"),
 };
 

@@ -1,14 +1,16 @@
 import { LEVEL_NAMES, LEVELS, fmt } from "./labels";
 
+import { useT } from "../../i18n/useT";
 // Ma trận + bản đặc tả of a blueprint. Both come from the same rows on the server, so they always agree.
 export default function BlueprintView({ blueprint }) {
+  const t = useT();
   if (!blueprint) return null;
   const { matrix, spec, errors = [], notes = [] } = blueprint;
   return (
     <div className="tc-blueprint">
       {errors.length > 0 && (
         <div className="note note--err" role="alert">
-          <b>Ma trận chưa hợp lệ:</b>
+          <b>{t("Ma trận chưa hợp lệ:")}</b>
           <ul>
             {errors.map((e) => (
               <li key={e}>{e}</li>
@@ -18,7 +20,7 @@ export default function BlueprintView({ blueprint }) {
       )}
       {notes.length > 0 && (
         <div className="note">
-          <b>Hệ thống đã điều chỉnh đề xuất của AI:</b>
+          <b>{t("Hệ thống đã điều chỉnh đề xuất của AI:")}</b>
           <ul>
             {notes.map((n) => (
               <li key={n}>{n}</li>
@@ -27,28 +29,28 @@ export default function BlueprintView({ blueprint }) {
         </div>
       )}
 
-      <h3 className="tc-h3">I. Ma trận đề</h3>
+      <h3 className="tc-h3">{t("I. Ma trận đề")}</h3>
       <div className="tc-scroll">
         <table className="tc-grid">
           <thead>
             <tr>
-              <th rowSpan={2}>Chủ đề</th>
-              <th rowSpan={2}>Nội dung</th>
+              <th rowSpan={2}>{t("Chủ đề")}</th>
+              <th rowSpan={2}>{t("Nội dung")}</th>
               {LEVELS.map((lv) => (
                 <th key={lv} colSpan={2}>
-                  {LEVEL_NAMES[lv]}
+                  {t(LEVEL_NAMES[lv])}
                 </th>
               ))}
-              <th colSpan={3}>Tổng</th>
+              <th colSpan={3}>{t("Tổng")}</th>
             </tr>
             <tr>
               {LEVELS.map((lv) => [
-                <th key={`${lv}c`}>Số câu</th>,
-                <th key={`${lv}p`}>Số điểm</th>,
+                <th key={`${lv}c`}>{t("Số câu")}</th>,
+                <th key={`${lv}p`}>{t("Số điểm")}</th>,
               ])}
-              <th>Số câu</th>
-              <th>Số điểm</th>
-              <th>Tỷ lệ %</th>
+              <th>{t("Số câu")}</th>
+              <th>{t("Số điểm")}</th>
+              <th>{t("Tỷ lệ %")}</th>
             </tr>
           </thead>
           <tbody>
@@ -59,7 +61,7 @@ export default function BlueprintView({ blueprint }) {
                 {LEVELS.map((lv) => {
                   const c = line.cells[lv];
                   return [
-                    <td key={`${lv}c`} className="tc-num" title={c.questions.length ? `Câu ${c.questions.join(", ")}` : ""}>
+                    <td key={`${lv}c`} className="tc-num" title={c.questions.length ? t("Câu {list}", { list: c.questions.join(", ") }) : ""}>
                       {c.count || ""}
                     </td>,
                     <td key={`${lv}p`} className="tc-num">
@@ -75,7 +77,7 @@ export default function BlueprintView({ blueprint }) {
           </tbody>
           <tfoot>
             <tr>
-              <th colSpan={2}>Tổng</th>
+              <th colSpan={2}>{t("Tổng")}</th>
               {LEVELS.map((lv) => [
                 <th key={`${lv}c`} className="tc-num">
                   {matrix.totals[lv].count}
@@ -89,7 +91,7 @@ export default function BlueprintView({ blueprint }) {
               <th className="tc-num">{fmt(matrix.total.percent)}%</th>
             </tr>
             <tr>
-              <th colSpan={2}>Tỷ lệ %</th>
+              <th colSpan={2}>{t("Tỷ lệ %")}</th>
               {LEVELS.map((lv) => (
                 <th key={lv} colSpan={2} className="tc-num">
                   {fmt(matrix.totals[lv].percent)}%
@@ -101,19 +103,19 @@ export default function BlueprintView({ blueprint }) {
         </table>
       </div>
 
-      <h3 className="tc-h3">II. Bản đặc tả đề</h3>
+      <h3 className="tc-h3">{t("II. Bản đặc tả đề")}</h3>
       <div className="tc-scroll">
         <table className="tc-grid">
           <thead>
             <tr>
-              <th>Chủ đề</th>
-              <th>Nội dung</th>
-              <th>Yêu cầu cần đạt</th>
-              <th>Mức độ</th>
-              <th>Số câu</th>
-              <th>Số điểm</th>
-              <th>Tỷ lệ %</th>
-              <th>Câu số</th>
+              <th>{t("Chủ đề")}</th>
+              <th>{t("Nội dung")}</th>
+              <th>{t("Yêu cầu cần đạt")}</th>
+              <th>{t("Mức độ")}</th>
+              <th>{t("Số câu")}</th>
+              <th>{t("Số điểm")}</th>
+              <th>{t("Tỷ lệ %")}</th>
+              <th>{t("Câu số")}</th>
             </tr>
           </thead>
           <tbody>
