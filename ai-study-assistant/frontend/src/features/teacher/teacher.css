@@ -117,11 +117,12 @@
   body * {
     visibility: hidden;
   }
-  .tc-card-grid,
-  .tc-card-grid * {
+  /* only the cards of the class whose "In thẻ" was pressed */
+  .tc-card-grid.is-printing,
+  .tc-card-grid.is-printing * {
     visibility: visible;
   }
-  .tc-card-grid {
+  .tc-card-grid.is-printing {
     position: absolute;
     inset: 0;
   }
@@ -365,4 +366,8 @@ td .tc-bar-row {
 .tc-figure .kid-figure--row {
   width: 48px;
   height: 48px;
+}
+.tc-figure .kid-figure--ruler {
+  width: 220px;
+  height: auto;
 }

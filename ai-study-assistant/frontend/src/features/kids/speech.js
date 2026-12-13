@@ -5,11 +5,17 @@ import { useEffect } from "react";
 
 // Text for the speech engine: no emoji, no Markdown symbols, signs said as words.
 // Signs between spaces ("7 > 5", "3 + 4 = 7") are read as words: the engine skips or misreads them.
-const SIGN_WORDS = { ">": "lớn hơn", "<": "bé hơn", "=": "bằng", "+": "cộng", "−": "trừ", "×": "nhân" };
+// Also: a choice that is only a sign (">") is said as a word, a blank "?" as "mấy", "…" as "chỗ chấm", "8 cm" as
+// "8 xăng-ti-mét" (the ASCII "-" of a sum, "8 - 3", is "trừ" like "−").
+const SIGN_WORDS = { ">": "lớn hơn", "<": "bé hơn", "=": "bằng", "+": "cộng", "−": "trừ", "-": "trừ", "×": "nhân" };
 
 export const speakable = (text) =>
   (text || "")
-    .replace(/ ([><=+−×]) /g, (_, sign) => ` ${SIGN_WORDS[sign]} `)
+    .replace(/^\s*([><=])\s*$/, (_, sign) => SIGN_WORDS[sign])
+    .replace(/(\S) ([><=+−\-×]) (?=\S)/g, (_, before, sign) => `${before} ${SIGN_WORDS[sign]} `)
+    .replace(/(^|\s)\?(?=\s|$|[.,:])/g, "$1mấy")
+    .replace(/…/g, " chỗ chấm ")
+    .replace(/(\d|mấy)\s*cm\b/g, "$1 xăng-ti-mét")
     .replace(/\p{Extended_Pictographic}|‍|️/gu, "")
     .replace(/[*#`_>|]/g, "")
     .replace(/\s+/g, " ")

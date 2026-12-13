@@ -5,7 +5,8 @@ vần, dấu thanh, chính tả) is written here from fixed sentence frames and 
 computed, so it is right by construction, and picture tokens are written only here, always in the form the web app
 draws (``[[shape:<kind>:<colour>:<variant>]]``, ``[[clock:<hour>]]``). Bài toán có lời văn (T1.SO.06, T1.SO.10) are
 told from fixed stories (gộp, thêm, bớt; "lúc đầu có bao nhiêu" at Mức 3) with the numbers drawn here. Requirements
-that need real sentences (đo độ dài, khối hình, đọc hiểu, từ ngữ) are left to the AI (``generation``).
+that need real sentences (đọc hiểu, từ ngữ) are left to the AI (``generation``). Solids and a bar on a ruler are
+drawn with ``[[khoi:<kind>:<colour>:<variant>]]`` and ``[[thuoc:<cm>:<colour>]]``.
 
 ``make(outcome, level, qtype, rng, used, statements)`` returns one raw item (question, options / statements, answer,
 explanation, ``key``) or None when there is no frame for that cell. ``key`` names what the question asks (e.g.
@@ -19,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 from app.kids import phonics, spelling
 from app.kids.math1 import DAYS, read_number
 from app.kids.tv_practice import GAP, marked_word, plain
+from app.school.paper import ROW_ANIMALS
 
 Raw = Dict[str, Any]
 Built = Optional[Tuple[str, Raw]]
@@ -26,8 +28,7 @@ TRIES = 40
 
 _THINGS = [("🍎", "quả táo"), ("🐟", "con cá"), ("⭐", "ngôi sao"), ("🎈", "quả bóng bay"), ("🐥", "con gà con"),
            ("🌸", "bông hoa"), ("🚗", "chiếc ô tô"), ("🍌", "quả chuối"), ("🐞", "con bọ rùa"), ("✏️", "cái bút chì")]
-_ANIMALS = [("🐱", "con mèo"), ("🐶", "con chó"), ("🐰", "con thỏ"), ("🐷", "con lợn"), ("🐔", "con gà"),
-            ("🐸", "con ếch"), ("🐵", "con khỉ"), ("🐮", "con bò")]
+_ANIMALS = list(ROW_ANIMALS.items())       # (code in [[hang:…]], name)
 # Only the four shapes of the lớp 1 programme (thoi, bầu dục are taught later).
 _SHAPES = {"tron": "hình tròn", "vuong": "hình vuông", "tamgiac": "hình tam giác", "chunhat": "hình chữ nhật"}
 _COLOURS = ["do", "xanh", "vang", "tim"]
@@ -388,25 +389,27 @@ def _story_problem(level: str, qtype: str, rng: random.Random, k: int, high: int
 # --- Toán: shapes, positions, clocks, calendar -------------------------------------------------------------------------
 def _positions(level: str, qtype: str, rng: random.Random, k: int) -> Built:
     """T1.HH.01: vị trí trái – phải – ở giữa, in a row of animals (seen from the pupil's side)."""
-    n = rng.choice((3, 5)) if qtype == "mcq" else rng.choice((3, 4, 5))
+    n = rng.choice((4, 5)) if qtype == "mcq" else rng.choice((3, 4, 5))
     row = rng.sample(_ANIMALS, n)
-    pictures = "  ".join(e for e, _ in row)
-    intro = f"Các con vật xếp thành một hàng (nhìn từ trái sang phải): {pictures}."
+    # Drawn as one picture on its own line: emoji in the text wrap on a narrow screen ("bò" under "khỉ").
+    picture = "[[hang:" + ":".join(code for code, _ in row) + "]]"
+    intro = f"Các con vật xếp thành một hàng ngang (nhìn từ trái sang phải): {picture}"
     names = [name for _, name in row]
     if qtype == "mcq":
         i = rng.randrange(n - 1)
-        form = rng.choice(("giua", "phai", "trai")) if level == "M1" else rng.choice(("phai", "trai"))
+        form = rng.choice(("giua", "phai", "trai")) if level == "M1" and n % 2 else rng.choice(("phai", "trai"))
         key = f"vitri|{'|'.join(names)}|{form}|{i}"
+        ref = None
         if form == "giua":
             right, q = names[n // 2], f"{intro} Con vật đứng ở giữa hàng là:"
             why = f"Hàng có {n} con, con đứng giữa là {names[n // 2]}."
         elif form == "phai":
-            right, q = names[i + 1], f"{intro} Con vật đứng ngay bên phải {names[i]} là:"
+            ref, right, q = names[i], names[i + 1], f"{intro} Con vật đứng ngay bên phải {names[i]} là:"
             why = f"Ngay bên phải {names[i]} là {names[i + 1]}."
         else:
-            right, q = names[i], f"{intro} Con vật đứng ngay bên trái {names[i + 1]} là:"
+            ref, right, q = names[i + 1], names[i], f"{intro} Con vật đứng ngay bên trái {names[i + 1]} là:"
             why = f"Ngay bên trái {names[i + 1]} là {names[i]}."
-        return key, _mcq(q, right, [x for x in names if x != right], rng, why)
+        return key, _mcq(q, right, [x for x in names if x not in (right, ref)], rng, why)   # not the animal asked about
     pool = []
     for i in range(n - 1):
         pool.append((f"{names[i + 1].capitalize()} đứng ngay bên phải {names[i]}.", True))
@@ -527,6 +530,165 @@ def _calendar(level: str, qtype: str, rng: random.Random, k: int) -> Built:
                                         DAYS[(i + x) % 7] for x in range(1, d + 1)) + ".")
 
 
+# --- Toán: khối hình, độ dài ---------------------------------------------------------------------------------------
+_BLOCKS = {"lapphuong": "khối lập phương", "hop": "khối hộp chữ nhật"}
+_BLOCK_VARIANTS = {"lapphuong": ["to", "nho"], "hop": ["ngang", "dung"]}
+_BLOCK_THINGS = [("con xúc xắc", "lapphuong"), ("khối ru-bích", "lapphuong"), ("hộp sữa", "hop"),
+                 ("viên gạch", "hop"), ("bao diêm", "hop"), ("tủ lạnh", "hop"), ("hộp bút", "hop")]
+
+
+def _block_token(kind: str, rng: random.Random) -> str:
+    return f"[[khoi:{kind}:{rng.choice(_COLOURS)}:{rng.choice(_BLOCK_VARIANTS[kind])}]]"
+
+
+def _blocks(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.HH.03: khối lập phương, khối hộp chữ nhật."""
+    target = rng.choice(list(_BLOCKS))
+    other = "hop" if target == "lapphuong" else "lapphuong"
+    rule = "Khối lập phương có các mặt đều là hình vuông; khối hộp chữ nhật có mặt là hình chữ nhật."
+    if qtype == "mcq" and level == "M1":
+        if rng.random() < 0.5:
+            token = _block_token(target, rng)
+            return f"tenkhoi|{target}", _mcq(f"{token} Đây là khối gì?", _BLOCKS[target],
+                                             [_BLOCKS[other], "hình vuông" if target == "lapphuong" else
+                                              "hình chữ nhật"], rng, rule)
+        return f"chonkhoi|{target}", _mcq(f"Khối nào là {_BLOCKS[target]}?", _block_token(target, rng),
+                                          [_block_token(other, rng),
+                                           _shape_token("vuong" if target == "lapphuong" else "chunhat", rng)],
+                                          rng, rule)
+    if qtype == "mcq" and rng.random() < 0.6:            # M2: things around us
+        thing, kind = rng.choice(_BLOCK_THINGS)
+        if rng.random() < 0.5:
+            return f"dovat|{thing}", _mcq(f"{thing.capitalize()} có dạng khối gì?", _BLOCKS[kind],
+                                          [_BLOCKS[x] for x in _BLOCKS if x != kind] + ["hình tròn"], rng,
+                                          f"{thing.capitalize()} có dạng {_BLOCKS[kind]}. {rule}")
+        right = thing
+        wrong = [t for t, x in _BLOCK_THINGS if x != kind]
+        return f"tim_dovat|{kind}|{thing}", _mcq(f"Đồ vật nào có dạng {_BLOCKS[kind]}?", right,
+                                                 rng.sample(wrong, min(2, len(wrong))), rng,
+                                                 f"{thing.capitalize()} có dạng {_BLOCKS[kind]}.")
+    size = rng.randint(3, 5) if level == "M1" else rng.randint(5, 7)
+    seq = [rng.choice(list(_BLOCKS)) for _ in range(size)]
+    if target not in seq or other not in seq:           # both kinds in the row, so the pupil has to tell them apart
+        i, j = rng.sample(range(size), 2)
+        seq[i], seq[j] = target, other
+    row = " ".join(_block_token(x, rng) for x in seq)
+    ans = seq.count(target)
+    q = f"Có mấy {_BLOCKS[target]}? {row}"
+    why = f"Đếm từng {_BLOCKS[target]}: có {ans} khối. {rule}"
+    key = f"demkhoi|{target}|{'|'.join(seq)}"
+    if qtype == "mcq":
+        return key, _mcq(q, str(ans), _near(ans, 0, 10, rng, (1, -1, 2)), rng, why)
+    return key, _num(q, ans, why)
+
+
+_LONG = ["bút chì", "thước kẻ", "sợi dây", "băng giấy", "cái kéo", "cái bút mực", "chiếc lược", "cành cây"]
+_TALL = ["chậu cây", "lọ hoa", "cái cốc", "con gấu bông", "chồng sách", "cái hộp"]
+_WORDS = {"dai": ("dài", "dài hơn", "ngắn hơn", "dài nhất", "ngắn nhất"),
+          "cao": ("cao", "cao hơn", "thấp hơn", "cao nhất", "thấp nhất")}
+
+
+def _things(rng: random.Random, n: int) -> Tuple[str, List[str]]:
+    dim = rng.choice(("dai", "cao"))
+    return dim, rng.sample(_LONG if dim == "dai" else _TALL, n)
+
+
+def _lengths(rng: random.Random, n: int, low: int = 3, high: int = 40) -> List[int]:
+    return rng.sample(range(low, high + 1), n)
+
+
+def _cm_pair(rng: random.Random, op: str) -> Tuple[int, int]:
+    """Two lengths in cm for a sum without carrying (a > b when taking away)."""
+    while True:
+        a, b = rng.randint(5, 60), rng.randint(2, 30)
+        if op == "+" and a % 10 + b % 10 < 10 and a + b <= 99:
+            return a, b
+        if op == "-" and a > b and a % 10 >= b % 10:
+            return a, b
+
+
+def _lengths_q(level: str, qtype: str, rng: random.Random, k: int) -> Built:
+    """T1.HH.04: dài hơn, ngắn hơn, cao hơn, thấp hơn; đo và tính với đơn vị xăng-ti-mét."""
+    if qtype == "dung_sai":
+        dim, names = _things(rng, 3)
+        word, more, less = _WORDS[dim][:3]
+        cms = _lengths(rng, 3)
+        facts = ", ".join(f"{n} {word} {c} cm" for n, c in zip(names, cms))
+        pool = []
+        for i in range(3):
+            for j in range(3):
+                if i != j:
+                    pool.append((f"{names[i].capitalize()} {more} {names[j]}.", cms[i] > cms[j]))
+                    pool.append((f"{names[i].capitalize()} {less} {names[j]}.", cms[i] < cms[j]))
+                    if level == "M3" and cms[i] > cms[j]:
+                        d = cms[i] - cms[j]
+                        pool.append((f"{names[i].capitalize()} {more} {names[j]} {d} cm.", True))
+                        pool.append((f"{names[i].capitalize()} {more} {names[j]} {d + 1} cm.", False))
+        raw = _ds(pool, k, rng, question=f"{facts[0].upper()}{facts[1:]}. {DS_QUESTION}",
+                  explanation="So sánh các số đo: số đo lớn hơn thì vật dài hơn (cao hơn).")
+        return (f"ds_dodai|{'|'.join(raw['statements'])}", raw) if raw else None
+    if level == "M1":
+        if rng.random() < 0.5:                               # đo: a bar on a ruler
+            n = rng.randint(2, 13)
+            colour = rng.choice(_COLOURS)
+            q = f"[[thuoc:{n}:{colour}]] Băng giấy dài mấy xăng-ti-mét?"
+            why = f"Đầu băng giấy đặt ở vạch 0, cuối băng giấy ở vạch {n}: dài {n} cm."
+            if qtype == "mcq":
+                return f"do|{n}", _mcq(q, f"{n} cm", [f"{x} cm" for x in (n + 1, n - 1, n + 2) if x > 0], rng, why)
+            return f"do|{n}", _num(f"{q} Trả lời: ? cm.", n, why)
+        dim, names = _things(rng, 2)
+        word, more, less = _WORDS[dim][:3]
+        a, b = _lengths(rng, 2)
+        ask_more = rng.random() < 0.5
+        right = names[0] if (a > b) == ask_more else names[1]
+        q = (f"{names[0].capitalize()} {word} {a} cm, {names[1]} {word} {b} cm. "
+             f"Vật nào {more if ask_more else less}?")
+        why = f"{max(a, b)} cm > {min(a, b)} cm."
+        if qtype == "mcq":
+            return f"ss|{dim}|{a}|{b}|{ask_more}", _mcq(q, right, [x for x in names if x != right], rng, why)
+        return None
+    if level == "M2":
+        if qtype == "mcq":
+            dim, names = _things(rng, 3)
+            word, _, _, most, least = _WORDS[dim]
+            cms = _lengths(rng, 3)
+            ask_most = rng.random() < 0.5
+            pick = cms.index(max(cms) if ask_most else min(cms))
+            facts = ", ".join(f"{n} {word} {c} cm" for n, c in zip(names, cms))
+            return f"nhat|{dim}|{'|'.join(map(str, cms))}|{ask_most}", _mcq(
+                f"{facts[0].upper()}{facts[1:]}. Vật nào {most if ask_most else least}?", names[pick],
+                [n for n in names if n != names[pick]], rng, "So sánh các số đo xăng-ti-mét.")
+        op = rng.choice("+-")
+        a, b = _cm_pair(rng, op)
+        r = a + b if op == "+" else a - b
+        return f"tinhcm|{op}|{a}|{b}", _num(f"Tính: {a} cm {op} {b} cm = ? cm", r,
+                                            f"Tính như với số rồi viết thêm cm: {a} {op} {b} = {r}.")
+    # M3: thực tế
+    frame = rng.choice(("cat", "noi", "hon"))
+    if frame == "cat":
+        a, b = _cm_pair(rng, "-")
+        q = f"Một sợi dây dài {a} cm. Bạn cắt đi {b} cm. Hỏi sợi dây còn lại dài bao nhiêu xăng-ti-mét?"
+        ans, why = a - b, f"Cắt đi thì làm phép trừ: {a} - {b} = {a - b} (cm)."
+    elif frame == "noi":
+        a, b = _cm_pair(rng, "+")
+        q = (f"Băng giấy xanh dài {a} cm, băng giấy đỏ dài {b} cm. Nối hai băng giấy thành một băng dài "
+             f"(không chồng lên nhau). Hỏi băng giấy mới dài bao nhiêu xăng-ti-mét?")
+        ans, why = a + b, f"Nối lại thì làm phép cộng: {a} + {b} = {a + b} (cm)."
+    else:
+        dim, names = _things(rng, 2)
+        word, more = _WORDS[dim][:2]
+        a, b = _cm_pair(rng, "-")
+        q = (f"{names[0].capitalize()} {word} {a} cm, {names[1]} {word} {b} cm. "
+             f"Hỏi {names[0]} {more} {names[1]} bao nhiêu xăng-ti-mét?")
+        ans, why = a - b, f"Lấy số đo lớn trừ số đo bé: {a} - {b} = {a - b} (cm)."
+    key = f"cm3|{frame}|{a}|{b}"
+    if qtype == "mcq":
+        return key, _mcq(q, f"{ans} cm", [f"{x} cm" for x in (ans + 1, ans - 1, ans + 10, a + b if frame != "noi"
+                                                               else a - b) if 0 < x <= 100 and x != ans],
+                         rng, why)
+    return key, _num(q, ans, why)
+
+
 # --- Tiếng Việt: âm, vần, dấu thanh, chính tả (from the Học vần and Chính tả banks) ---------------------------------
 def _bank(bank, topic: str):
     return list(bank.TOPICS[topic].items)
@@ -635,6 +797,8 @@ _GENERATORS: Dict[str, Callable[[str, str, random.Random, int], Built]] = {
     "T1.SO.09": lambda lv, t, r, k: _sums(lv, t, r, k, 100),
     "T1.HH.01": _positions,
     "T1.HH.02": _shapes,
+    "T1.HH.03": _blocks,
+    "T1.HH.04": _lengths_q,
     "T1.HH.05": _clocks,
     "T1.HH.06": _calendar,
     "V1.AV.01": lambda lv, t, r, k: _sound(lv, t, r, k, "tv_am_dau"),

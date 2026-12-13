@@ -134,7 +134,8 @@ def test_word_problem_checks():
     assert raw["options"][raw["answer"]] == "8 - 3" and len(set(raw["options"])) == len(raw["options"])
 
 
-def test_ai_questions_with_pictures_are_refused_and_rewritten():
+def test_ai_questions_with_pictures_are_refused_and_rewritten(monkeypatch):
+    monkeypatch.delitem(templates._GENERATORS, "T1.HH.04")      # exercise the AI path of this cell
     rows = bp.finalize([{"outcome": "T1.HH.04", "level": "M1", "count": 1}], SCOPE)
     calls = {"n": 0}
 
@@ -171,3 +172,36 @@ def test_repeats_pictures_and_tokens():
     talk = {"type": "mcq", "question": "Trong hình vẽ dưới đây, quả nào ở giữa?", "options": ["a", "b"], "answer": 0,
             "level": "M1", "outcome": "T1.HH.01", "points": 0.5}
     assert any("không có hình" in p for p in paper.item_problems(talk))
+
+
+def test_solids_and_rulers_are_drawn_and_counted_right():
+    rng = random.Random(11)
+    for _ in range(100):
+        raw = templates.make("T1.HH.04", "M1", "dien_so", rng, set())
+        assert raw["answer"] == int(re.match(r"\[\[thuoc:(\d+):", raw["question"]).group(1))
+        raw = templates.make("T1.HH.03", "M2", "dien_so", rng, set())
+        kind = "lapphuong" if "lập phương" in raw["question"].split("?")[0] else "hop"
+        assert raw["answer"] == raw["question"].count(f"[[khoi:{kind}:")
+        assert "[[khoi:lapphuong:" in raw["question"] and "[[khoi:hop:" in raw["question"]
+    assert paper.token_problems("[[khoi:hop:do:ngang]] [[thuoc:7:xanh]]") == []
+    assert paper.token_problems("[[khoi:cau:do:to]]") and paper.token_problems("[[thuoc:16:do]]")
+
+
+def test_positions_use_a_row_picture_and_the_right_neighbour():
+    rng = random.Random(4)
+    names = paper.ROW_ANIMALS
+    for _ in range(200):
+        raw = templates.make("T1.HH.01", "M1", "mcq", rng, set())
+        codes = re.search(r"\[\[hang:([a-z:]+)\]\]", raw["question"]).group(1).split(":")
+        row = [names[c] for c in codes]
+        assert not re.search(r"[\U0001F400-\U0001F43F]", raw["question"])          # no loose emoji to wrap
+        right = raw["options"][raw["answer"]]
+        if m := re.search(r"ngay bên phải (.+) là:", raw["question"]):
+            assert row.index(right) == row.index(m.group(1)) + 1 and m.group(1) not in raw["options"]
+        elif m := re.search(r"ngay bên trái (.+) là:", raw["question"]):
+            assert row.index(right) == row.index(m.group(1)) - 1 and m.group(1) not in raw["options"]
+        else:
+            assert len(row) % 2 and row.index(right) == len(row) // 2
+    assert paper.token_problems("[[hang:cho:khi:bo]]") == []
+    assert paper.token_problems("[[hang:cho]]") and paper.token_problems("[[hang:cho:rong]]")
+    assert paper.token_problems("[[hang:cho:cho]]")

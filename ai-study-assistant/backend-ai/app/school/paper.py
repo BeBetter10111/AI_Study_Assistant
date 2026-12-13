@@ -33,6 +33,11 @@ SHAPE_KINDS = {"tron", "vuong", "tamgiac", "chunhat", "thoi", "bauduc"}
 SHAPE_COLOURS = {"do", "xanh", "vang", "tim"}
 SHAPE_VARIANTS = {"tron": {"to", "nho", "vua"}, "bauduc": {"ngang", "dung"}, "vuong": {"to", "nho", "vua"},
                   "chunhat": {"ngang", "dung", "dai"}, "thoi": {"dung", "ngang"}, "tamgiac": {"deu", "vuong", "bet"}}
+BLOCK_VARIANTS = {"lapphuong": {"to", "nho"}, "hop": {"ngang", "dung"}}   # [[khoi:<kind>:<colour>:<variant>]]
+RULER_MAX = 15                                                             # [[thuoc:<cm>:<colour>]]
+# [[hang:<animal>:<animal>…]]: animals in a row, from left to right (drawn on one line, never wrapped).
+ROW_ANIMALS = {"meo": "con mèo", "cho": "con chó", "tho": "con thỏ", "lon": "con lợn", "ga": "con gà",
+               "ech": "con ếch", "khi": "con khỉ", "bo": "con bò"}
 _TOKEN_RE = re.compile(r"\[\[([^\]]*)\]\]")
 _NUMBER_RE = re.compile(r"(?<![\w.,])\d+(?![\w])")
 _MINUS = "-–−"
@@ -147,6 +152,16 @@ def _eval(m: re.Match) -> int:
     return value
 
 
+def _row_words(text: str) -> str:
+    """A row of animals as words (for the Word file): "(từ trái sang phải: con chó, con khỉ, con bò)"."""
+    def say(m: re.Match) -> str:
+        parts = m.group(1).split(":")
+        if parts[0] != "hang":
+            return m.group(0)
+        return " – ".join(ROW_ANIMALS.get(a, a) for a in parts[1:]) + "."
+    return _TOKEN_RE.sub(say, text)
+
+
 def _strip_tokens(text: str) -> str:
     return _TOKEN_RE.sub(" ", text)
 
@@ -163,6 +178,15 @@ def token_problems(text: str) -> List[str]:
                 and parts[3] in SHAPE_VARIANTS[parts[1]]:
             continue
         if parts[0] == "clock" and len(parts) == 2 and parts[1].isdigit() and 1 <= int(parts[1]) <= 12:
+            continue
+        if parts[0] == "khoi" and len(parts) == 4 and parts[1] in BLOCK_VARIANTS and parts[2] in SHAPE_COLOURS \
+                and parts[3] in BLOCK_VARIANTS[parts[1]]:
+            continue
+        if parts[0] == "hang" and 3 <= len(parts) <= 7 and all(a in ROW_ANIMALS for a in parts[1:]) \
+                and len(set(parts[1:])) == len(parts) - 1:
+            continue
+        if parts[0] == "thuoc" and len(parts) == 3 and parts[1].isdigit() and 1 <= int(parts[1]) <= RULER_MAX \
+                and parts[2] in SHAPE_COLOURS:
             continue
         out.append(f"Hình vẽ “{m.group(0)}” không hợp lệ.")
     return out
@@ -482,7 +506,7 @@ def to_docx(*, title: str, class_name: str, subject: str, term: str, duration_mi
     for it in items:
         p = doc.add_paragraph()
         p.add_run(f"Câu {it['no']} ({fmt(it['points'])} điểm). ").bold = True
-        p.add_run(_strip_tokens(it["question"]).strip() or it["question"])
+        p.add_run(_strip_tokens(_row_words(it["question"])).strip() or it["question"])
         for i, opt in enumerate(it.get("options") or []):
             doc.add_paragraph(f"{LETTERS[i]}. {opt}")
         for i, st in enumerate(it.get("statements") or []):

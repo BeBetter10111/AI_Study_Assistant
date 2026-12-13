@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getClassExam, kidErrorMessage, listClassExams, submitClassExam } from "../../services/api";
 import Figures from "./KidFigure";
+import { figureWords } from "./figures";
 import ListenButton from "./ListenButton";
 import { speakVietnamese, stopSpeaking, useSpeakOnShow } from "./speech";
 
 const LETTERS = "ABCD";
-const noPictures = (text) => (text || "").replace(/\[\[[^\]]*\]\]/g, " ").replace(/\s+/g, " ").trim();
+const noPictures = figureWords; // pictures left out of what is read, a row of animals read by name
 const fmt = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
 
 // What the voice reads for one question: the question, then the options / statements (lớp 1 cannot read yet).

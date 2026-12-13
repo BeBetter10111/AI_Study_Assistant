@@ -2371,6 +2371,11 @@
   width: 190px;
   height: 190px;
 }
+.kid-figure--ruler {
+  width: 300px;
+  max-width: 100%;
+  height: auto;
+}
 .kid-figure--row,
 .kid-figure--clock.kid-figure--row {
   display: inline-block;
@@ -2728,4 +2733,49 @@
   margin-top: 4px;
   font-weight: 800;
   color: var(--k-green);
+}
+
+/* A row of animals (KidFigure "hang"): one line, never wrapped (it scrolls sideways if a screen is too narrow). */
+.kid-row {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  max-width: 100%;
+  margin: 10px auto;
+  padding: 8px 10px 6px;
+  border-radius: 14px;
+  background: #f3f8ff;
+}
+.kid-row-line {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+  justify-content: safe center;
+  gap: 6px;
+  overflow-x: auto;
+}
+.kid-row-cell {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  min-width: 50px;
+}
+.kid-row-emoji {
+  font-size: 36px;
+  line-height: 1.1;
+}
+.kid-row-name {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.kid-row-sides {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #6b6385;
 }

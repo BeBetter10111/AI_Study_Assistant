@@ -5,12 +5,66 @@ import "../teacher/teacher.css";
 const AVATARS = ["🐱", "🐶", "🐰", "🦊", "🐼", "🐯", "🦁", "🐸", "🐵", "🐧", "🦄", "🐢"];
 const randomPin = () => String(Math.floor(1000 + Math.random() * 9000));
 
+// Login cards waiting to be printed: { [classId]: [{ studentId, name, avatar, pin }] }. A PIN is stored hashed on the
+// server and cannot be read back, so the cards are kept on this page (and in sessionStorage, so a reload in the same
+// tab keeps them) until the admin has printed them and presses "Xong"; closing the tab drops them.
+const CARDS_KEY = "school_login_cards";
+const loadCards = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem(CARDS_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+};
+
 // Admin page of the primary school: teacher accounts, classes (one teacher each) and the pupils of each class.
 export default function SchoolAdminPage() {
   const [tab, setTab] = useState("classes");
   const [teachers, setTeachers] = useState([]);
   const [classes, setClasses] = useState([]);
   const [message, setMessage] = useState(null);
+  const [cards, setCards] = useState(loadCards);
+
+  useEffect(() => {
+    try {
+      if (Object.keys(cards).length) sessionStorage.setItem(CARDS_KEY, JSON.stringify(cards));
+      else sessionStorage.removeItem(CARDS_KEY);
+    } catch {
+      /* storage unavailable: the cards still live on this page */
+    }
+  }, [cards]);
+
+  // One card per pupil (a new PIN replaces the old card); a card follows its pupil to another class.
+  const cardActions = {
+    add: (classId, card) =>
+      setCards((all) => {
+        const next = Object.fromEntries(
+          Object.entries(all).map(([cid, list]) => [cid, list.filter((c) => c.studentId !== card.studentId)]),
+        );
+        next[classId] = [...(next[classId] || []), card];
+        return Object.fromEntries(Object.entries(next).filter(([, list]) => list.length));
+      }),
+    drop: (studentId) =>
+      setCards((all) =>
+        Object.fromEntries(
+          Object.entries(all)
+            .map(([cid, list]) => [cid, list.filter((c) => c.studentId !== studentId)])
+            .filter(([, list]) => list.length),
+        ),
+      ),
+    move: (studentId, toClassId) =>
+      setCards((all) => {
+        const card = Object.values(all).flat().find((c) => c.studentId === studentId);
+        if (!card) return all;
+        const next = Object.fromEntries(
+          Object.entries(all).map(([cid, list]) => [cid, list.filter((c) => c.studentId !== studentId)]),
+        );
+        next[toClassId] = [...(next[toClassId] || []), card];
+        return Object.fromEntries(Object.entries(next).filter(([, list]) => list.length));
+      }),
+    clear: (classId) =>
+      setCards((all) => Object.fromEntries(Object.entries(all).filter(([cid]) => cid !== classId))),
+  };
 
   const refresh = useCallback(() => {
     schoolAdmin
@@ -66,7 +120,7 @@ export default function SchoolAdminPage() {
       {tab === "teachers" ? (
         <Teachers teachers={teachers} run={run} />
       ) : (
-        <Classes classes={classes} teachers={teachers} run={run} />
+        <Classes classes={classes} teachers={teachers} run={run} cards={cards} cardActions={cardActions} />
       )}
     </div>
   );
@@ -153,7 +207,7 @@ function Teachers({ teachers, run }) {
   );
 }
 
-function Classes({ classes, teachers, run }) {
+function Classes({ classes, teachers, run, cards, cardActions }) {
   const [form, setForm] = useState({ name: "", grade: "1", school_year: "", teacher_id: "" });
   const [openId, setOpenId] = useState(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -216,16 +270,27 @@ function Classes({ classes, teachers, run }) {
           open={openId === c.id}
           onToggle={() => setOpenId(openId === c.id ? null : c.id)}
           run={run}
+          cards={cards[c.id] || []}
+          cardActions={cardActions}
         />
       ))}
     </>
   );
 }
 
-function ClassCard({ cls, teachers, classes, open, onToggle, run }) {
+function ClassCard({ cls, teachers, classes, open, onToggle, run, cards, cardActions }) {
   const [detail, setDetail] = useState(null);
   const [pupil, setPupil] = useState({ name: "", avatar: AVATARS[0], pin: randomPin() });
-  const [cards, setCards] = useState([]); // PINs shown once after creating / resetting, for printing
+  const [printing, setPrinting] = useState(false);
+
+  const print = () => {
+    setPrinting(true);
+    // Let the "is-printing" mark reach the page before the print dialog opens; drop it afterwards.
+    window.setTimeout(() => {
+      window.print();
+      setPrinting(false);
+    }, 50);
+  };
 
   const load = useCallback(() => {
     schoolAdmin.getClass(cls.id).then((r) => setDetail(r.data)).catch(() => setDetail(null));
@@ -241,7 +306,7 @@ function ClassCard({ cls, teachers, classes, open, onToggle, run }) {
     e.preventDefault();
     const res = await run(() => schoolAdmin.createStudent(cls.id, pupil), `Đã thêm ${pupil.name}.`);
     if (res) {
-      setCards((c) => [...c, { name: pupil.name, avatar: pupil.avatar, pin: pupil.pin }]);
+      cardActions.add(cls.id, { studentId: res.data?.id, name: pupil.name, avatar: pupil.avatar, pin: pupil.pin });
       setPupil({ name: "", avatar: AVATARS[(AVATARS.indexOf(pupil.avatar) + 1) % AVATARS.length], pin: randomPin() });
       load();
     }
@@ -257,6 +322,7 @@ function ClassCard({ cls, teachers, classes, open, onToggle, run }) {
           <p className="tc-muted">
             Mã lớp: <b className="tc-code">{cls.join_code}</b> · {cls.student_count}/{cls.max_students} học sinh · GVCN:{" "}
             {cls.teacher ? cls.teacher.full_name : "chưa có"}
+            {cards.length > 0 && ` · 🪪 ${cards.length} thẻ chờ in`}
           </p>
         </div>
         <button type="button" className="btn" onClick={onToggle}>
@@ -345,14 +411,21 @@ function ClassCard({ cls, teachers, classes, open, onToggle, run }) {
           {cards.length > 0 && (
             <div className="tc-cards">
               <p className="tc-muted">
-                Thẻ đăng nhập (mã PIN chỉ hiện lúc này):{" "}
-                <button type="button" className="btn" onClick={() => window.print()}>
+                Thẻ đăng nhập (mã PIN chỉ xem được trên máy này cho tới khi bấm Xong):{" "}
+                <button type="button" className="btn" onClick={print}>
                   🖨 In thẻ
+                </button>{" "}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => window.confirm("Đã in xong? Sau khi ẩn sẽ không xem lại được các mã PIN này.") && cardActions.clear(cls.id)}
+                >
+                  Xong, ẩn thẻ
                 </button>
               </p>
-              <div className="tc-card-grid">
-                {cards.map((c, i) => (
-                  <div key={i} className="tc-login-card">
+              <div className={`tc-card-grid${printing ? " is-printing" : ""}`}>
+                {cards.map((c) => (
+                  <div key={c.studentId || `${c.name}-${c.pin}`} className="tc-login-card">
                     <span className="tc-login-avatar">{c.avatar}</span>
                     <b>{c.name}</b>
                     <span>Lớp {cls.name} · Mã lớp {cls.join_code}</span>
@@ -387,7 +460,7 @@ function ClassCard({ cls, teachers, classes, open, onToggle, run }) {
                       onClick={async () => {
                         const pin = randomPin();
                         const res = await run(() => schoolAdmin.updateStudent(s.id, { pin }), `PIN mới của ${s.name}: ${pin}`);
-                        if (res) setCards((c) => [...c, { name: s.name, avatar: s.avatar, pin }]);
+                        if (res) cardActions.add(cls.id, { studentId: s.id, name: s.name, avatar: s.avatar, pin });
                       }}
                     >
                       Cấp PIN mới
@@ -397,7 +470,11 @@ function ClassCard({ cls, teachers, classes, open, onToggle, run }) {
                       value=""
                       onChange={(e) =>
                         e.target.value &&
-                        run(() => schoolAdmin.updateStudent(s.id, { class_id: e.target.value }), `Đã chuyển ${s.name}.`).then(load)
+                        (async (to) => {
+                          const res = await run(() => schoolAdmin.updateStudent(s.id, { class_id: to }), `Đã chuyển ${s.name}.`);
+                          if (res) cardActions.move(s.id, to);
+                          load();
+                        })(e.target.value)
                       }
                       aria-label="Chuyển lớp"
                     >
@@ -415,7 +492,10 @@ function ClassCard({ cls, teachers, classes, open, onToggle, run }) {
                       className="btn btn--danger"
                       onClick={() =>
                         window.confirm(`Xóa tài khoản của ${s.name}? Kết quả làm bài của em cũng bị xóa.`) &&
-                        run(() => schoolAdmin.deleteStudent(s.id), "Đã xóa học sinh.").then(load)
+                        run(() => schoolAdmin.deleteStudent(s.id), "Đã xóa học sinh.").then((res) => {
+                          if (res) cardActions.drop(s.id);
+                          load();
+                        })
                       }
                     >
                       Xóa
