@@ -371,3 +371,31 @@ td .tc-bar-row {
   width: 220px;
   height: auto;
 }
+
+/* mức thành thạo (Elo) */
+.tc-mastery td.tc-mastery--strong,
+.tc-mastery-key.tc-mastery--strong {
+  background: var(--ok-bg);
+}
+.tc-mastery td.tc-mastery--learning,
+.tc-mastery-key.tc-mastery--learning {
+  background: var(--warn-bg);
+}
+.tc-mastery td.tc-mastery--weak,
+.tc-mastery-key.tc-mastery--weak {
+  background: var(--danger-bg);
+}
+.tc-mastery-key {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.tc-mastery-weak {
+  color: var(--danger);
+  font-weight: 600;
+}
+.tc-mastery tfoot td,
+.tc-mastery tfoot th {
+  border-top: 2px solid var(--border);
+}

@@ -29,7 +29,7 @@ from app.api.dependencies import get_current_user, get_db
 from app.api.endpoints.auth import _check_series, _create_access_token, pwd_context
 from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.kids import family, flashcards, skill_report
+from app.kids import elo, family, flashcards, skill_report
 from app.models.models import (
     ChatMessage,
     Conversation,
@@ -180,6 +180,12 @@ class MistakeOut(BaseModel):
     tip: Optional[str] = None
 
 
+class MasteryOut(BaseModel):
+    percent: int                      # predicted share of the topic's questions the child gets right now
+    answers: int                      # answers it was estimated from (all time, not only this week)
+    level: str                        # weak | learning | strong
+
+
 class SkillOut(BaseModel):
     skill: str
     label: str
@@ -190,6 +196,7 @@ class SkillOut(BaseModel):
     trend: str                        # up | down | steady | new
     previous_accuracy: Optional[int] = None
     top_mistake: Optional[MistakeOut] = None
+    mastery: Optional[MasteryOut] = None   # Elo (app/kids/elo.py): question-bank topics with enough answers only
 
 
 class CardsOut(BaseModel):
@@ -378,6 +385,7 @@ async def _skills_report(db: AsyncSession, child_id: uuid.UUID, start: date, day
         .group_by(SkillAttempt.skill, SkillAttempt.is_correct, SkillAttempt.error_code, in_window)
     )).all()
     report = skill_report.build((skill, bool(ok), code, bool(cur), n) for skill, ok, code, cur, n in rows)
+    mastered_by = await elo.mastery(db, child_id, [s.skill for s in report.skills])
 
     total, mastered, due_today = (await db.execute(
         select(func.count(Flashcard.id), func.count(Flashcard.id).filter(Flashcard.box >= flashcards.TOP_BOX),
@@ -394,6 +402,7 @@ async def _skills_report(db: AsyncSession, child_id: uuid.UUID, start: date, day
             skill=s.skill, label=s.label, answered=s.answered, correct=s.correct, accuracy=s.accuracy,
             status=s.status, trend=s.trend, previous_accuracy=s.previous_accuracy,
             top_mistake=MistakeOut(**s.top_mistake) if s.top_mistake else None,
+            mastery=MasteryOut(**vars(mastered_by[s.skill])) if s.skill in mastered_by else None,
         ) for s in report.skills],
         cards=CardsOut(total=total, mastered=mastered, due_today=due_today, reviewed=reviewed),
     )

@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db, require_teacher
 from app.api.endpoints.school_admin import class_out
 from app.config import settings
-from app.kids import reading
+from app.kids import elo, reading, skill_report
 from app.models.models import ClassExam, ClassExamAttempt, SchoolClass, User
 from app.school import blueprint as bp
 from app.school import curriculum, generation, jobs, paper, stats
@@ -478,6 +478,16 @@ async def exam_statistics(exam_id: str, db: AsyncSession = Depends(get_db), teac
     ids = {r["id"] for r in roster}
     data = [attempt_dict(a) for a in attempts if str(a.student_id) in ids]
     return {"exam": exam_summary(exam, cls), **stats.exam_stats(items, roster, data)}
+
+
+@router.get("/stats/mastery")
+async def class_mastery(db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
+    """Each pupil's Elo mastery per practice topic (app/kids/elo.py); only topics where some pupil has enough answers."""
+    cls = await my_class(db, teacher)
+    roster = await _roster(db, cls)
+    codes = [code for _, code in elo.grade_topics(cls.grade)]
+    by_pupil = await elo.mastery_many(db, [uuid.UUID(r["id"]) for r in roster], codes)
+    return stats.mastery_table(roster, [(c, skill_report.skill_label(c)) for c in codes], by_pupil)
 
 
 @router.get("/stats/students")

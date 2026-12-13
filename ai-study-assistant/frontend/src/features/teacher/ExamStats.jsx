@@ -193,3 +193,83 @@ export function ClassStats() {
     </div>
   );
 }
+
+const MASTERY_NAMES = { weak: "Chưa vững", learning: "Đang tiến bộ", strong: "Thành thạo" };
+
+// Each pupil's mức thành thạo per practice topic (Elo, app/kids/elo.py): the share of the topic's questions the pupil
+// is expected to get right now, from every practice answer so far, counting how hard each question is.
+export function ClassMastery() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    teacherApi
+      .classMastery()
+      .then((r) => setData(r.data))
+      .catch((err) => setError(getErrorMessage(err, "Không tải được mức thành thạo.")));
+  }, []);
+
+  return (
+    <div className="card card-pad">
+      <h3 className="card-title">Mức thành thạo theo chủ đề (bài luyện tập)</h3>
+      <p className="tc-muted">
+        Ước tính từ mọi bài luyện tập các em đã làm trên ứng dụng, có tính câu khó hay dễ: em sẽ làm đúng khoảng bao
+        nhiêu phần trăm các câu của chủ đề nếu làm ngay bây giờ. Chỉ hiện khi em đã làm ít nhất 5 bài của chủ đề.
+      </p>
+      {error && <p className="note note--err">{error}</p>}
+      {!error && !data && <p className="tc-muted">Đang tải…</p>}
+      {data && !data.topics.length && (
+        <p className="tc-muted">Chưa em nào luyện đủ bài để ước tính mức thành thạo.</p>
+      )}
+      {data && data.topics.length > 0 && (
+        <div className="tc-scroll">
+          <table className="tc-grid tc-mastery">
+            <thead>
+              <tr>
+                <th>Học sinh</th>
+                {data.topics.map((t) => (
+                  <th key={t.topic}>{t.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.rows.map((r) => (
+                <tr key={r.id}>
+                  <td>
+                    {r.avatar} {r.name}
+                  </td>
+                  {r.cells.map((c) => (
+                    <td
+                      key={c.topic}
+                      className={`tc-num${c.level ? ` tc-mastery--${c.level}` : ""}`}
+                      title={c.level ? `${MASTERY_NAMES[c.level]} · từ ${c.answers} bài` : "Chưa đủ bài"}
+                    >
+                      {c.percent === null ? "–" : `${c.percent}%`}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th>Cả lớp</th>
+                {data.topics.map((t) => (
+                  <td key={t.topic} className="tc-num">
+                    <b>{t.average === null ? "–" : `${t.average}%`}</b>
+                    <span className="tc-muted"> · {t.pupils} em</span>
+                    {t.weak > 0 && <span className="tc-mastery-weak"> · {t.weak} em chưa vững</span>}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+      <p className="tc-muted">
+        <span className="tc-mastery-key tc-mastery--strong">Thành thạo ≥ 80%</span>{" "}
+        <span className="tc-mastery-key tc-mastery--learning">Đang tiến bộ 50–79%</span>{" "}
+        <span className="tc-mastery-key tc-mastery--weak">Chưa vững &lt; 50%</span>
+      </p>
+    </div>
+  );
+}

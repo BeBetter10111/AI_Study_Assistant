@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
-from app.kids import english, grade_of, grammar, math1, phonics, reading, spelling
+from app.kids import elo, english, grade_of, grammar, math1, phonics, reading, spelling
 from app.kids import tv_practice as tv
 from app.models.models import SkillAttempt, User
 
@@ -223,8 +223,12 @@ async def tv_start(request: Request, bank_name: BankName, payload: StartIn, db: 
                    learner: User = Depends(require_learner)):
     bank = BANKS[bank_name]
     rng = random.Random()
+    grade = grade_of(learner)
+    history = await _history(db, learner.id, bank)
+    pool = [it for t in bank.topics_for_grade(grade) if payload.topic in (None, t.code) for it in t.items]
+    predict = await elo.predictor(db, learner.id, bank.name, pool) if pool else None
     try:
-        items = bank.build_session(grade_of(learner), payload.topic, await _history(db, learner.id, bank), rng)
+        items = bank.build_session(grade, payload.topic, history, rng, predict=predict)
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Topic not found.") from exc
     title = bank.topics[payload.topic].title if payload.topic else "Trộn các bài"
@@ -254,6 +258,7 @@ async def tv_finish(request: Request, bank_name: AnyBank, payload: FinishIn, db:
             error_code=None if m.correct else bank.error_code, source=bank.name,
         ))
     await db.commit()
+    await elo.record(db, learner.id, bank.name, [(m.item.skill, m.item.id, m.correct) for m in answered])
 
     correct = sum(m.correct for m in answered)
     missed, seen = [], set()

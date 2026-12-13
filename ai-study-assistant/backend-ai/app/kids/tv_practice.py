@@ -24,11 +24,13 @@ import random
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 SESSION_SIZE = 10
 MAX_AGAIN = 4            # missed lately, asked again first
 WEAK_SHARE = 0.4         # of the rest, at most this share from weak topics
+PREDICT_TARGET = 0.75    # with Elo: the chance of a right answer a new item should have (app/kids/elo.py)
+PREDICT_BUCKET = 0.05    # chances this close count as equal (random order among them)
 WINDOW, WEAK_MIN, WEAK_ACC = 10, 3, 70
 STAR_SHARE = 0.8         # a star for at least this share right
 GAP = "_"
@@ -358,11 +360,14 @@ class Bank:
         return say_text(template, it) if template else None
 
     def build_session(self, grade: int, topic: Optional[str], history: Sequence[Tuple[str, str, bool]] = (),
-                      rng: Optional[random.Random] = None, size: int = SESSION_SIZE) -> List[Item]:
+                      rng: Optional[random.Random] = None, size: int = SESSION_SIZE,
+                      predict: Optional[Callable[[Item], float]] = None) -> List[Item]:
         """``size`` items for the grade (or one topic): missed items again first, then weak topics, then the rest.
 
         ``history``: (skill, item id, is_correct) of the learner's recent answers, newest first. Raises KeyError for
         a topic the grade is not taught (or when the grade has no topic at all).
+        ``predict``: the learner's chance of getting an item right (app/kids/elo.py). Given, the new items are
+        ordered by how close that chance is to ``PREDICT_TARGET`` before "never yet right"; None = that order only.
         """
         rng = rng or random.Random()
         topics = self.topics_for_grade(grade)
@@ -382,10 +387,13 @@ class Bank:
         right_before = {i for _, i, ok in history if ok}
 
         def fresh(items: Iterable[Item]) -> List[Item]:
-            # Never-yet-right items first, in random order.
+            # Never-yet-right items first, in random order (by Elo: the items nearest the target chance first).
             items = [it for it in items if it.id not in taken]
             rng.shuffle(items)
-            return sorted(items, key=lambda it: it.id in right_before)
+            if predict is None:
+                return sorted(items, key=lambda it: it.id in right_before)
+            return sorted(items, key=lambda it: (round(abs(predict(it) - PREDICT_TARGET) / PREDICT_BUCKET),
+                                                 it.id in right_before))
 
         if weak and len(topics) > 1:
             quota = max(1, round(WEAK_SHARE * (size - len(chosen))))

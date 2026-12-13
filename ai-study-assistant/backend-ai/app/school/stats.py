@@ -5,7 +5,7 @@ knew), and the table also shows their best score (how far practice took them).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from app.school.curriculum import LEVELS, OUTCOMES
 
@@ -104,3 +104,29 @@ def class_table(exams: Sequence[Mapping[str, Any]], roster: Sequence[Mapping[str
         rows.append({"id": r["id"], "name": r["name"], "avatar": r.get("avatar"), "cells": cells,
                      "average": round(sum(firsts) / len(firsts), 2) if firsts else None})
     return {"exams": [{"id": e["id"], "title": e["title"]} for e in exams], "rows": rows}
+
+
+def mastery_table(roster: Sequence[Mapping[str, Any]], topics: Sequence[Tuple[str, str]],
+                  by_pupil: Mapping[str, Mapping[str, Any]]) -> Dict[str, Any]:
+    """Pupils × practice topics of Elo mastery (``by_pupil``: pupil id -> topic -> object with percent/answers/level).
+
+    Topics no pupil has enough answers in are left out; each kept topic gets the class's average and how many pupils
+    are weak in it, so the teacher sees which topic to reteach.
+    """
+    kept = [(code, label) for code, label in topics if any(code in by_pupil.get(r["id"], {}) for r in roster)]
+    rows = []
+    for r in roster:
+        mine = by_pupil.get(r["id"], {})
+        cells = []
+        for code, _ in kept:
+            m = mine.get(code)
+            cells.append({"topic": code, "percent": m.percent, "answers": m.answers, "level": m.level} if m
+                         else {"topic": code, "percent": None, "answers": 0, "level": None})
+        rows.append({"id": r["id"], "name": r["name"], "avatar": r.get("avatar"), "cells": cells})
+    summary = []
+    for i, (code, label) in enumerate(kept):
+        known = [row["cells"][i] for row in rows if row["cells"][i]["percent"] is not None]
+        summary.append({"topic": code, "label": label, "pupils": len(known),
+                        "average": round(sum(c["percent"] for c in known) / len(known)) if known else None,
+                        "weak": sum(c["level"] == "weak" for c in known)})
+    return {"topics": summary, "rows": rows}

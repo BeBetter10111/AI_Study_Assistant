@@ -5,15 +5,19 @@ Changes from the old version:
 - State is loaded/saved through state_store (Redis + PostgreSQL) instead of an in-RAM dict.
 - get_current_difficulty() lets /quiz/generate read the current difficulty
   of the user without having to update the state.
+- update_state() chooses the next level by Thompson sampling (app/rl/bandit.py) instead of fixed thresholds.
+  ``next_index`` / ``next_index_kid`` keep the old threshold rule for callers that still use it (code practice).
 """
 from __future__ import annotations
 
 import logging
+import random
 from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.rl.reward import compute_kid_reward, compute_reward
+from app.rl import bandit
+from app.rl.reward import CORRECTNESS_WEIGHT, SPEED_WEIGHT, compute_kid_reward, compute_reward
 from app.rl.state_store import load_state, save_state
 
 logger = logging.getLogger(__name__)
@@ -59,6 +63,7 @@ def next_index_kid(idx: int, history: list[float], answers_at_level: int) -> int
 
 async def update_state(
     user_id: str, quiz_result: dict[str, Any], db: AsyncSession, grade: Optional[int] = None,
+    rng: Optional[random.Random] = None,
 ) -> str:
     """Take the answer result, update the State and return the next difficulty.
 
@@ -67,7 +72,8 @@ async def update_state(
                         hints_used (int)
     :param db:         async DB session (to persist the state)
     :param grade:      school grade when child mode applies (``app.kids.grade_of``): speed is ignored and the
-                       level moves on a window of answers (``next_index_kid``). None = adult policy, unchanged.
+                       level moves at most one step per answer. None = adult reward, any level may follow.
+    :param rng:        random source of the Thompson draw (tests pass a seeded one)
     :return: the next difficulty label — "easy" | "medium" | "hard"
     """
     if not user_id:
@@ -88,25 +94,26 @@ async def update_state(
     state = await load_state(user_id, db)
     history: list[float] = state.get("reward_history", [])
     history.append(reward)
-    current = state.get("difficulty_index", 0)
+    current = max(0, min(int(state.get("difficulty_index", 0)), len(DIFFICULTY_LEVELS) - 1))
     answers_at_level = int(state.get("answers_at_level", 0)) + 1
 
-    # Update difficulty_index based on the thresholds
-    if grade is None:
-        idx = next_index(current, reward)
-    else:
-        idx = next_index_kid(current, history, answers_at_level)
+    # Learn from the answer at the level just served, then draw the next level (Thompson sampling). The adult
+    # reward tops out at CORRECTNESS_WEIGHT + SPEED_WEIGHT (an instant right answer): that counts as full success.
+    success = reward if grade is not None else min(1.0, reward / (CORRECTNESS_WEIGHT + SPEED_WEIGHT))
+    belief = bandit.update(bandit.belief_of(state), current, success)
+    idx = bandit.choose(belief, current, rng, max_step=None if grade is None else 1)
     if idx != current:
         answers_at_level = 0
 
-    new_state = {"difficulty_index": idx, "reward_history": history, "answers_at_level": answers_at_level}
+    new_state = {"difficulty_index": idx, "reward_history": history, "answers_at_level": answers_at_level,
+                 "ability": [round(belief[0], 4), round(belief[1], 4)]}
 
     # Persist state (Redis + DB)
     await save_state(user_id, new_state, db)
 
     next_difficulty = DIFFICULTY_LEVELS[idx]
     logger.info(
-        "RL update user=%s reward=%.2f next_difficulty=%s",
-        user_id, reward, next_difficulty,
+        "RL update user=%s reward=%.2f ability=%.2f±%.2f next_difficulty=%s",
+        user_id, reward, belief[0], belief[1] ** 0.5, next_difficulty,
     )
     return next_difficulty

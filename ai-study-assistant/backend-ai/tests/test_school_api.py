@@ -266,3 +266,29 @@ async def test_ai_failure_does_not_use_up_a_try(app_client):
     await jobs.drain()
     exam = (await app_client.get(f"/api/teacher/exams/{exam['id']}", headers=teacher)).json()
     assert exam["status"] == "blueprint_ready" and exam["ai_tries_used"] == 1
+
+
+async def test_teacher_sees_practice_mastery_per_topic(app_client):
+    _, teacher, cls, _ = await _school(app_client, pupils=2)
+    empty = (await app_client.get("/api/teacher/stats/mastery", headers=teacher)).json()
+    assert empty["topics"] == [] and len(empty["rows"]) == 2
+
+    # Pupil 1 practises one math topic twice, all right; pupil 2 only once (not enough to estimate).
+    for index, rounds in ((0, 2), (1, 1)):
+        pupil, _ = await _pupil(app_client, cls, index)
+        for _ in range(rounds):
+            session = (await app_client.post("/api/kids/math/start", headers=pupil, json={"topic": "m1_dem"})).json()
+            answers = [{"id": it["id"], "given": it["answer"]} for it in session["items"][:3]]
+            await app_client.post("/api/kids/math/finish", headers=pupil, json={"answers": answers})
+
+    table = (await app_client.get("/api/teacher/stats/mastery", headers=teacher)).json()
+    assert [t["topic"] for t in table["topics"]] == ["m1_dem"]   # only topics someone has enough answers in
+    topic = table["topics"][0]
+    assert topic["label"].startswith("Toán") and topic["pupils"] == 1 and topic["weak"] == 0
+    cells = {r["name"]: r["cells"][0] for r in table["rows"]}
+    assert cells["Bé 1"]["percent"] > 50 and cells["Bé 1"]["answers"] == 6 and cells["Bé 1"]["level"]
+    assert cells["Bé 2"] == {"topic": "m1_dem", "percent": None, "answers": 0, "level": None}
+    assert topic["average"] == cells["Bé 1"]["percent"]
+
+    pupil, _ = await _pupil(app_client, cls, 0)
+    assert (await app_client.get("/api/teacher/stats/mastery", headers=pupil)).status_code == 403

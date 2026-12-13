@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid as _uuid_mod
-from typing import Any
+from typing import Any, Optional
 
 import redis.asyncio as aioredis
 from sqlalchemy import select
@@ -74,6 +74,12 @@ async def save_state(user_id: str, state: dict[str, Any], db: AsyncSession) -> N
 
 
 # DB helpers
+def _ability_json(state: dict[str, Any]) -> Optional[str]:
+    """The bandit's belief (app/rl/bandit.py) as stored; None for a state that has none yet."""
+    ability = state.get("ability")
+    return json.dumps(ability) if ability is not None else None
+
+
 async def _db_load(user_id: str, db: AsyncSession) -> dict[str, Any]:
     try:
         uid = _uuid_mod.UUID(user_id)
@@ -87,6 +93,7 @@ async def _db_load(user_id: str, db: AsyncSession) -> dict[str, Any]:
             "difficulty_index": row.difficulty_index,
             "reward_history": json.loads(row.reward_history_json or "[]"),
             "answers_at_level": row.answers_at_level or 0,
+            **({"ability": json.loads(row.ability_json)} if row.ability_json else {}),
         }
     except Exception as exc:  # noqa: BLE001
         logger.error("RL state: DB read failed (%s)", exc)
@@ -103,6 +110,7 @@ async def _db_save(user_id: str, state: dict[str, Any], db: AsyncSession) -> Non
                 difficulty_index=state["difficulty_index"],
                 reward_history_json=json.dumps(state.get("reward_history", [])),
                 answers_at_level=int(state.get("answers_at_level", 0)),
+                ability_json=_ability_json(state),
             )
             .on_conflict_do_update(
                 index_elements=["user_id"],
@@ -110,6 +118,7 @@ async def _db_save(user_id: str, state: dict[str, Any], db: AsyncSession) -> Non
                     "difficulty_index": state["difficulty_index"],
                     "reward_history_json": json.dumps(state.get("reward_history", [])),
                     "answers_at_level": int(state.get("answers_at_level", 0)),
+                    "ability_json": _ability_json(state),
                 },
             )
         )

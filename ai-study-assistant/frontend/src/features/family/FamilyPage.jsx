@@ -491,6 +491,17 @@ const STATUS = {
   strong: { label: "Làm tốt", badge: "badge--ok" },
 };
 
+// Mức thành thạo (Elo, app/kids/elo.py): the share of the topic's questions the child is expected to get right now,
+// estimated from every answer so far (not only this week) and taking each question's difficulty into account.
+const MASTERY = {
+  weak: "Chưa vững",
+  learning: "Đang tiến bộ",
+  strong: "Thành thạo",
+};
+const MASTERY_HELP =
+  "Ước tính từ mọi bài con đã làm ở phần này (không chỉ tuần này), có tính đến câu khó hay dễ: " +
+  "con sẽ làm đúng khoảng bao nhiêu phần trăm các câu của phần này nếu làm ngay bây giờ.";
+
 const TREND = {
   up: { icon: "↑", text: "Tiến bộ so với tuần trước", cls: "is-up" },
   down: { icon: "↓", text: "Kém hơn tuần trước", cls: "is-down" },
@@ -544,6 +555,20 @@ function SkillsSection({ skills }) {
                     </span>
                   )}
                 </div>
+                {s.mastery && (
+                  <div className="fam-mastery" title={MASTERY_HELP}>
+                    <span className="fam-mastery-label">Mức thành thạo</span>
+                    <span className={`fam-mastery-dots fam-mastery--${s.mastery.level}`} aria-hidden="true">
+                      {[20, 40, 60, 80, 100].map((step) => (
+                        <span key={step} className={s.mastery.percent >= step - 10 ? "is-on" : ""} />
+                      ))}
+                    </span>
+                    <span className="fam-mastery-text">
+                      {MASTERY[s.mastery.level] || ""} · khoảng {s.mastery.percent}%
+                      <span className="fam-mastery-from"> (từ {s.mastery.answers} bài)</span>
+                    </span>
+                  </div>
+                )}
                 {s.top_mistake && s.status !== "strong" && (
                   <p className="fam-skill-mistake">
                     Lỗi hay gặp: <b>{s.top_mistake.label}</b> ({s.top_mistake.count} lần)

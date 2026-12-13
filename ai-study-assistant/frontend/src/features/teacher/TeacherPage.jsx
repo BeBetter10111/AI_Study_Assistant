@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getErrorMessage, teacherApi } from "../../services/api";
 import BlueprintEditor from "./BlueprintEditor";
 import BlueprintView from "./BlueprintView";
-import { ClassStats, ExamStats } from "./ExamStats";
+import { ClassMastery, ClassStats, ExamStats } from "./ExamStats";
 import { SUBJECT_NAMES, TERM_NAMES, fmt } from "./labels";
 import PaperEditor from "./PaperEditor";
 import "./teacher.css";
@@ -74,7 +74,12 @@ export default function TeacherPage() {
             ))}
           </div>
           {tab === "class" && <Roster cls={cls} />}
-          {tab === "stats" && <ClassStats />}
+          {tab === "stats" && (
+            <div className="tc-stats">
+              <ClassStats />
+              <ClassMastery />
+            </div>
+          )}
           {tab === "exams" &&
             (openId ? (
               <ExamWorkspace examId={openId} onBack={() => setOpenId(null)} />

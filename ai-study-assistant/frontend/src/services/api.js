@@ -386,6 +386,7 @@ export const teacherApi = {
     api.get(`/teacher/exams/${id}/export`, { params: { answers }, responseType: "blob" }),
   examStats: (id) => api.get(`/teacher/exams/${id}/stats`),
   classStats: () => api.get("/teacher/stats/students"),
+  classMastery: () => api.get("/teacher/stats/mastery"),
 };
 
 export const classProfiles = (classCode) => api.post("/school/class-login/profiles", { class_code: classCode });

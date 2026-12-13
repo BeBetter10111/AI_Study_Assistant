@@ -101,8 +101,10 @@ class UserRLState(Base):
     difficulty_index = Column(Integer, default=0, nullable=False)
     # Reward history (list of floats) stored as JSON text
     reward_history_json = Column(Text, default="[]", nullable=False)
-    # Answers given since the level last changed (school learners move on a window: app.rl.agent.next_index_kid)
+    # Answers given since the level last changed
     answers_at_level = Column(Integer, default=0, server_default="0", nullable=False)
+    # Thompson-sampling belief about the learner's ability, JSON [mean, variance] (app/rl/bandit.py); NULL = prior
+    ability_json = Column(Text, nullable=True)
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -510,6 +512,19 @@ class SkillAttempt(Base):
     error_code = Column(String(32), nullable=True)   # NULL when correct
     source     = Column(String(16), nullable=False, default="worksheet")   # worksheet | retry | card
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class EloRating(Base):
+    """One Elo rating (app/kids/elo.py): a learner's ability in one topic (kind "u", key "<user id>:<skill>") or one
+    question's difficulty learnt from every learner's answers (kind "i", key = the question's stable id)."""
+
+    __tablename__ = "elo_ratings"
+
+    kind       = Column(String(1), primary_key=True)
+    key        = Column(String(96), primary_key=True)
+    rating     = Column(Float, nullable=False, default=0.0)
+    n          = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
 class Flashcard(Base):
