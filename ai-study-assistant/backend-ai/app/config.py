@@ -220,6 +220,7 @@ class Settings(BaseSettings):
     # At query time, pull sibling clauses of every retrieved article (keeps exceptions/conditions).
     rag_legal_expand_article: bool = True
     rag_legal_expand_max_chunks: int = 6    # extra chunks added per answer (token budget guard)
+    rag_library_expand_next_chunks: int = 2  # textbooks: add the next chunk of the best hits (0 = off)
 
     # --- Medicine / life sciences: entity linking & query expansion ---
     query_expansion_enabled: bool = True

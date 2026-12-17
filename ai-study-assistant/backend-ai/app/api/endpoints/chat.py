@@ -179,6 +179,9 @@ def _search_hits(
         hits = vector_store.expand_legal_articles(
             hits, owner_id=owner_id, library=library_scope, managed_library_owner=managed_library_owner,
         )
+        hits = vector_store.expand_textbook_continuations(
+            hits, owner_id=owner_id, library=library_scope, managed_library_owner=managed_library_owner,
+        )
     return hits
 
 
@@ -471,6 +474,8 @@ def _homework_reply(
         if quick is None and settings.kid_instant_first_hint:
             quick = kid_homework.first_reading_hint(turn, expected)   # word problem: hint 1 is instant too
         if quick is not None:
+            if not turn.is_solution:
+                quick = kid_prompts.ensure_question(quick, grade, "hint")
             reply = kid_homework.format_reply(turn, f"{prefix}\n{quick}" if prefix else quick)
             return ("homework_solution" if turn.is_solution else "homework_hint"), reply, []
 
@@ -508,6 +513,8 @@ def _homework_reply(
     if turn.is_solution and not text:
         text = (f"{expected.expression} = {', '.join(str(v) for v in sorted(expected.values))}"
                 if expected is not None else kid_prompts.NO_CONTENT_REPLY)
+    if not turn.is_solution:
+        text = kid_prompts.ensure_question(text, grade, "hint")
     reply = kid_homework.format_reply(turn, f"{prefix}\n{text}" if prefix else text)
     return ("homework_solution" if turn.is_solution else "homework_hint"), reply, hits
 
@@ -702,6 +709,8 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
             # The passages found were unrelated ("Dạy em học tiếng Anh"): answer simply instead of sending the child away.
             answer = await run_in_threadpool(_kid_general_answer, question, grade, owner_id)
             hits = []
+        if grade is not None:
+            answer = kid_prompts.ensure_question(answer, grade)
 
     latency_ms = (time.perf_counter() - start_time) * 1000
     if latency_ms > settings.max_response_latency_ms:
@@ -1089,6 +1098,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                         yield SSE_KEEPALIVE
                     elif isinstance(tick, Done):
                         answer = tick.value
+                answer = kid_prompts.ensure_question(answer, grade)
                 yield done("safety", safety_label)
                 if not payload.document_id and kid_prompts.is_not_found(answer):
                     # The passages found were unrelated ("Dạy em học tiếng Anh"): answer simply instead of
@@ -1102,6 +1112,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                             yield SSE_KEEPALIVE
                         elif isinstance(tick, Done):
                             answer = tick.value
+                    answer = kid_prompts.ensure_question(answer, grade)
                     yield done("generate", gen_label)
                     yield await finish(intent, answer, [], standalone_query)
                     return

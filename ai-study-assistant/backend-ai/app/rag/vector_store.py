@@ -655,7 +655,7 @@ class VectorStoreManager:
                     logger.warning(f"Re-ranking failed, using fusion order: {exc}")
 
             candidates.sort(key=lambda c: c["score"], reverse=True)
-            return hybrid.drop_redundant_summaries(candidates)[:limit]
+            return hybrid.drop_redundant_summaries(hybrid.drop_duplicate_content(candidates))[:limit]
 
         except CollectionSchemaError:
             raise
@@ -746,6 +746,81 @@ class VectorStoreManager:
             return result
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"Legal article expansion failed, using plain hits: {exc}")
+            return hits
+
+    # Textbooks: a reading passage often runs over two chunks (title + start, then the rest of the story)
+    def expand_textbook_continuations(
+        self,
+        hits: List[Dict[str, Any]],
+        owner_id: Optional[str | List[str]] = None,
+        max_extra: Optional[int] = None,
+        *,
+        library: Optional[Any] = None,
+        managed_library_owner: Optional[str] = None,
+        published: dict[str, int] | None = None,
+    ) -> List[Dict[str, Any]]:
+        """Insert, right after each retrieved textbook chunk, the chunk that follows it in the book.
+
+        Questions name the lesson ("Trong truyện Câu hỏi của sói, ...") so the chunk with the title ranks high,
+        while the answer is often in the next chunk. At most ``max_extra`` chunks are added
+        (``RAG_LIBRARY_EXPAND_NEXT_CHUNKS``), best hits first. Non-library hits are untouched. Fail-open.
+        """
+        budget = settings.rag_library_expand_next_chunks if max_extra is None else max_extra
+        if published == {}:
+            return []
+        if budget <= 0 or not any(h.get("library") and not h.get("is_summary") for h in hits):
+            return hits
+        try:
+            from qdrant_client.http import models as qdrant_models
+
+            self._ensure_collection()
+            access = _search_access_filter(owner_id, library, managed_library_owner)
+            seen = {(h.get("document_id"), h.get("chunk_index")) for h in hits}
+            texts = {" ".join((h.get("content") or "").split()).lower() for h in hits}
+            following: Dict[int, Dict[str, Any]] = {}
+            for i, hit in enumerate(hits):
+                if budget <= 0:
+                    break
+                if not hit.get("library") or hit.get("is_summary"):
+                    continue
+                doc, nxt = hit.get("document_id"), int(hit.get("chunk_index") or 0) + 1
+                if (doc, nxt) in seen:
+                    continue
+                must = [
+                    qdrant_models.FieldCondition(key="document_id", match=qdrant_models.MatchValue(value=str(doc))),
+                    qdrant_models.FieldCondition(key="chunk_index", match=qdrant_models.MatchValue(value=nxt)),
+                ]
+                if access is not None:
+                    must.append(access)
+                if published is not None:
+                    if doc not in published:
+                        continue
+                    must.append(_revision_filter(published[doc]))
+                points, _ = self.client.scroll(
+                    collection_name=self.collection_name,
+                    scroll_filter=qdrant_models.Filter(must=must),
+                    limit=4, with_payload=True, with_vectors=False,
+                )
+                payload = next((p.payload for p in points if p.payload and not p.payload.get("is_summary")), None)
+                if payload is None:
+                    continue
+                text = " ".join((payload.get("content") or "").split()).lower()
+                seen.add((doc, nxt))
+                if not text or text in texts:
+                    continue
+                texts.add(text)
+                extra = hit_from_payload(payload, score=float(hit.get("score", 0.0)))
+                extra["expanded"] = True
+                following[i] = extra
+                budget -= 1
+            result: List[Dict[str, Any]] = []
+            for i, hit in enumerate(hits):
+                result.append(hit)
+                if i in following:
+                    result.append(following[i])
+            return result
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Textbook continuation expansion failed, using plain hits: {exc}")
             return hits
 
 

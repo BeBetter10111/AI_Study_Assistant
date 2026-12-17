@@ -14,6 +14,7 @@ as for adults, so retrieval, citations and the groundedness check keep working.
 from __future__ import annotations
 
 import re
+import zlib
 from dataclasses import dataclass
 
 from app.education import SchoolStage, school_stage_for
@@ -191,3 +192,41 @@ VIETNAMESE_ONLY_RETRY = (
     "\n\nLƯU Ý QUAN TRỌNG: Câu trả lời trước có lẫn chữ nước ngoài. Hãy viết lại HOÀN TOÀN bằng chữ cái tiếng "
     "Việt (hoặc tiếng Anh nếu câu hỏi bằng tiếng Anh), không có bất kỳ chữ Trung Quốc, Nhật hay Hàn nào."
 )
+
+
+# --- Ending with a question (primary grades) ---------------------------------------------------------------------
+# The prompts ask for a closing question, but the model often drops it in short answers ("Cần rửa tay bằng nước
+# sạch [1]."). It is added in code so every primary-school reply invites the child to keep thinking.
+_TRAILING_CITATIONS = re.compile(r"(?:\s*\[\d+(?:\s*[,;]\s*\d+)*\])+\s*$")
+_ANSWER_FOLLOW_UPS = (
+    "Bạn còn muốn biết thêm điều gì về chuyện này không?",
+    "Bạn thử kể lại cho bố mẹ nghe điều vừa học, được không?",
+    "Bạn có muốn hỏi mình thêm câu nào nữa không?",
+)
+_HINT_FOLLOW_UPS = (
+    "Bạn thử làm xem, được không?",
+    "Bạn làm thử rồi gõ kết quả cho mình xem, được không?",
+)
+
+
+def ends_with_question(text: str) -> bool:
+    """The reply ends with a question, ignoring trailing citations ([1]), emoji and spaces."""
+    tail = _TRAILING_CITATIONS.sub("", (text or "").rstrip())
+    while tail and not tail[-1].isalnum() and tail[-1] not in "?.!…":
+        tail = tail[:-1].rstrip()
+    return tail.endswith("?")
+
+
+def ensure_question(text: str, grade: int | None, kind: str = "answer") -> str:
+    """Primary grades: append a short follow-up question when the reply does not end with one.
+
+    Fixed replies and "not in the documents" answers are left alone (they already tell the child what to do), and
+    the follow-ups contain no numbers, so a homework hint never gives the result away.
+    """
+    body = (text or "").strip()
+    if grade is None or not is_primary(grade) or not body or ends_with_question(body):
+        return text
+    if body in (NO_CONTENT_REPLY, UNSAFE_OUTPUT_REPLY, QUIZ_REDIRECT_REPLY) or is_not_found(body):
+        return text
+    pool = _HINT_FOLLOW_UPS if kind == "hint" else _ANSWER_FOLLOW_UPS
+    return f"{body}\n\n{pool[zlib.crc32(body.encode('utf-8')) % len(pool)]}"

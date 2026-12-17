@@ -132,6 +132,7 @@ async def search(
         )
         if expand_articles:
             hits = await run_in_threadpool(vector_store.expand_legal_articles, hits, published=scope)
+            hits = await run_in_threadpool(vector_store.expand_textbook_continuations, hits, published=scope)
     current = await published(user_id, document_id, policy=policy, candidates=source_revisions(hits))
     valid = [hit for hit in hits if hit.get("document_id") in current
              and type(hit.get("index_revision")) is int

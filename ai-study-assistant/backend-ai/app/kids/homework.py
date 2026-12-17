@@ -37,7 +37,9 @@ _ASK_TO_DO = re.compile(
     re.IGNORECASE,
 )
 _MATH_TASK = re.compile(
-    r"(?<!\w)(?:đặt\s+tính|tìm\s+x|tìm\s+số|điền\s+(?:số|dấu)|so\s+sánh\s+(?:hai\s+)?số)(?!\w)",
+    r"(?<!\w)(?:đặt\s+tính|tìm\s+x|tìm\s+số|điền\s+(?:số|dấu)|so\s+sánh\s+(?:hai\s+)?số)(?!\w)"
+    # place value: "Số 27 gồm mấy chục và mấy đơn vị?" (one number only, so the word-problem rule misses it)
+    r"|(?<!\w)(?:gồm|có)\s+(?:mấy|bao\s+nhiêu)\s+(?:chục|trăm|nghìn|đơn\s+vị)(?!\w)",
     re.IGNORECASE,
 )
 _WORD_PROBLEM_ASK = re.compile(
@@ -422,7 +424,7 @@ FIRST_READING_HINT = (
     "Mình cùng đọc kĩ đề nhé! 📖\n"
     "• Đề bài cho biết những gì? Có những con số nào?\n"
     "• Đề bài hỏi gì?\n"
-    "Bạn thử trả lời hai câu đó trước nhé! 🤔"
+    "Bạn thử trả lời hai câu đó trước, được không? 🤔"
 )
 
 

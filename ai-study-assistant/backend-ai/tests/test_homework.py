@@ -110,6 +110,8 @@ async def test_kid_negative_time_rejected(memory_store):
     ("tìm x biết x + 3 = 7", "math"),
     ("Viết đoạn văn tả con mèo", "writing"),
     ("giải giúp con bài này", "exercise"),
+    ("Số 27 gồm mấy chục và mấy đơn vị?", "math"),
+    ("63 có bao nhiêu chục?", "math"),
     ("Trái Đất có bao nhiêu châu lục?", None),      # a fact question, answered from the textbook
     ("Phép cộng là gì?", None),
     ("Năm 1945 có sự kiện gì?", None),

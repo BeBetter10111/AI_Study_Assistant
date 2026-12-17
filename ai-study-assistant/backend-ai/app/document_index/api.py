@@ -67,6 +67,7 @@ def search(request: Search):
     )
     if request.expand_articles:
         hits = vector_store.expand_legal_articles(hits, published=published)
+        hits = vector_store.expand_textbook_continuations(hits, published=published)
     return {"version": 1, "hits": [
         hit for hit in hits if hit.get("document_id") in published
         and hit.get("index_revision") == published[hit["document_id"]]

@@ -121,6 +121,20 @@ def _location(hit: Dict[str, Any]) -> Tuple[Any, ...]:
     )
 
 
+def drop_duplicate_content(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep only the first of several hits with the same text (e.g. the same textbook uploaded twice), so the
+    copies do not take the places of other passages in the top-k; order is preserved."""
+    seen = set()
+    kept: List[Dict[str, Any]] = []
+    for hit in hits:
+        key = " ".join((hit.get("content") or "").split()).lower()
+        if key and key in seen:
+            continue
+        seen.add(key)
+        kept.append(hit)
+    return kept
+
+
 def drop_redundant_summaries(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Remove an extractive summary chunk when the detail chunk it was copied
     from (same page/slide/section) is also in the list; order is preserved."""
