@@ -50,6 +50,7 @@ from app.kids.moderation import contains_cjk
 from app.kids import prompts as kid_prompts
 from app.kids.prompts import band_for, is_primary
 from app.rag import evaluation as rag_eval
+from app.rag.verification import add_missing_citations
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +238,8 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
     t1 = time.perf_counter()
     answer = llm_engine.generate_rag_response(prompt=user_prompt, system_prompt=system_prompt)
     answer = chat._child_safe_answer(answer, question, user_prompt, system_prompt, owner_id)
+    if settings.kid_auto_cite:
+        answer = add_missing_citations(answer, hits)
     answer = kid_prompts.ensure_question(answer, grade)
     generation_ms = (time.perf_counter() - t1) * 1000
     # Same rule as child mode itself (kid_prompts.is_not_found): a short "not in the books" reply is an honest

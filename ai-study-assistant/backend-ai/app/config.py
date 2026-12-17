@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     verification_max_claims: int = 20
 
     # --- Child mode: homework coach (app/kids/homework.py) ---
+    kid_auto_cite: bool = True            # add the [n] a textbook answer forgot, from the passage that supports it
     kid_homework_enabled: bool = True     # False -> school learners get direct answers to exercises
     kid_homework_hints: int = 3           # hint levels before the worked solution is shown
     kid_hint_max_tokens: int = 200        # LLM output cap for a homework hint / answer check (4 short sentences)

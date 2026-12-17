@@ -40,7 +40,7 @@ from app.rag import knowledge_graph
 from app.rag.query_expansion import expand_query
 from app.rag.semantic_cache import semantic_cache
 from app.rag.vector_store import vector_store
-from app.rag.verification import verify_answer
+from app.rag.verification import add_missing_citations, verify_answer
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -710,6 +710,8 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
             answer = await run_in_threadpool(_kid_general_answer, question, grade, owner_id)
             hits = []
         if grade is not None:
+            if settings.kid_auto_cite:
+                answer = await run_in_threadpool(add_missing_citations, answer, hits)
             answer = kid_prompts.ensure_question(answer, grade)
 
     latency_ms = (time.perf_counter() - start_time) * 1000
@@ -1098,6 +1100,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                         yield SSE_KEEPALIVE
                     elif isinstance(tick, Done):
                         answer = tick.value
+                if settings.kid_auto_cite:
+                    answer = await run_in_threadpool(add_missing_citations, answer, hits)
                 answer = kid_prompts.ensure_question(answer, grade)
                 yield done("safety", safety_label)
                 if not payload.document_id and kid_prompts.is_not_found(answer):

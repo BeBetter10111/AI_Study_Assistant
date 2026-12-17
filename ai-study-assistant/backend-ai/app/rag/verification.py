@@ -41,10 +41,19 @@ _BULLET_RE = re.compile(r"^\s*(?:[-*•]+|\d{1,2}[.)])\s+")
 _MARKUP_RE = re.compile(r"[*_`#>]+")
 _SENT_SPLIT = re.compile(r"(?<=[.!?…])\s+|\n+")
 _NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
+# An honest "the documents do not say" reply. Generic negations are only an abstention when they are about the
+# information / documents: "Sói buồn vì không có bạn bè" or "Kết quả không đủ 10" are real answers that must still be
+# verified (and cached).
+_ABSTAIN_OBJECT = r"(?:thông\s+tin|tài\s+liệu|nội\s+dung|ngữ\s+cảnh|dữ\s+liệu|sách|đoạn\s+(?:văn|trích)|câu\s+trả\s+lời)"
 _ABSTAIN_RE = re.compile(
     r"(does not (?:contain|mention|provide|include|specify)|do not contain|no (?:relevant )?information|"
-    r"not (?:mentioned|provided|found|covered|specified)|cannot (?:find|answer)|can't find|insufficient|"
-    r"không (?:có|đề cập|tìm thấy|đủ|nêu|cung cấp|được nhắc)|chưa (?:có|đề cập|tìm thấy)|không thể trả lời)",
+    r"not (?:mentioned|provided|covered|specified)|not found in the (?:context|documents?|text|material)|"
+    r"cannot (?:find|answer)|can't find|insufficient (?:information|context|evidence|data)|"
+    # "không có / không tìm thấy / chưa có ... thông tin|tài liệu ..." (object within the same clause)
+    rf"(?:không|chưa)\s+(?:có|tìm\s+thấy|đủ|nêu|cung\s+cấp)\b[^.!?\n]{{0,40}}?{_ABSTAIN_OBJECT}|"
+    # "tài liệu / sách ... không nói / không nhắc / không đề cập ..."
+    rf"{_ABSTAIN_OBJECT}[^.!?\n]{{0,30}}?(?:không|chưa)\s+(?:được\s+)?(?:nói|nhắc|đề\s+cập|nêu)|"
+    r"(?:không|chưa)\s+(?:được\s+)?(?:đề\s+cập|nhắc\s+(?:đến|tới))|không\s+thể\s+trả\s+lời)",
     re.IGNORECASE,
 )
 
@@ -250,3 +259,49 @@ def _verify(answer, hits, embed_fn, use_embeddings) -> Optional[VerificationResu
         confidence=confidence, label=label, supported_ratio=ratio, claims=checks,
         invalid_citations=invalid, used_embeddings=sem is not None,
     )
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Citations the model forgot
+# --------------------------------------------------------------------------------------------------------------
+_SENT_KEEP_SPLIT = re.compile(r"((?<=[.!?…])\s+|\n+)")
+_SENT_END = re.compile(r"^(.*?)([.!?…]*)(\s*)$", re.DOTALL)
+
+
+def _claim_text(raw: str) -> str:
+    text = _MARKUP_RE.sub("", _BULLET_RE.sub("", _CITE_RE.sub(" ", raw)))
+    return re.sub(r"\s+", " ", text).strip(" -–—:;")
+
+
+def add_missing_citations(
+    answer: str,
+    hits: Sequence[Dict[str, Any]],
+    embed_fn: Optional[EmbedFn] = None,
+    use_embeddings: Optional[bool] = None,
+) -> str:
+    """Add ``[n]`` to the sentences of an answer that cites nothing, using the passage that supports each one.
+
+    Small models often answer correctly from the passages but drop the "[1]" the prompt asks for, so the learner
+    cannot see where the fact comes from. Only sentences the verifier finds supported get a citation (never a
+    guess); answers that already cite, abstentions and answers without passages are returned unchanged. Fail-open.
+    """
+    if not answer or not hits or _CITE_RE.search(answer):
+        return answer
+    try:
+        result = _verify(answer, hits, embed_fn, use_embeddings)
+    except Exception:  # noqa: BLE001 - a missing citation is better than a broken answer
+        logger.warning("Citation completion failed", exc_info=True)
+        return answer
+    if result is None or not result.claims:
+        return answer
+    evidence = {c.text: c.evidence for c in result.claims if c.supported and c.evidence}
+    if not evidence:
+        return answer
+    parts = _SENT_KEEP_SPLIT.split(answer)
+    for i in range(0, len(parts), 2):          # even items are sentences, odd items the separators
+        k = evidence.get(_claim_text(parts[i]))
+        if k is None:
+            continue
+        body, punct, space = _SENT_END.match(parts[i]).groups()
+        parts[i] = f"{body.rstrip()} [{k}]{punct}{space}"
+    return "".join(parts)
