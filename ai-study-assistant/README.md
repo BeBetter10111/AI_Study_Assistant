@@ -63,6 +63,20 @@ in use; prefer a stronger model via `RAGAS_JUDGE_MODEL` (or
 `RAGAS_JUDGE_PROVIDER=openai` + `RAGAS_JUDGE_BASE_URL` for an OpenAI-compatible server).
 A 3B model used as the judge often yields many `failed` rows and unreliable scores.
 
+### Periodic evaluation
+
+The `ragas-eval` service runs both evaluations on a schedule (`app/rag/eval_scheduler.py`). It is opt-in:
+
+```bash
+docker compose --profile eval up -d --build          # or add eval to COMPOSE_PROFILES in .env
+docker compose exec ragas-eval python -m app.rag.eval_scheduler --once   # run now
+docker compose cp ragas-eval:/home/app/eval_results ./eval_results       # fetch the reports
+```
+
+By default it runs daily at 02:00 `Asia/Ho_Chi_Minh` (`RAGAS_SCHEDULE_HOUR`, `RAGAS_SCHEDULE_TZ`; `-1` switches to
+every `RAGAS_SCHEDULE_INTERVAL_H` hours). Datasets are `RAGAS_EVAL_SET` and `RAGAS_KIDS_EVAL_SET`; a missing file is
+skipped. Reports are kept in the `eval_results` volume.
+
 ## Child mode and the Kids interface
 
 Setting a **school grade** (1–12) in the profile turns on child mode for that account. Grades 1–5 open the Kids

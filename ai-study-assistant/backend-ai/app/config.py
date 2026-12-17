@@ -247,6 +247,16 @@ class Settings(BaseSettings):
     ragas_max_workers: int = 2           # parallel judge calls; keep low for a local GPU
     ragas_timeout_s: float = 600.0       # per judge call
     ragas_output_dir: str = "eval_results"
+    # Periodic runs (`ragas-eval` compose service, app/rag/eval_scheduler.py). Paths are relative to /app.
+    ragas_schedule_hour: int = 2         # daily at this hour (RAGAS_SCHEDULE_TZ); -1 -> every INTERVAL_H hours
+    ragas_schedule_interval_h: float = 24.0
+    ragas_schedule_tz: str = "Asia/Ho_Chi_Minh"
+    ragas_run_on_start: bool = False     # also run once when the service starts
+    ragas_job_timeout_h: float = 6.0     # a run taking longer is killed
+    ragas_eval_set: str = "eval/eval_set.jsonl"            # empty -> skip the general RAG evaluation
+    ragas_eval_args: str = ""                              # extra CLI flags, e.g. "--limit 50"
+    ragas_kids_eval_set: str = "eval/eval_set_cap1.jsonl"  # empty -> skip the child-mode evaluation
+    ragas_kids_eval_args: str = "--age-judge"
 
     # --- Practice room (code judge, hints, streak, RL level) -------------------------------------------------
     # "http": call the isolated judge container (nsjail). "local": run code in-process with rlimits only —

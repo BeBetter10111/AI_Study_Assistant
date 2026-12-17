@@ -158,6 +158,34 @@ services:
       - onnx_models:/home/app/models
       - hf_cache:/home/app/.cache/huggingface
 
+  # Periodic RAGAS evaluation (app/rag/eval_scheduler.py). Opt-in: starts only with the "eval" profile —
+  #   docker compose --profile eval up -d        or COMPOSE_PROFILES=eval in .env
+  # Schedule and datasets: RAGAS_SCHEDULE_* / RAGAS_*EVAL_SET in .env. Reports go to the eval_results volume:
+  #   docker compose cp ragas-eval:/home/app/eval_results ./eval_results
+  # Run now, without waiting for the schedule:
+  #   docker compose exec ragas-eval python -m app.rag.eval_scheduler --once
+  ragas-eval:
+    build: ./backend-ai
+    image: ${STUDY_IMAGE:-asa_backend:latest}
+    container_name: asa_ragas_eval
+    profiles: [eval]
+    init: true
+    command: python -u -m app.rag.eval_scheduler
+    env_file: .env
+    environment:
+      RAGAS_OUTPUT_DIR: /home/app/eval_results
+    depends_on:
+      backend-ai:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    volumes:
+      - ./backend-ai:/app
+      - onnx_models:/home/app/models
+      - hf_cache:/home/app/.cache/huggingface
+      - eval_results:/home/app/eval_results
+
   # Code judge: runs untrusted code (submissions, AI-written solutions/generators) inside nsjail.
   # - Image contains only backend-ai/judge/ (no DB credentials, no models); its only secret is JUDGE_TOKEN.
   # - Attached ONLY to judge_net, which is `internal: true` => no route to the internet, Postgres, Redis or MinIO.
@@ -219,3 +247,4 @@ volumes:
   minio_data:
   onnx_models:
   hf_cache:
+  eval_results:
