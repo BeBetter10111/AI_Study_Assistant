@@ -71,6 +71,31 @@ def test_abstention_is_not_penalised_and_trivial_answers_are_unverified():
     assert v.verify_answer("Có.", HITS).label == "unverified"
 
 
+@pytest.mark.parametrize("answer", [
+    "Tài liệu không đề cập đến nội dung này.",
+    "Mình chưa tìm thấy điều này trong tài liệu, bạn hỏi thầy cô hoặc bố mẹ nhé.",
+    "Trong sách không có thông tin về thủ đô của nước Pháp.",
+    "Đoạn văn không nói đến tên của bạn nhỏ.",
+    "Xin lỗi, mình không có đủ thông tin để trả lời.",
+    "Không thể trả lời câu này từ tài liệu.",
+    "The answer is not found in the documents.",
+    "There is insufficient information in the context.",
+])
+def test_abstention_phrasings(answer):
+    assert v._ABSTAIN_RE.search(answer)
+
+
+@pytest.mark.parametrize("answer", [
+    "Bọn sóc bỏ chạy vì sói hay gây gổ. Sói buồn vì không có bạn bè [1].",
+    "Hải âu không có răng nên nuốt chửng cá [1].",
+    "Số 7 không đủ để chia đều cho 2 bạn [1].",
+    "Đèn vàng báo hiệu đi chậm lại, chưa có lệnh dừng hẳn [1].",
+    "The file was not found, so the program stops [1].",
+])
+def test_real_answers_with_negations_are_not_abstentions(answer):
+    assert not v._ABSTAIN_RE.search(answer)
+
+
 def test_markdown_bullets_and_citations_are_stripped_from_claims():
     claims = v.split_claims("- **Stack** là cấu trúc dữ liệu LIFO [1].\n1. Queue hoạt động theo nguyên tắc FIFO [2]")
     assert [c["cited"] for c in claims] == [[1], [2]]
@@ -153,3 +178,27 @@ async def test_verification_can_be_switched_off(app_client, monkeypatch):
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response", lambda **k: GOOD)
     body = (await app_client.post("/api/chat/query", headers=headers, json={"question": "Stack là gì?"})).json()
     assert body["confidence"] is None and body["confidence_label"] is None
+
+
+# --- add_missing_citations -------------------------------------------------------------------------------------------
+def test_missing_citations_added_from_supporting_passage():
+    answer = ("Stack là cấu trúc dữ liệu LIFO. Queue hoạt động theo nguyên tắc FIFO!\n\n"
+              "Bạn có muốn hỏi thêm câu nào nữa không?")
+    out = v.add_missing_citations(answer, HITS, use_embeddings=False)
+    assert out == ("Stack là cấu trúc dữ liệu LIFO [1]. Queue hoạt động theo nguyên tắc FIFO [2]!\n\n"
+                   "Bạn có muốn hỏi thêm câu nào nữa không?")
+
+
+def test_unsupported_sentence_gets_no_citation():
+    answer = "Stack là cấu trúc dữ liệu LIFO. Queue được phát minh năm 1950 bởi Dijkstra."
+    out = v.add_missing_citations(answer, HITS, embed_fn=bow_embed)
+    assert out == "Stack là cấu trúc dữ liệu LIFO [1]. Queue được phát minh năm 1950 bởi Dijkstra."
+
+
+@pytest.mark.parametrize("answer, hits", [
+    (GOOD, HITS),                                                  # already cites: left as written
+    ("Stack là cấu trúc dữ liệu LIFO.", []),                       # no passages
+    ("Tài liệu không đề cập đến nội dung này.", HITS),             # abstention
+])
+def test_citations_left_unchanged(answer, hits):
+    assert v.add_missing_citations(answer, hits, use_embeddings=False) == answer

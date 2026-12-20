@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import Icon from "./Icons";
 import { displayName, initials } from "../utils/user";
 
+import LanguageSwitch from "../i18n/LanguageSwitch";
+import { useT } from "../i18n/useT";
+import { msg } from "../i18n/language";
 const STATUS_TEXT = {
-  uploading: "Uploading…",
-  pending: "Processing…",
-  failed: "Processing failed",
+  uploading: msg("Uploading…"),
+  pending: msg("Processing…"),
+  failed: msg("Processing failed"),
 };
 
 export default function Sidebar({
@@ -26,10 +29,12 @@ export default function Sidebar({
   onLogout,
   onClose,
   isAdmin = false,
+  isTeacher = false,
   showFamily = false,
   streak = null,
   library = [], // textbooks of the learner's grade (shared library); read-only
 }) {
+  const t = useT();
   const fileInput = useRef(null);
   const folderInput = useRef(null);
   const footRef = useRef(null);
@@ -58,15 +63,15 @@ export default function Sidebar({
   };
 
   return (
-    <aside className="sidebar" aria-label="Sidebar">
+    <aside className="sidebar" aria-label={t("Sidebar")}>
       <div className="sb-head">
-        <span className="brand">AI Study Assistant</span>
-        <button type="button" className="icon-btn sb-close" aria-label="Close sidebar" onClick={onClose}>
+        <span className="brand">{t("AI Study Assistant")}</span>
+        <button type="button" className="icon-btn sb-close" aria-label={t("Close sidebar")} onClick={onClose}>
           <Icon name="close" />
         </button>
       </div>
 
-      <nav className="nav" aria-label="Features">
+      <nav className="nav" aria-label={t("Features")}>
         <button
           type="button"
           className="nav-item"
@@ -77,7 +82,7 @@ export default function Sidebar({
           }}
         >
           <Icon name="plus" />
-          New chat
+          {t("New chat")}
         </button>
         <button
           type="button"
@@ -86,7 +91,7 @@ export default function Sidebar({
           onClick={() => go("quiz")}
         >
           <Icon name="quiz" />
-          Quiz
+          {t("Quiz")}
         </button>
         <button
           type="button"
@@ -95,7 +100,7 @@ export default function Sidebar({
           onClick={() => go("exam")}
         >
           <Icon name="exam" />
-          Exam prep
+          {t("Exam prep")}
         </button>
         <button
           type="button"
@@ -104,7 +109,7 @@ export default function Sidebar({
           onClick={() => go("speaking")}
         >
           <Icon name="mic" />
-          Speaking
+          {t("Speaking")}
         </button>
         <button
           type="button"
@@ -113,7 +118,7 @@ export default function Sidebar({
           onClick={() => go("lecturer")}
         >
           <Icon name="teacher" />
-          Lecturer
+          {t("Lecturer")}
         </button>
         <button
           type="button"
@@ -122,9 +127,9 @@ export default function Sidebar({
           onClick={() => go("practice")}
         >
           <Icon name="code" />
-          Code practice
+          {t("Code practice")}
           {streak && streak.current > 0 && (
-            <span className={`nav-streak${streak.today_done ? " is-lit" : ""}`} title="Practice streak">
+            <span className={`nav-streak${streak.today_done ? " is-lit" : ""}`} title={t("Practice streak")}>
               <Icon name="flame" size={14} />
               {streak.current}
             </span>
@@ -137,8 +142,19 @@ export default function Sidebar({
           onClick={() => go("achievements")}
         >
           <Icon name="trophy" />
-          Achievements
+          {t("Achievements")}
         </button>
+        {isTeacher && (
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={view === "teacher" ? "page" : undefined}
+            onClick={() => go("teacher")}
+          >
+            <Icon name="book" />
+            {t("Lớp của tôi")}
+          </button>
+        )}
         {showFamily && (
           <button
             type="button"
@@ -147,7 +163,7 @@ export default function Sidebar({
             onClick={() => go("family")}
           >
             <Icon name="user" />
-            Family
+            {t("Family")}
           </button>
         )}
         {isAdmin && (
@@ -158,7 +174,7 @@ export default function Sidebar({
             onClick={() => go("admin")}
           >
             <Icon name="shield" />
-            Problem admin
+            {t("Problem admin")}
           </button>
         )}
         {isAdmin && (
@@ -169,17 +185,28 @@ export default function Sidebar({
             onClick={() => go("library")}
           >
             <Icon name="book" />
-            Textbook library
+            {t("Textbook library")}
+          </button>
+        )}
+        {isAdmin && (
+          <button
+            type="button"
+            className="nav-item"
+            aria-current={view === "school" ? "page" : undefined}
+            onClick={() => go("school")}
+          >
+            <Icon name="user" />
+            {t("Trường học")}
           </button>
         )}
       </nav>
 
       <div className="sb-section">
-        <span>Recent</span>
+        <span>{t("Recent")}</span>
       </div>
       <div className={`doc-list${conversations.length === 0 ? " doc-list--empty" : ""}`}>
         {conversations.length === 0 ? (
-          <p className="sb-hint">Your conversations will appear here.</p>
+          <p className="sb-hint">{t("Your conversations will appear here.")}</p>
         ) : (
           conversations.map((c) => (
             <div key={c.id} className="row">
@@ -197,8 +224,8 @@ export default function Sidebar({
               <button
                 type="button"
                 className="row-del"
-                aria-label={`Delete conversation: ${c.title}`}
-                title="Delete"
+                aria-label={t("Delete conversation: {title}", { title: c.title })}
+                title={t("Delete")}
                 onClick={() => onDeleteConversation(c)}
               >
                 <Icon name="trash" size={15} />
@@ -211,7 +238,7 @@ export default function Sidebar({
       {library.length > 0 && (
         <>
           <div className="sb-section">
-            <span>Textbooks</span>
+            <span>{t("Textbooks")}</span>
           </div>
           <div className="doc-list">
             {uploads.length === 0 && (
@@ -224,7 +251,7 @@ export default function Sidebar({
               >
                 <Icon name="folder" size={16} />
                 <span className="doc-body">
-                  <span className="doc-name">All textbooks</span>
+                  <span className="doc-name">{t("All textbooks")}</span>
                 </span>
               </button>
             )}
@@ -250,12 +277,12 @@ export default function Sidebar({
       )}
 
       <div className="sb-section">
-        <span>Documents</span>
+        <span>{t("Documents")}</span>
         <button
           type="button"
           className="icon-btn"
-          aria-label="Upload documents"
-          title="Upload documents"
+          aria-label={t("Upload documents")}
+          title={t("Upload documents")}
           onClick={() => fileInput.current?.click()}
         >
           <Icon name="plus" size={16} />
@@ -265,7 +292,7 @@ export default function Sidebar({
       <div className="doc-list">
         {uploads.length === 0 ? (
           <button type="button" className="sb-empty" onClick={() => fileInput.current?.click()}>
-            Upload PDF, DOCX, PPTX or Markdown files to ask questions and generate quizzes from their content.
+            {t("Upload PDF, DOCX, PPTX or Markdown files to ask questions and generate quizzes from their content.")}
           </button>
         ) : (
           <>
@@ -277,7 +304,7 @@ export default function Sidebar({
             >
               <Icon name="folder" size={16} />
               <span className="doc-body">
-                <span className="doc-name">All documents</span>
+                <span className="doc-name">{t("All documents")}</span>
               </span>
             </button>
             {uploads.map((u) => {
@@ -298,11 +325,11 @@ export default function Sidebar({
                       <span className="doc-name">{u.name}</span>
                       {!ready && (
                         <span className={`doc-meta${u.status === "failed" ? " doc-meta--err" : ""}`}>
-                          {u.status === "failed" && u.error ? u.error : STATUS_TEXT[u.status] || u.status}
+                          {u.status === "failed" && u.error ? u.error : t(STATUS_TEXT[u.status] || u.status)}
                         </span>
                       )}
                       {ready && u.shared && (
-                        <span className="doc-meta">Shared by {u.ownerName || "family"}</span>
+                        <span className="doc-meta">{t("Shared by")} {u.ownerName || "family"}</span>
                       )}
                     </span>
                   </button>
@@ -310,8 +337,8 @@ export default function Sidebar({
                     <button
                       type="button"
                       className="row-del"
-                      aria-label={`Delete document: ${u.name}`}
-                      title="Delete"
+                      aria-label={t("Delete document: {name}", { name: u.name })}
+                      title={t("Delete")}
                       onClick={() => onDeleteDocument(u)}
                     >
                       <Icon name="trash" size={15} />
@@ -323,7 +350,7 @@ export default function Sidebar({
           </>
         )}
         <button type="button" className="sb-link" onClick={() => folderInput.current?.click()}>
-          Upload a whole folder
+          {t("Upload a whole folder")}
         </button>
         <input
           ref={fileInput}
@@ -341,10 +368,10 @@ export default function Sidebar({
           <div className="menu" role="menu">
             {profile?.email && <div className="menu-email">{profile.email}</div>}
             <button type="button" role="menuitem" className="menu-item" onClick={() => go("profile")}>
-              <Icon name="user" /> Profile
+              <Icon name="user" /> {t("Profile")}
             </button>
             <button type="button" role="menuitem" className="menu-item" onClick={() => go("settings")}>
-              <Icon name="sliders" /> Settings
+              <Icon name="sliders" /> {t("Settings")}
             </button>
             <button
               type="button"
@@ -355,7 +382,7 @@ export default function Sidebar({
                 onLogout();
               }}
             >
-              <Icon name="logout" /> Log out
+              <Icon name="logout" /> {t("Log out")}
             </button>
           </div>
         )}
@@ -373,6 +400,7 @@ export default function Sidebar({
           </span>
           <Icon name="updown" size={16} />
         </button>
+        <LanguageSwitch className="sb-lang" />
       </div>
     </aside>
   );

@@ -1,4 +1,8 @@
 import axios from "axios";
+import { getLanguage, translate } from "../i18n/language";
+
+// Messages for the grown-up screens, in the chosen interface language.
+const tr = (text, vars) => translate(getLanguage(), text, vars);
 
 // Where the backend lives. VITE_API_BASE_URL is baked in at build time; when it is missing (e.g. a production
 // build without frontend/.env.local), default to the page's host on port 8000 — the backend port published by
@@ -40,9 +44,10 @@ const htmlInsteadOfJson = (response) => {
 api.interceptors.response.use(
   (response) => {
     if (!htmlInsteadOfJson(response)) return response;
-    const detail =
-      `The API at ${response.config?.baseURL || "(not set)"} returned a web page instead of JSON. ` +
-      "Check VITE_API_BASE_URL and that the backend is running.";
+    const detail = tr(
+      "The API at {url} returned a web page instead of JSON. Check VITE_API_BASE_URL and that the backend is running.",
+      { url: response.config?.baseURL || tr("(not set)") },
+    );
     console.error(detail, response.config?.url);
     const error = new Error(detail);
     error.config = response.config;
@@ -70,12 +75,20 @@ export const formatDetail = (detail) => {
 
 export const getErrorMessage = (err, fallback) => {
   if (err && !err.response && err.request) {
-    return (
-      `Cannot reach the server at ${api.defaults.baseURL || "(VITE_API_BASE_URL is not set)"}. ` +
-      "Please check that the backend is running."
-    );
+    return tr("Cannot reach the server at {url}. Please check that the backend is running.", {
+      url: api.defaults.baseURL || tr("(VITE_API_BASE_URL is not set)"),
+    });
   }
   return formatDetail(err?.response?.data?.detail) || fallback;
+};
+
+// For the kids screens: a child cannot use "Input should be ..." or "Cannot reach the server at ...". The server's
+// message is shown only when it is written for them (in Vietnamese, e.g. the daily time limit); otherwise `fallback`.
+const VIETNAMESE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+export const kidErrorMessage = (err, fallback) => {
+  if (err && !err.response && err.request) return "Chưa kết nối được. Em nhờ bố mẹ kiểm tra mạng nhé! 📶";
+  const detail = formatDetail(err?.response?.data?.detail);
+  return detail && VIETNAMESE.test(detail) ? detail : fallback;
 };
 
 export const registerUser = (data) =>
@@ -149,6 +162,9 @@ export const uploadLibraryBook = (file, { grade, subject, series }) => {
 
 export const getDocumentStatus = (documentId) =>
   api.get(`/documents/${documentId}/status`);
+
+export const downloadDocument = (documentId) =>
+  api.get(`/documents/${encodeURIComponent(documentId)}/file`, { responseType: "blob" });
 
 // Knowledge-graph mindmap for one document: { enabled, nodes, edges, ... } (backend: GET /documents/{id}/mindmap).
 export const getDocumentMindmap = (documentId) =>
@@ -259,7 +275,7 @@ export const askQuestionStream = async (
 
   if (response.status === 401) notifyUnauthorized();
   if (!response.ok || !response.body) {
-    let detail = "An error occurred while connecting to the AI assistant.";
+    let detail = tr("An error occurred while connecting to the AI assistant.");
     try {
       detail = formatDetail((await response.json()).detail) || detail;
     } catch {
@@ -301,10 +317,12 @@ export const reviewCard = (id, given) => api.post(`/kids/cards/${id}/review`, { 
 export const listDrillDecks = () => api.get("/kids/drill/decks");
 export const startDrill = (code) => api.post(`/kids/drill/${code}/start`);
 export const finishDrill = (code, answers) => api.post(`/kids/drill/${code}/finish`, { answers });
-// Tiếng Việt practice; bank is "spelling" (chính tả) or "words" (luyện từ và câu).
+// Tiếng Việt practice; bank is "english" (nghe tiếng Anh), "math" (toán lớp 1), "phonics" (học vần, lớp 1), "spelling" (chính tả) or "words" (luyện từ và câu).
 export const listTvTopics = (bank) => api.get(`/kids/${bank}/topics`);
 export const startTvPractice = (bank, topic) => api.post(`/kids/${bank}/start`, { topic: topic || null });
 export const finishTvPractice = (bank, answers) => api.post(`/kids/${bank}/finish`, { answers });
+// Tiếng Anh, Học từ: the words of each topic the learner is taught, as picture cards (Luyện nghe: bank "english").
+export const listEnglishWords = () => api.get("/kids/english/words");
 export const listReadingPassages = () => api.get("/kids/reading/passages");
 export const startReading = (passage) => api.post("/kids/reading/start", { passage: passage || null });
 export const listWritingPrompts = () => api.get("/kids/writing/prompts");
@@ -333,3 +351,59 @@ const DEVICE_KEY = "family_device";
 export const getFamilyDevice = () => localStorage.getItem(DEVICE_KEY);
 export const setFamilyDevice = (token) =>
   token ? localStorage.setItem(DEVICE_KEY, token) : localStorage.removeItem(DEVICE_KEY);
+
+// Primary school (app/school): admin manages teachers, classes and pupils; teachers make practice tests; pupils
+// sign in with the class code + PIN and take them.
+export const schoolAdmin = {
+  listTeachers: () => api.get("/admin/school/teachers"),
+  createTeacher: (data) => api.post("/admin/school/teachers", data),
+  resetTeacherPassword: (id, password) => api.post(`/admin/school/teachers/${id}/password`, { password }),
+  deleteTeacher: (id) => api.delete(`/admin/school/teachers/${id}`),
+  listClasses: () => api.get("/admin/school/classes"),
+  getClass: (id) => api.get(`/admin/school/classes/${id}`),
+  createClass: (data) => api.post("/admin/school/classes", data),
+  updateClass: (id, data) => api.patch(`/admin/school/classes/${id}`, data),
+  newClassCode: (id) => api.post(`/admin/school/classes/${id}/code`),
+  deleteClass: (id) => api.delete(`/admin/school/classes/${id}`),
+  createStudent: (classId, data) => api.post(`/admin/school/classes/${classId}/students`, data),
+  updateStudent: (id, data) => api.patch(`/admin/school/students/${id}`, data),
+  deleteStudent: (id) => api.delete(`/admin/school/students/${id}`),
+  searchStudents: (params) => api.get("/admin/school/students", { params }),
+  rankings: (params) => api.get("/admin/school/rankings", { params }),
+};
+
+export const teacherApi = {
+  myClass: () => api.get("/teacher/class"),
+  curriculum: (subject, term) => api.get("/teacher/curriculum", { params: { subject, term } }),
+  listExams: () => api.get("/teacher/exams"),
+  createExam: (data) => api.post("/teacher/exams", data),
+  getExam: (id) => api.get(`/teacher/exams/${id}`),
+  deleteExam: (id) => api.delete(`/teacher/exams/${id}`),
+  generateBlueprint: (id) => api.post(`/teacher/exams/${id}/blueprint/generate`),
+  rejectBlueprint: (id, note) => api.post(`/teacher/exams/${id}/blueprint/reject`, { note }),
+  saveBlueprint: (id, rows) => api.put(`/teacher/exams/${id}/blueprint`, { rows }),
+  approveBlueprint: (id) => api.post(`/teacher/exams/${id}/blueprint/approve`),
+  generatePaper: (id) => api.post(`/teacher/exams/${id}/paper/generate`),
+  savePaper: (id, items) => api.put(`/teacher/exams/${id}/paper`, { items }),
+  publish: (id) => api.post(`/teacher/exams/${id}/publish`),
+  close: (id) => api.post(`/teacher/exams/${id}/close`),
+  reopen: (id) => api.post(`/teacher/exams/${id}/reopen`),
+  exportDocx: (id, answers = true) =>
+    api.get(`/teacher/exams/${id}/export`, { params: { answers }, responseType: "blob" }),
+  examStats: (id) => api.get(`/teacher/exams/${id}/stats`),
+  classStats: (semester) => api.get("/teacher/stats/students", { params: semester ? { semester } : {} }),
+  classMastery: () => api.get("/teacher/stats/mastery"),
+};
+
+export const classProfiles = (classCode) => api.post("/school/class-login/profiles", { class_code: classCode });
+export const classLogin = (classCode, studentId, pin) =>
+  api.post("/school/class-login", { class_code: classCode, student_id: studentId, pin });
+export const listClassExams = () => api.get("/school/exams");
+export const getClassExam = (id) => api.get(`/school/exams/${id}`);
+export const submitClassExam = (id, answers, startedAt) =>
+  api.post(`/school/exams/${id}/submit`, { answers, started_at: startedAt });
+
+// A school device remembers the class code so pupils only pick their name and type their PIN.
+const CLASS_KEY = "school_class_code";
+export const getClassCode = () => localStorage.getItem(CLASS_KEY);
+export const setClassCode = (code) => (code ? localStorage.setItem(CLASS_KEY, code) : localStorage.removeItem(CLASS_KEY));

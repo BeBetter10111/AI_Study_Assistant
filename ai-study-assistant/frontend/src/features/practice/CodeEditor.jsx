@@ -1,9 +1,11 @@
 import { Component, Suspense, lazy } from "react";
 
+import { useT } from "../../i18n/useT";
 const MonacoEditor = lazy(() => import("./MonacoEditor"));
 
 // Plain textarea used while Monaco loads, or if it fails to load (very old browser, blocked worker...).
 function PlainEditor({ value, onChange, onSubmit, readOnly, height }) {
+  const t = useT();
   const onKeyDown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -25,7 +27,7 @@ function PlainEditor({ value, onChange, onSubmit, readOnly, height }) {
       readOnly={readOnly}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={onKeyDown}
-      aria-label="Python code editor"
+      aria-label={t("Python code editor")}
     />
   );
 }

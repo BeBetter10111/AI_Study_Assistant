@@ -1,4 +1,6 @@
 """Pure-logic tests — no DB/API needed, run extremely fast in CI."""
+import random
+
 import pytest
 
 from app.rl import agent
@@ -46,23 +48,29 @@ def memory_store(monkeypatch):
 
 
 async def test_difficulty_promotes_after_consecutive_correct_answers(memory_store):
-    difficulty = "easy"
-    for _ in range(5):
-        difficulty = await agent.update_state(
-            "test-user-promote", {"is_correct": True, "response_time_s": 1.0, "hints_used": 0}, db=None
-        )
-    assert difficulty == "hard"
-    assert len(memory_store["test-user-promote"]["reward_history"]) == 5
+    # Thompson sampling is random: over many seeded learners, steady fast right answers end on "hard".
+    finals = []
+    for seed in range(40):
+        rng = random.Random(seed)
+        for _ in range(20):
+            difficulty = await agent.update_state(
+                f"promote-{seed}", {"is_correct": True, "response_time_s": 1.0, "hints_used": 0}, db=None, rng=rng
+            )
+        finals.append(difficulty)
+    assert finals.count("hard") >= 32
+    assert finals.count("easy") <= 1
+    assert len(memory_store["promote-0"]["reward_history"]) == 20
 
 
 async def test_difficulty_demotes_after_consecutive_wrong_answers(memory_store):
-    memory_store["test-user-demote"] = {"difficulty_index": 1, "reward_history": []}  # start at medium
-    difficulty = "medium"
-    for _ in range(5):
-        difficulty = await agent.update_state(
-            "test-user-demote", {"is_correct": False, "response_time_s": 40.0, "hints_used": 3}, db=None
-        )
-    assert difficulty == "easy"
+    for seed in range(20):
+        memory_store[f"demote-{seed}"] = {"difficulty_index": 1, "reward_history": []}  # start at medium
+        rng = random.Random(seed)
+        for _ in range(5):
+            difficulty = await agent.update_state(
+                f"demote-{seed}", {"is_correct": False, "response_time_s": 40.0, "hints_used": 3}, db=None, rng=rng
+            )
+        assert difficulty == "easy"
 
 
 async def test_current_difficulty_reads_state_without_changing_it(memory_store):

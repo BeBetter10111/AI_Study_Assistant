@@ -1,5 +1,6 @@
 """Step 4 of child mode: kid-friendly quiz reward/RL policy and the homework coach (hints instead of answers)."""
 import json
+import random
 from fractions import Fraction
 from types import SimpleNamespace as Msg
 
@@ -44,6 +45,7 @@ def test_kid_reward_ignores_speed_and_counts_hints():
     assert compute_kid_reward(False, 0) == 0.0
 
 
+# The threshold rule, kept for callers that still use it (update_state now uses app/rl/bandit.py).
 @pytest.mark.parametrize("history, answers_at_level, start, expected", [
     ([1.0], 1, 0, 0),                 # one lucky answer is not enough
     ([1.0, 1.0], 2, 0, 0),
@@ -73,17 +75,26 @@ def memory_store(monkeypatch):
 
 
 async def test_slow_correct_kid_still_moves_up(memory_store):
+    # Speed is ignored for school learners: slow right answers still raise the level, one step at a time.
     slow_correct = {"is_correct": True, "response_time_s": 120, "hints_used": 0}
-    levels = [await agent.update_state("kid", slow_correct, db=None, grade=1) for _ in range(4)]
-    assert levels == ["easy", "easy", "medium", "medium"]   # 3 answers per level, speed ignored
-    assert memory_store["kid"]["answers_at_level"] == 1
+    order = {"easy": 0, "medium": 1, "hard": 2}
+    finals = []
+    for seed in range(30):
+        rng = random.Random(seed)
+        levels = ["easy"] + [await agent.update_state(f"kid-{seed}", slow_correct, db=None, grade=1, rng=rng)
+                             for _ in range(10)]
+        assert all(abs(order[a] - order[b]) <= 1 for a, b in zip(levels, levels[1:]))   # never easy -> hard
+        finals.append(levels[-1])
+    assert finals.count("easy") <= 3
 
 
-async def test_adult_policy_unchanged(memory_store):
+async def test_adult_reward_counts_speed(memory_store):
     slow_correct = {"is_correct": True, "response_time_s": 120, "hints_used": 0}
-    assert await agent.update_state("adult", slow_correct, db=None) == "easy"   # 0.6 < 0.7: speed matters
     fast_correct = {"is_correct": True, "response_time_s": 1, "hints_used": 0}
-    assert await agent.update_state("adult", fast_correct, db=None) == "medium"  # one answer is enough
+    for _ in range(3):
+        await agent.update_state("adult-slow", slow_correct, db=None, rng=random.Random(0))
+        await agent.update_state("adult-fast", fast_correct, db=None, rng=random.Random(0))
+    assert memory_store["adult-fast"]["ability"][0] > memory_store["adult-slow"]["ability"][0]
 
 
 async def test_kid_negative_time_rejected(memory_store):
@@ -99,6 +110,8 @@ async def test_kid_negative_time_rejected(memory_store):
     ("tìm x biết x + 3 = 7", "math"),
     ("Viết đoạn văn tả con mèo", "writing"),
     ("giải giúp con bài này", "exercise"),
+    ("Số 27 gồm mấy chục và mấy đơn vị?", "math"),
+    ("63 có bao nhiêu chục?", "math"),
     ("Trái Đất có bao nhiêu châu lục?", None),      # a fact question, answered from the textbook
     ("Phép cộng là gì?", None),
     ("Năm 1945 có sự kiện gì?", None),

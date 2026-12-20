@@ -3,7 +3,7 @@
 Where cards come from:
 * **mistakes** — every sum answered wrongly on a worksheet becomes a card (app/api/endpoints/kids_practice.py), so the
   facts a learner actually gets wrong come back until they stick;
-* **decks** — built-in sets the learner adds: bảng cộng / trừ trong phạm vi 10, cộng / trừ qua 10, bảng nhân, bảng
+* **decks** — built-in sets the learner adds: bảng cộng / trừ trong phạm vi 10, cộng / trừ không nhớ trong phạm vi 100, cộng / trừ qua 10, bảng nhân, bảng
   chia. New deck cards are spread over the following days (``NEW_PER_DAY``) so a 45-card deck does not land at once.
 
 Schedule (Leitner, 5 boxes): a right answer moves the card one box up and it comes back after ``INTERVAL_DAYS`` of
@@ -56,12 +56,29 @@ class Deck:
         return [ws.format_sum(op, a, b) for op, a, b in self.sums]
 
 
+# Lớp 1 sums within 100 without carrying / borrowing (Toán 1, học kì 2): tens with tens (30 + 20), a two-digit
+# number with a one-digit one (34 + 5, 38 − 6) and two two-digit numbers (23 + 45, 68 − 25). Chosen by hand so the
+# answers are varied; tests/test_flashcards.py checks none of them carries or borrows.
+_ADD_100 = ((10, 20), (20, 30), (30, 40), (40, 50), (10, 60), (20, 70), (30, 30), (50, 20), (60, 30), (40, 40),
+            (12, 5), (23, 4), (31, 6), (44, 3), (52, 7), (65, 2), (71, 8), (83, 5), (96, 3), (47, 2), (34, 5),
+            (60, 8), (15, 3), (26, 1), (58, 1),
+            (23, 45), (31, 26), (52, 34), (40, 37), (16, 72), (61, 18), (25, 33), (44, 15), (70, 29), (12, 86),
+            (35, 42), (50, 36), (27, 51), (64, 24), (13, 13))
+_SUB_100 = ((50, 20), (90, 40), (70, 30), (80, 50), (60, 10), (40, 20), (30, 10), (90, 60), (60, 40), (50, 30),
+            (38, 6), (47, 3), (59, 5), (26, 4), (65, 2), (77, 7), (89, 8), (94, 1), (16, 5), (48, 6), (33, 2),
+            (85, 4), (69, 9), (57, 3), (28, 7),
+            (68, 25), (57, 34), (99, 46), (86, 50), (75, 43), (48, 17), (39, 28), (97, 63), (64, 31), (88, 44),
+            (76, 25), (49, 36), (58, 18), (95, 75), (87, 42))
+
+
 def _build_decks() -> Dict[str, Deck]:
     decks = [
         Deck("add_10", "Cộng trong phạm vi 10", 1,
              tuple(("add", a, b) for a in range(1, 10) for b in range(1, a + 1) if a + b <= 10)),
         Deck("sub_10", "Trừ trong phạm vi 10", 1,
              tuple(("sub", a, b) for a in range(2, 11) for b in range(1, a))),
+        Deck("add_100", "Cộng trong phạm vi 100 (không nhớ)", 1, tuple(("add", a, b) for a, b in _ADD_100)),
+        Deck("sub_100", "Trừ trong phạm vi 100 (không nhớ)", 1, tuple(("sub", a, b) for a, b in _SUB_100)),
         Deck("add_carry_20", "Cộng qua 10 (trong phạm vi 20)", 2,
              tuple(("add", a, b) for a in range(2, 10) for b in range(2, a + 1) if a + b > 10)),
         Deck("sub_borrow_20", "Trừ qua 10 (trong phạm vi 20)", 2,

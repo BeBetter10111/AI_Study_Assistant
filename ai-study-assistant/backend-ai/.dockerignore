@@ -8,6 +8,8 @@
 .coverage
 .env
 venv
+.venv
+.ruff_cache
 env
 .DS_Store
 tests

@@ -6,6 +6,8 @@ import uuid
 
 import pytest
 
+from app.core.quiz_tokens import issue_quiz_id
+
 
 @pytest.fixture(autouse=True)
 def _limits_off(no_rate_limit):
@@ -127,10 +129,13 @@ async def test_quiz_submit_with_auth_updates_difficulty(app_client):
         json={"username": "quizuser", "email": "quiz@example.com", "password": "hunter22"},
     )
     token = register_response.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    profile = await app_client.get("/api/auth/me", headers=headers)
+    quiz_id = issue_quiz_id(profile.json()["id"], num_questions=1)
 
     response = await app_client.post(
-        f"/api/quiz/{uuid.uuid4()}/submit",
-        headers={"Authorization": f"Bearer {token}"},
+        f"/api/quiz/{quiz_id}/submit",
+        headers=headers,
         json={"is_correct": True, "response_time_s": 5, "hints_used": 0},
     )
     assert response.status_code == 200

@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     Column,
@@ -53,6 +54,11 @@ class User(Base):
     avatar          = Column(String(16), nullable=True)
     daily_limit_min = Column(SmallInteger, nullable=True)       # NULL / 0 = no daily limit
     kid_stars       = Column(Integer, nullable=False, default=0)  # exercises solved correctly in the kids screen
+    # A pupil account an admin created in a primary-school class (app/school). NULL = not a class pupil.
+    school_class_id = Column(UUID(as_uuid=True),
+                             ForeignKey("school_classes.id", ondelete="SET NULL", use_alter=True,
+                                        name="users_school_class_id_fkey"),
+                             nullable=True, index=True)
 
     documents = relationship("Document", back_populates="owner")
     quiz_attempts = relationship("QuizAttempt", back_populates="user")
@@ -95,8 +101,10 @@ class UserRLState(Base):
     difficulty_index = Column(Integer, default=0, nullable=False)
     # Reward history (list of floats) stored as JSON text
     reward_history_json = Column(Text, default="[]", nullable=False)
-    # Answers given since the level last changed (school learners move on a window: app.rl.agent.next_index_kid)
+    # Answers given since the level last changed
     answers_at_level = Column(Integer, default=0, server_default="0", nullable=False)
+    # Thompson-sampling belief about the learner's ability, JSON [mean, variance] (app/rl/bandit.py); NULL = prior
+    ability_json = Column(Text, nullable=True)
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
@@ -124,9 +132,22 @@ class Document(Base):
     grade_level = Column(SmallInteger, nullable=True)
     subject = Column(String(32), nullable=True)
     textbook_series = Column(String(32), nullable=True)
+    index_revision = Column(Integer, nullable=False, default=0, server_default="0")
 
     owner = relationship("User", back_populates="documents")
     quiz_attempts = relationship("QuizAttempt", back_populates="document")
+
+
+class DocumentIndexOutbox(Base):
+    __tablename__ = "document_index_outbox"
+
+    job_id = Column(UUID(as_uuid=True), primary_key=True)
+    document_id = Column(UUID(as_uuid=True), nullable=False, index=True)
+    command = Column(JSON, nullable=False)
+    state = Column(String(16), nullable=False)
+    position = Column(Integer, nullable=False, default=0, server_default="0")
+    due_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    remove_original = Column(Boolean, nullable=False, default=False, server_default="false")
 
 
 class QuizAttempt(Base):
@@ -267,6 +288,7 @@ class HintRequest(Base):
     problem_id = Column(UUID(as_uuid=True), ForeignKey("problems.id", ondelete="CASCADE"), nullable=False)
     level = Column(Integer, nullable=False)
     content = Column(Text, nullable=False)
+    index_sources = Column(JSON)
     source = Column(String(16), nullable=False, default="template")  # llm | template
     created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
 
@@ -337,6 +359,7 @@ class KGNode(Base):
         Index("idx_kg_nodes_owner_doc", "owner_id", "document_id"),
         Index("idx_kg_nodes_norm", "owner_id", "norm_name"),
     )
+    index_revision = Column(Integer, nullable=False, default=0, server_default="0")
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
@@ -354,6 +377,7 @@ class KGEdge(Base):
         Index("idx_kg_edges_source", "source_id"),
         Index("idx_kg_edges_target", "target_id"),
     )
+    index_revision = Column(Integer, nullable=False, default=0, server_default="0")
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     owner_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
@@ -490,6 +514,19 @@ class SkillAttempt(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
+class EloRating(Base):
+    """One Elo rating (app/kids/elo.py): a learner's ability in one topic (kind "u", key "<user id>:<skill>") or one
+    question's difficulty learnt from every learner's answers (kind "i", key = the question's stable id)."""
+
+    __tablename__ = "elo_ratings"
+
+    kind       = Column(String(1), primary_key=True)
+    key        = Column(String(96), primary_key=True)
+    rating     = Column(Float, nullable=False, default=0.0)
+    n          = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+
 class Flashcard(Base):
     """A learner's review card with its Leitner state (app/kids/flashcards.py). One row per learner and front, so a
     sum met again as a mistake resets the existing card instead of duplicating it."""
@@ -527,3 +564,62 @@ class DrillRun(Base):
     correct    = Column(Integer, nullable=False)
     answered   = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class SchoolClass(Base):
+    """A primary-school class (app/school): one teacher (unique), at most ``school_class_max_students`` pupils."""
+
+    __tablename__ = "school_classes"
+
+    id          = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name        = Column(String(60), nullable=False)
+    grade       = Column(SmallInteger, nullable=False)
+    school_year = Column(String(16), nullable=False, default="")
+    join_code   = Column(String(8), nullable=False, unique=True)
+    teacher_id  = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, unique=True)
+    created_at  = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class ClassExam(Base):
+    """A practice test of a class: blueprint (matrix + specification) first, then the paper (app/school)."""
+
+    __tablename__ = "class_exams"
+    __table_args__ = (Index("idx_class_exams_class", "class_id", "created_at"),)
+
+    id                = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    class_id          = Column(UUID(as_uuid=True), ForeignKey("school_classes.id", ondelete="CASCADE"), nullable=False)
+    teacher_id        = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    title             = Column(String(200), nullable=False, default="")
+    subject           = Column(String(16), nullable=False)
+    term              = Column(String(16), nullable=False)
+    origin            = Column(String(8), nullable=False, default="ai")      # ai | manual
+    # draft | blueprint_pending | blueprint_ready | blueprint_approved | generating | paper_ready | published
+    # | closed | failed
+    status            = Column(String(24), nullable=False, default="draft")
+    settings_json     = Column(Text, nullable=False, default="{}")
+    blueprint_json    = Column(Text, nullable=True)
+    blueprint_tries   = Column(SmallInteger, nullable=False, default=0)
+    reject_notes_json = Column(Text, nullable=False, default="[]")
+    paper_json        = Column(Text, nullable=True)
+    check_json        = Column(Text, nullable=True)
+    job_error         = Column(Text, nullable=True)
+    duration_min      = Column(SmallInteger, nullable=True)
+    due_at            = Column(DateTime(timezone=True), nullable=True)
+    created_at        = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    published_at      = Column(DateTime(timezone=True), nullable=True)
+
+
+class ClassExamAttempt(Base):
+    """One submitted attempt of a pupil at a class practice test, graded on the server (score 0..10)."""
+
+    __tablename__ = "class_exam_attempts"
+    __table_args__ = (Index("idx_class_exam_attempts_exam", "exam_id", "student_id"),)
+
+    id            = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exam_id       = Column(UUID(as_uuid=True), ForeignKey("class_exams.id", ondelete="CASCADE"), nullable=False)
+    student_id    = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    answers_json  = Column(Text, nullable=False, default="{}")
+    score         = Column(Float, nullable=False, default=0.0)
+    per_item_json = Column(Text, nullable=False, default="[]")
+    started_at    = Column(DateTime(timezone=True), nullable=True)
+    submitted_at  = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

@@ -1,0 +1,99 @@
+{
+  "grade": 4,
+  "passages": [
+    {
+      "id": "rd_cau_be_ve",
+      "title": "Cậu bé thích vẽ",
+      "text": "Tí rất thích vẽ nhưng nhà nghèo, không có giấy bút. Cậu nhặt những mẩu than trong bếp, vẽ lên nền gạch ngoài sân. Hôm thì cậu vẽ con trâu đang gặm cỏ, hôm thì vẽ đàn vịt bơi trên ao. Mỗi lần mưa xuống, tranh bị trôi sạch, Tí lại kiên nhẫn vẽ lại từ đầu. Một hôm, thầy giáo đi ngang qua, dừng lại ngắm rất lâu bức tranh con trâu. Thầy mỉm cười, tặng Tí một hộp bút màu và hẹn cậu đến học vẽ vào mỗi chiều chủ nhật. Nhiều năm sau, Tí trở thành một hoạ sĩ. Trong phòng tranh của anh, bức tranh được treo ở nơi trang trọng nhất là con trâu vẽ bằng than.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Vì sao Tí vẽ bằng than lên nền gạch?",
+          "options": [
+            "vì nhà nghèo, không có giấy bút",
+            "vì than vẽ đẹp hơn bút màu",
+            "vì thầy giáo bảo Tí làm thế"
+          ],
+          "evidence": "Tí rất thích vẽ nhưng nhà nghèo, không có giấy bút."
+        },
+        {
+          "kind": "word",
+          "ask": "Từ “kiên nhẫn” trong bài có nghĩa là gì?",
+          "options": [
+            "bền bỉ làm tiếp, không nản lòng",
+            "nhanh nhẹn, khéo léo",
+            "buồn bã, chán nản"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "infer",
+          "ask": "Vì sao bức tranh con trâu vẽ bằng than được treo ở nơi trang trọng nhất?",
+          "options": [
+            "vì nó nhắc anh nhớ những ngày đầu say mê vẽ và người thầy đã giúp mình",
+            "vì đó là bức tranh to nhất",
+            "vì tranh vẽ bằng than bán được nhiều tiền nhất"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "main",
+          "ask": "Câu chuyện muốn nói điều gì?",
+          "options": [
+            "say mê và kiên trì sẽ giúp ta thành công",
+            "vẽ bằng than đẹp hơn vẽ bằng màu",
+            "trẻ em không nên vẽ lên sân"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ong_mat",
+      "title": "Những chú ong mật",
+      "text": "Ong mật sống thành đàn trong tổ. Mỗi đàn có một ong chúa, một ít ong đực và rất nhiều ong thợ. Ong thợ làm hầu hết mọi việc: bay đi hút mật hoa, xây tổ, chăm sóc ong non và canh giữ tổ. Khi tìm được một vườn hoa nhiều mật, ong thợ bay về tổ và “nhảy múa” theo những vòng đặc biệt để báo cho cả đàn biết đường bay tới. Nhờ ong bay từ hoa này sang hoa khác, phấn hoa được đưa đi khắp nơi, giúp cây kết quả. Vì vậy, ong mật không chỉ cho ta mật ngọt mà còn giúp cho mùa màng bội thu.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Trong một đàn ong, loại ong nào nhiều nhất?",
+          "options": [
+            "ong thợ",
+            "ong chúa",
+            "ong đực"
+          ],
+          "evidence": "Mỗi đàn có một ong chúa, một ít ong đực và rất nhiều ong thợ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ong thợ “nhảy múa” để làm gì?",
+          "options": [
+            "để báo cho cả đàn biết đường tới vườn hoa",
+            "để vui chơi",
+            "để đuổi kẻ thù"
+          ],
+          "evidence": "ong thợ bay về tổ và “nhảy múa” theo những vòng đặc biệt để báo cho cả đàn biết đường bay tới."
+        },
+        {
+          "kind": "word",
+          "ask": "“Bội thu” nghĩa là gì?",
+          "options": [
+            "thu hoạch được nhiều hơn hẳn",
+            "bị mất mùa",
+            "gieo trồng muộn"
+          ],
+          "evidence": null
+        },
+        {
+          "kind": "main",
+          "ask": "Đoạn cuối của bài nói về điều gì?",
+          "options": [
+            "ong mật giúp cây kết quả, có ích cho mùa màng",
+            "ong mật rất nguy hiểm",
+            "cách ong chúa đẻ trứng"
+          ],
+          "evidence": null
+        }
+      ]
+    }
+  ]
+}

@@ -30,3 +30,4 @@ data/
 eval_results/
 
 backend-ai/models/
+.env.index

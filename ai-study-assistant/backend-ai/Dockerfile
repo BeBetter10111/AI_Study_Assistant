@@ -65,7 +65,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG APP_UID=10001
 RUN groupadd --gid ${APP_UID} app \
     && useradd --uid ${APP_UID} --gid app --create-home --home-dir /home/app --shell /usr/sbin/nologin app \
-    && mkdir -p /app /home/app/models /home/app/.cache/huggingface \
+    && mkdir -p /app /home/app/models /home/app/.cache/huggingface /home/app/eval_results \
     && chown -R app:app /app /home/app
 
 WORKDIR /app
@@ -82,5 +82,11 @@ COPY --chown=app:app . .
 USER app
 
 EXPOSE 8000
+
+FROM runtime AS document-index
+
+CMD ["uvicorn", "app.document_index.api:app", "--host", "0.0.0.0", "--port", "8010", "--limit-concurrency", "16"]
+
+FROM runtime AS backend
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

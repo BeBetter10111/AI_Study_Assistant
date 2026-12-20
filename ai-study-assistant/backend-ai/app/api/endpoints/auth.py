@@ -181,6 +181,8 @@ class UserProfile(BaseModel):
     avatar: Optional[str] = None
     kid_stars: int = 0
     daily_limit_min: Optional[int] = None
+    # Pupil of a primary-school class (app/school): signs in with the class code; sees the class tests.
+    school_class_id: Optional[uuid.UUID] = None
 
     model_config = {"from_attributes": True}
 
@@ -228,6 +230,9 @@ async def update_me(
     if current_user.parent_id is not None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail="A parent manages this profile (Family page of the parent account).")
+    if current_user.school_class_id is not None:
+        # A class pupil's account (name, grade) is managed by the school admin (app/api/endpoints/school_admin.py).
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The school manages this profile.")
     sent = payload.model_fields_set
     changes: dict = {}
 

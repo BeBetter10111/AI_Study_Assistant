@@ -29,7 +29,7 @@ from app.api.dependencies import get_current_user, get_db
 from app.api.endpoints.auth import _check_series, _create_access_token, pwd_context
 from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.kids import family, flashcards, skill_report
+from app.kids import elo, family, flashcards, skill_report
 from app.models.models import (
     ChatMessage,
     Conversation,
@@ -180,6 +180,12 @@ class MistakeOut(BaseModel):
     tip: Optional[str] = None
 
 
+class MasteryOut(BaseModel):
+    percent: int                      # predicted share of the topic's questions the child gets right now
+    answers: int                      # answers it was estimated from (all time, not only this week)
+    level: str                        # weak | learning | strong
+
+
 class SkillOut(BaseModel):
     skill: str
     label: str
@@ -190,6 +196,7 @@ class SkillOut(BaseModel):
     trend: str                        # up | down | steady | new
     previous_accuracy: Optional[int] = None
     top_mistake: Optional[MistakeOut] = None
+    mastery: Optional[MasteryOut] = None   # Elo (app/kids/elo.py): question-bank topics with enough answers only
 
 
 class CardsOut(BaseModel):
@@ -378,6 +385,7 @@ async def _skills_report(db: AsyncSession, child_id: uuid.UUID, start: date, day
         .group_by(SkillAttempt.skill, SkillAttempt.is_correct, SkillAttempt.error_code, in_window)
     )).all()
     report = skill_report.build((skill, bool(ok), code, bool(cur), n) for skill, ok, code, cur, n in rows)
+    mastered_by = await elo.mastery(db, child_id, [s.skill for s in report.skills])
 
     total, mastered, due_today = (await db.execute(
         select(func.count(Flashcard.id), func.count(Flashcard.id).filter(Flashcard.box >= flashcards.TOP_BOX),
@@ -394,6 +402,7 @@ async def _skills_report(db: AsyncSession, child_id: uuid.UUID, start: date, day
             skill=s.skill, label=s.label, answered=s.answered, correct=s.correct, accuracy=s.accuracy,
             status=s.status, trend=s.trend, previous_accuracy=s.previous_accuracy,
             top_mistake=MistakeOut(**s.top_mistake) if s.top_mistake else None,
+            mastery=MasteryOut(**vars(mastered_by[s.skill])) if s.skill in mastered_by else None,
         ) for s in report.skills],
         cards=CardsOut(total=total, mastered=mastered, due_today=due_today, reviewed=reviewed),
     )
@@ -482,15 +491,20 @@ async def child_login(request: Request, payload: ChildLogin, db: AsyncSession = 
     child = await family.owned_child(db, parent, payload.child_id)
     if child is None or not child.pin_hash:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Child not found.")
+    await check_pin(db, child, payload.pin)
+    return {"access_token": _create_access_token(str(child.id)), "token_type": "bearer"}
+
+
+async def check_pin(db: AsyncSession, child: User, pin: str) -> None:
+    """Check a child's PIN; too many wrong PINs in a row lock the profile for a while (423). Shared with the
+    class sign-in of school pupils (app/api/endpoints/school.py)."""
     now = datetime.now(timezone.utc)
     locked = family._aware(child.pin_locked_until)
     if locked is not None and locked > now:
         minutes = max(1, int((locked - now).total_seconds() // 60) + 1)
         raise HTTPException(status_code=status.HTTP_423_LOCKED,
                             detail=f"Nhập sai nhiều lần quá. Bé đợi {minutes} phút rồi thử lại, hoặc nhờ bố mẹ nhé.")
-    ok = bool(_PIN_RE.match(payload.pin or "")) and await run_in_threadpool(
-        pwd_context.verify, payload.pin, child.pin_hash
-    )
+    ok = bool(_PIN_RE.match(pin or "")) and await run_in_threadpool(pwd_context.verify, pin, child.pin_hash)
     if not ok:
         child.pin_failed = (child.pin_failed or 0) + 1
         left = settings.kid_pin_max_failures - child.pin_failed
@@ -504,7 +518,6 @@ async def child_login(request: Request, payload: ChildLogin, db: AsyncSession = 
     child.pin_failed = 0
     child.pin_locked_until = None
     await db.commit()
-    return {"access_token": _create_access_token(str(child.id)), "token_type": "bearer"}
 
 
 # --- Child: time on screen, back to the parent ---------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { api, formatDetail, notifyUnauthorized, parseSseFrame } from "./api";
+import { getLanguage, translate } from "../i18n/language";
 
 // ---- Member API -------------------------------------------------------------------------------------------------
 export const listProblems = (params = {}) => api.get("/practice/problems", { params });
@@ -36,7 +37,7 @@ export const requestHint = async (submissionId, level, onEvent, { signal } = {})
   });
   if (response.status === 401) notifyUnauthorized();
   if (!response.ok || !response.body) {
-    let detail = "Couldn't open the hint.";
+    let detail = translate(getLanguage(), "Couldn't open the hint.");
     try {
       detail = formatDetail((await response.json()).detail) || detail;
     } catch {

@@ -1,0 +1,1039 @@
+{
+  "grade": 1,
+  "passages": [
+    {
+      "id": "rd_meo_tam_the",
+      "title": "Chú mèo tam thể",
+      "text": "Bé Na có một chú mèo tam thể. Mèo có bộ lông mượt và đôi mắt tròn xoe. Mỗi sáng, mèo ngồi bên cửa tiễn Na đi học. Chiều về, mèo chạy ra đón Na, kêu meo meo.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Chú mèo của bé Na có bộ lông thế nào?",
+          "options": [
+            "mượt",
+            "xù",
+            "ướt"
+          ],
+          "evidence": "Mèo có bộ lông mượt và đôi mắt tròn xoe."
+        },
+        {
+          "kind": "detail",
+          "ask": "Mỗi sáng, mèo làm gì?",
+          "options": [
+            "ngồi bên cửa tiễn Na đi học",
+            "đi bắt chuột",
+            "ngủ trên ghế"
+          ],
+          "evidence": "Mỗi sáng, mèo ngồi bên cửa tiễn Na đi học."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về ai?",
+          "options": [
+            "chú mèo của bé Na",
+            "chú chó của bé Na",
+            "cô giáo của bé Na"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_vuon_rau",
+      "title": "Vườn rau của bà",
+      "text": "Bà em có một vườn rau nhỏ. Trong vườn có rau cải, rau muống và mấy luống hành. Sáng nào bà cũng tưới rau. Em thích giúp bà nhổ cỏ cho vườn rau xanh tốt.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Trong vườn của bà có những gì?",
+          "options": [
+            "rau cải, rau muống và hành",
+            "bắp cải và cà rốt",
+            "su hào và cà chua"
+          ],
+          "evidence": "Trong vườn có rau cải, rau muống và mấy luống hành."
+        },
+        {
+          "kind": "detail",
+          "ask": "Sáng nào bà cũng làm gì?",
+          "options": [
+            "tưới rau",
+            "đi chợ",
+            "nấu cơm"
+          ],
+          "evidence": "Sáng nào bà cũng tưới rau."
+        },
+        {
+          "kind": "detail",
+          "ask": "Em thích giúp bà việc gì?",
+          "options": [
+            "nhổ cỏ",
+            "tưới rau",
+            "hái quả"
+          ],
+          "evidence": "Em thích giúp bà nhổ cỏ cho vườn rau xanh tốt."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "vườn rau của bà",
+            "vườn hoa của mẹ",
+            "cánh đồng lúa"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_cho_vang",
+      "title": "Chú chó Vàng",
+      "text": "Nhà em có chú chó tên là Vàng. Vàng có bộ lông màu vàng óng. Ban đêm, Vàng nằm trước cửa canh nhà. Thấy em đi học về, Vàng vẫy đuôi mừng rỡ.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Chú chó của em tên là gì?",
+          "options": [
+            "Vàng",
+            "Mực",
+            "Đốm"
+          ],
+          "evidence": "Nhà em có chú chó tên là Vàng."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ban đêm, Vàng làm gì?",
+          "options": [
+            "nằm trước cửa canh nhà",
+            "đi chơi xa",
+            "ngủ trong bếp"
+          ],
+          "evidence": "Ban đêm, Vàng nằm trước cửa canh nhà."
+        },
+        {
+          "kind": "detail",
+          "ask": "Thấy em đi học về, Vàng làm gì?",
+          "options": [
+            "vẫy đuôi mừng rỡ",
+            "sủa thật to",
+            "chạy trốn"
+          ],
+          "evidence": "Thấy em đi học về, Vàng vẫy đuôi mừng rỡ."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về ai?",
+          "options": [
+            "chú chó Vàng",
+            "chú mèo mướp",
+            "đàn gà con"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_bua_sang",
+      "title": "Bữa sáng của em",
+      "text": "Sáng nào mẹ cũng dậy sớm nấu bữa sáng. Hôm nay mẹ nấu cháo gà thơm phức. Em đánh răng, rửa mặt rồi ngồi vào bàn. Em ăn hết bát cháo và cảm ơn mẹ.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Hôm nay mẹ nấu món gì?",
+          "options": [
+            "cháo gà",
+            "phở bò",
+            "xôi lạc"
+          ],
+          "evidence": "Hôm nay mẹ nấu cháo gà thơm phức."
+        },
+        {
+          "kind": "detail",
+          "ask": "Trước khi ngồi vào bàn, em làm gì?",
+          "options": [
+            "đánh răng, rửa mặt",
+            "đi tắm",
+            "quét nhà"
+          ],
+          "evidence": "Em đánh răng, rửa mặt rồi ngồi vào bàn."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ăn hết bát cháo, em làm gì?",
+          "options": [
+            "cảm ơn mẹ",
+            "đi ngủ",
+            "xem ti vi"
+          ],
+          "evidence": "Em ăn hết bát cháo và cảm ơn mẹ."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "bữa sáng mẹ nấu cho em",
+            "bữa tiệc sinh nhật",
+            "buổi đi chợ với mẹ"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_dan_vit",
+      "title": "Đàn vịt con",
+      "text": "Bên bờ ao có một đàn vịt con. Vịt con có cái mỏ dẹt và đôi chân màu cam. Vịt mẹ đi trước, đàn con nối đuôi theo sau. Cả đàn lạch bạch xuống ao bơi lội.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Đàn vịt con ở đâu?",
+          "options": [
+            "bên bờ ao",
+            "trong chuồng",
+            "trên cây"
+          ],
+          "evidence": "Bên bờ ao có một đàn vịt con."
+        },
+        {
+          "kind": "detail",
+          "ask": "Chân của vịt con màu gì?",
+          "options": [
+            "màu cam",
+            "màu đen",
+            "màu trắng"
+          ],
+          "evidence": "Vịt con có cái mỏ dẹt và đôi chân màu cam."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ai đi trước dẫn đàn?",
+          "options": [
+            "vịt mẹ",
+            "vịt con",
+            "chú gà trống"
+          ],
+          "evidence": "Vịt mẹ đi trước, đàn con nối đuôi theo sau."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "đàn vịt con bên ao",
+            "đàn gà trong vườn",
+            "đàn cá dưới sông"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ngam_trang",
+      "title": "Đêm rằm ngắm trăng",
+      "text": "Đêm rằm, ông trăng tròn vành vạnh. Ánh trăng sáng soi khắp sân nhà. Em và bé Bi ngồi ngắm trăng cùng bà. Bà kể cho hai chị em nghe chuyện chú Cuội ngồi gốc cây đa.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Đêm rằm, ông trăng thế nào?",
+          "options": [
+            "tròn vành vạnh",
+            "khuyết một nửa",
+            "bị mây che kín"
+          ],
+          "evidence": "Đêm rằm, ông trăng tròn vành vạnh."
+        },
+        {
+          "kind": "detail",
+          "ask": "Em và bé Bi ngồi ngắm trăng cùng ai?",
+          "options": [
+            "bà",
+            "bố",
+            "cô giáo"
+          ],
+          "evidence": "Em và bé Bi ngồi ngắm trăng cùng bà."
+        },
+        {
+          "kind": "detail",
+          "ask": "Bà kể chuyện gì?",
+          "options": [
+            "chuyện chú Cuội",
+            "chuyện Tấm Cám",
+            "chuyện cây khế"
+          ],
+          "evidence": "Bà kể cho hai chị em nghe chuyện chú Cuội ngồi gốc cây đa."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về điều gì?",
+          "options": [
+            "đêm rằm ngắm trăng cùng bà",
+            "buổi sáng đi học",
+            "ngày đi chợ Tết"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ca_vang",
+      "title": "Hai chú cá vàng",
+      "text": "Bố mua cho em một bể cá nhỏ. Trong bể có hai chú cá vàng. Cá có cái đuôi xoè như dải lụa. Mỗi chiều, em cho cá ăn một nhúm thức ăn nhỏ.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Ai mua bể cá cho em?",
+          "options": [
+            "bố",
+            "mẹ",
+            "ông"
+          ],
+          "evidence": "Bố mua cho em một bể cá nhỏ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Trong bể có mấy chú cá vàng?",
+          "options": [
+            "hai",
+            "một",
+            "năm"
+          ],
+          "evidence": "Trong bể có hai chú cá vàng."
+        },
+        {
+          "kind": "detail",
+          "ask": "Đuôi cá xoè như gì?",
+          "options": [
+            "dải lụa",
+            "chiếc lá",
+            "cánh hoa"
+          ],
+          "evidence": "Cá có cái đuôi xoè như dải lụa."
+        },
+        {
+          "kind": "detail",
+          "ask": "Em cho cá ăn vào lúc nào?",
+          "options": [
+            "mỗi chiều",
+            "mỗi sáng",
+            "mỗi tối"
+          ],
+          "evidence": "Mỗi chiều, em cho cá ăn một nhúm thức ăn nhỏ."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "hai chú cá vàng của em",
+            "con mèo của em",
+            "cái ao của làng"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_cau_vong",
+      "title": "Cầu vồng",
+      "text": "Cơn mưa vừa tạnh. Ông mặt trời ló ra sau đám mây. Trên bầu trời hiện lên một chiếc cầu vồng bảy sắc. Em gọi mẹ ra xem. Cầu vồng đẹp quá!",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Cầu vồng hiện ra khi nào?",
+          "options": [
+            "khi cơn mưa vừa tạnh",
+            "lúc nửa đêm",
+            "khi trời đang mưa to"
+          ],
+          "evidence": "Cơn mưa vừa tạnh."
+        },
+        {
+          "kind": "detail",
+          "ask": "Cầu vồng có mấy sắc?",
+          "options": [
+            "bảy sắc",
+            "hai sắc",
+            "mười sắc"
+          ],
+          "evidence": "Trên bầu trời hiện lên một chiếc cầu vồng bảy sắc."
+        },
+        {
+          "kind": "detail",
+          "ask": "Em gọi ai ra xem?",
+          "options": [
+            "mẹ",
+            "bố",
+            "bà"
+          ],
+          "evidence": "Em gọi mẹ ra xem."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "chiếc cầu vồng sau cơn mưa",
+            "một trận bão lớn",
+            "ông mặt trời đi ngủ"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_goc_hoc_tap",
+      "title": "Góc học tập",
+      "text": "Góc học tập của em ở cạnh cửa sổ. Trên bàn có hộp bút, sách vở và một chậu cây nhỏ. Học xong, em xếp sách vở gọn gàng. Mẹ khen em ngăn nắp.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Góc học tập của em ở đâu?",
+          "options": [
+            "cạnh cửa sổ",
+            "trong bếp",
+            "ngoài sân"
+          ],
+          "evidence": "Góc học tập của em ở cạnh cửa sổ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Trên bàn có những gì?",
+          "options": [
+            "hộp bút, sách vở và chậu cây nhỏ",
+            "ti vi và đồ chơi",
+            "bát đĩa và cốc"
+          ],
+          "evidence": "Trên bàn có hộp bút, sách vở và một chậu cây nhỏ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Học xong, em làm gì?",
+          "options": [
+            "xếp sách vở gọn gàng",
+            "đi ngủ ngay",
+            "chạy ra sân chơi"
+          ],
+          "evidence": "Học xong, em xếp sách vở gọn gàng."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "góc học tập của em",
+            "phòng bếp nhà em",
+            "sân trường em"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ga_trong",
+      "title": "Chú gà trống",
+      "text": "Nhà bà có một chú gà trống. Gà trống có cái mào đỏ chót và bộ lông nhiều màu. Sáng sớm, gà trống gáy ò ó o. Nghe tiếng gà gáy, cả nhà thức dậy.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Mào gà trống màu gì?",
+          "options": [
+            "đỏ chót",
+            "vàng tươi",
+            "xanh lá"
+          ],
+          "evidence": "Gà trống có cái mào đỏ chót và bộ lông nhiều màu."
+        },
+        {
+          "kind": "detail",
+          "ask": "Gà trống gáy vào lúc nào?",
+          "options": [
+            "sáng sớm",
+            "buổi trưa",
+            "buổi tối"
+          ],
+          "evidence": "Sáng sớm, gà trống gáy ò ó o."
+        },
+        {
+          "kind": "detail",
+          "ask": "Nghe tiếng gà gáy, cả nhà làm gì?",
+          "options": [
+            "thức dậy",
+            "đi ngủ",
+            "ăn cơm"
+          ],
+          "evidence": "Nghe tiếng gà gáy, cả nhà thức dậy."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về con vật nào?",
+          "options": [
+            "chú gà trống",
+            "chú vịt con",
+            "chú chim sẻ"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ngay_tet",
+      "title": "Ngày Tết",
+      "text": "Tết đến, nhà em thật vui. Bố mẹ dọn dẹp nhà cửa sạch sẽ. Mẹ cắm một bình hoa đào đỏ thắm. Em được ông bà mừng tuổi và chúc em chăm ngoan.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Tết đến, bố mẹ làm gì?",
+          "options": [
+            "dọn dẹp nhà cửa",
+            "đi làm",
+            "đi ngủ sớm"
+          ],
+          "evidence": "Bố mẹ dọn dẹp nhà cửa sạch sẽ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Mẹ cắm bình hoa gì?",
+          "options": [
+            "hoa đào",
+            "hoa sen",
+            "hoa hồng"
+          ],
+          "evidence": "Mẹ cắm một bình hoa đào đỏ thắm."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ông bà chúc em điều gì?",
+          "options": [
+            "chăm ngoan",
+            "đi chơi nhiều",
+            "ăn nhiều kẹo"
+          ],
+          "evidence": "Em được ông bà mừng tuổi và chúc em chăm ngoan."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "ngày Tết ở nhà em",
+            "ngày đầu đi học",
+            "buổi đi chơi công viên"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ban_moi",
+      "title": "Bạn mới",
+      "text": "Lớp em có bạn mới tên là Lan. Ngày đầu đến lớp, Lan còn rụt rè. Giờ ra chơi, em rủ Lan cùng nhảy dây. Lan cười tươi. Từ đó, hai bạn chơi rất thân.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Bạn mới tên là gì?",
+          "options": [
+            "Lan",
+            "Mai",
+            "Hoa"
+          ],
+          "evidence": "Lớp em có bạn mới tên là Lan."
+        },
+        {
+          "kind": "detail",
+          "ask": "Giờ ra chơi, em rủ Lan chơi gì?",
+          "options": [
+            "nhảy dây",
+            "đá bóng",
+            "đá cầu"
+          ],
+          "evidence": "Giờ ra chơi, em rủ Lan cùng nhảy dây."
+        },
+        {
+          "kind": "detail",
+          "ask": "Từ đó, hai bạn thế nào?",
+          "options": [
+            "chơi rất thân",
+            "không nói chuyện với nhau",
+            "hay cãi nhau"
+          ],
+          "evidence": "Từ đó, hai bạn chơi rất thân."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về điều gì?",
+          "options": [
+            "em làm quen với bạn mới",
+            "em bị ốm phải nghỉ học",
+            "em được cô giáo khen"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_cay_cam",
+      "title": "Cây cam của ông",
+      "text": "Ông em trồng một cây cam ở góc vườn. Mùa xuân, cây cam nở hoa trắng thơm ngát. Sang thu, quả cam chín vàng trĩu cành. Ông hái cam chia cho cả nhà cùng ăn.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Ông trồng cây cam ở đâu?",
+          "options": [
+            "ở góc vườn",
+            "trước cổng",
+            "bên bờ ao"
+          ],
+          "evidence": "Ông em trồng một cây cam ở góc vườn."
+        },
+        {
+          "kind": "detail",
+          "ask": "Mùa xuân, hoa cam màu gì?",
+          "options": [
+            "trắng",
+            "đỏ",
+            "tím"
+          ],
+          "evidence": "Mùa xuân, cây cam nở hoa trắng thơm ngát."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ông hái cam để làm gì?",
+          "options": [
+            "chia cho cả nhà cùng ăn",
+            "mang ra chợ bán",
+            "làm nước cam"
+          ],
+          "evidence": "Ông hái cam chia cho cả nhà cùng ăn."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "cây cam ông trồng",
+            "cây hoa hồng của mẹ",
+            "rừng cây trên núi"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_qua_duong",
+      "title": "Đi qua đường",
+      "text": "Tan học, mẹ đón em về. Đến ngã tư, đèn đỏ bật sáng. Mẹ dắt tay em đứng chờ. Khi đèn xanh bật lên, hai mẹ con mới đi qua đường.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Tan học, ai đón em về?",
+          "options": [
+            "mẹ",
+            "bố",
+            "ông"
+          ],
+          "evidence": "Tan học, mẹ đón em về."
+        },
+        {
+          "kind": "detail",
+          "ask": "Khi đèn đỏ bật sáng, hai mẹ con làm gì?",
+          "options": [
+            "đứng chờ",
+            "chạy thật nhanh qua đường",
+            "quay về trường"
+          ],
+          "evidence": "Mẹ dắt tay em đứng chờ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Khi nào hai mẹ con mới đi qua đường?",
+          "options": [
+            "khi đèn xanh bật lên",
+            "khi đèn đỏ bật sáng",
+            "khi không có ai nhìn"
+          ],
+          "evidence": "Khi đèn xanh bật lên, hai mẹ con mới đi qua đường."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc dạy em điều gì?",
+          "options": [
+            "qua đường phải chờ đèn xanh",
+            "đi học phải đúng giờ",
+            "phải ăn thật no"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_chim_se",
+      "title": "Chú chim sẻ",
+      "text": "Có một chú chim sẻ làm tổ trên mái hiên. Chim sẻ nhỏ xíu, lông màu nâu. Sáng nào chim cũng hót ríu rít. Em rắc ít hạt gạo ngoài sân cho chim ăn.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Chim sẻ làm tổ ở đâu?",
+          "options": [
+            "trên mái hiên",
+            "trong bụi tre",
+            "dưới gốc cây"
+          ],
+          "evidence": "Có một chú chim sẻ làm tổ trên mái hiên."
+        },
+        {
+          "kind": "detail",
+          "ask": "Lông chim sẻ màu gì?",
+          "options": [
+            "nâu",
+            "đỏ",
+            "xanh"
+          ],
+          "evidence": "Chim sẻ nhỏ xíu, lông màu nâu."
+        },
+        {
+          "kind": "detail",
+          "ask": "Em cho chim ăn gì?",
+          "options": [
+            "hạt gạo",
+            "sâu",
+            "bánh mì"
+          ],
+          "evidence": "Em rắc ít hạt gạo ngoài sân cho chim ăn."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về con vật nào?",
+          "options": [
+            "chú chim sẻ",
+            "chú gà trống",
+            "chú chó con"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_rua_tay",
+      "title": "Rửa tay",
+      "text": "Cô giáo dặn cả lớp phải rửa tay trước khi ăn. Em mở vòi nước, xoa xà phòng thật kĩ. Em rửa sạch các ngón tay rồi lau khô bằng khăn. Đôi tay em sạch thơm.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Cô giáo dặn rửa tay khi nào?",
+          "options": [
+            "trước khi ăn",
+            "lúc đi ngủ",
+            "khi đi chơi"
+          ],
+          "evidence": "Cô giáo dặn cả lớp phải rửa tay trước khi ăn."
+        },
+        {
+          "kind": "detail",
+          "ask": "Em xoa gì lên tay?",
+          "options": [
+            "xà phòng",
+            "kem đánh răng",
+            "dầu gội"
+          ],
+          "evidence": "Em mở vòi nước, xoa xà phòng thật kĩ."
+        },
+        {
+          "kind": "detail",
+          "ask": "Rửa xong, em lau tay bằng gì?",
+          "options": [
+            "khăn",
+            "áo",
+            "giấy vẽ"
+          ],
+          "evidence": "Em rửa sạch các ngón tay rồi lau khô bằng khăn."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc dạy em làm việc gì?",
+          "options": [
+            "rửa tay cho sạch",
+            "đánh răng buổi sáng",
+            "gấp quần áo"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_ve_que",
+      "title": "Về quê",
+      "text": "Hè này, bố mẹ đưa em về quê thăm ông bà. Quê em có dòng sông xanh và cánh đồng lúa rộng. Chiều chiều, em theo anh họ ra đồng thả diều. Em rất thích về quê.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Hè này, em về quê thăm ai?",
+          "options": [
+            "ông bà",
+            "cô giáo",
+            "bạn cùng lớp"
+          ],
+          "evidence": "Hè này, bố mẹ đưa em về quê thăm ông bà."
+        },
+        {
+          "kind": "detail",
+          "ask": "Quê em có gì?",
+          "options": [
+            "dòng sông xanh và cánh đồng lúa",
+            "nhà cao tầng và siêu thị",
+            "biển và núi đá"
+          ],
+          "evidence": "Quê em có dòng sông xanh và cánh đồng lúa rộng."
+        },
+        {
+          "kind": "detail",
+          "ask": "Chiều chiều, em làm gì?",
+          "options": [
+            "ra đồng thả diều",
+            "đi bơi ở biển",
+            "xem ti vi"
+          ],
+          "evidence": "Chiều chiều, em theo anh họ ra đồng thả diều."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "chuyến về quê thăm ông bà",
+            "ngày đầu đi học",
+            "buổi đi sở thú"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_tho_con",
+      "title": "Thỏ con",
+      "text": "Thỏ con có đôi tai dài và cái đuôi ngắn ngủn. Thỏ thích ăn cà rốt và rau xanh. Mỗi khi nghe tiếng động, thỏ dỏng tai lên nghe. Rồi thỏ nhảy tót vào hang.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Tai thỏ con thế nào?",
+          "options": [
+            "dài",
+            "ngắn",
+            "tròn"
+          ],
+          "evidence": "Thỏ con có đôi tai dài và cái đuôi ngắn ngủn."
+        },
+        {
+          "kind": "detail",
+          "ask": "Thỏ thích ăn gì?",
+          "options": [
+            "cà rốt và rau xanh",
+            "cá và thịt",
+            "hạt dẻ"
+          ],
+          "evidence": "Thỏ thích ăn cà rốt và rau xanh."
+        },
+        {
+          "kind": "detail",
+          "ask": "Nghe tiếng động, thỏ làm gì?",
+          "options": [
+            "dỏng tai lên nghe",
+            "ngủ tiếp",
+            "kêu thật to"
+          ],
+          "evidence": "Mỗi khi nghe tiếng động, thỏ dỏng tai lên nghe."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc tả con vật nào?",
+          "options": [
+            "thỏ con",
+            "sóc nâu",
+            "mèo con"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_di_bien",
+      "title": "Đi biển",
+      "text": "Chủ nhật, cả nhà em đi biển. Nước biển xanh biếc, sóng vỗ rì rào. Em và bố xây một lâu đài cát. Mẹ nhặt được nhiều vỏ ốc xinh xinh.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Cả nhà đi biển vào ngày nào?",
+          "options": [
+            "chủ nhật",
+            "thứ hai",
+            "thứ năm"
+          ],
+          "evidence": "Chủ nhật, cả nhà em đi biển."
+        },
+        {
+          "kind": "detail",
+          "ask": "Em và bố làm gì?",
+          "options": [
+            "xây lâu đài cát",
+            "đá bóng",
+            "câu cá"
+          ],
+          "evidence": "Em và bố xây một lâu đài cát."
+        },
+        {
+          "kind": "detail",
+          "ask": "Mẹ nhặt được gì?",
+          "options": [
+            "vỏ ốc",
+            "hòn sỏi",
+            "lá cây"
+          ],
+          "evidence": "Mẹ nhặt được nhiều vỏ ốc xinh xinh."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về gì?",
+          "options": [
+            "một ngày cả nhà đi biển",
+            "một ngày đi học",
+            "một buổi đi chợ"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_chiec_o",
+      "title": "Chiếc ô của Bi",
+      "text": "Chiều nay trời mưa to. Bi có chiếc ô màu xanh. Thấy bạn Tú không có ô, Bi gọi Tú cùng che. Hai bạn sát vai nhau đi về nhà.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Chiếc ô của Bi màu gì?",
+          "options": [
+            "xanh",
+            "đỏ",
+            "vàng"
+          ],
+          "evidence": "Bi có chiếc ô màu xanh."
+        },
+        {
+          "kind": "detail",
+          "ask": "Vì sao Bi gọi Tú cùng che ô?",
+          "options": [
+            "vì Tú không có ô",
+            "vì Tú bị ngã",
+            "vì Tú sợ sấm"
+          ],
+          "evidence": "Thấy bạn Tú không có ô, Bi gọi Tú cùng che."
+        },
+        {
+          "kind": "detail",
+          "ask": "Hai bạn đi về nhà thế nào?",
+          "options": [
+            "sát vai nhau",
+            "mỗi bạn một đường",
+            "chạy thật nhanh"
+          ],
+          "evidence": "Hai bạn sát vai nhau đi về nhà."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc cho em thấy Bi là bạn thế nào?",
+          "options": [
+            "biết giúp đỡ bạn",
+            "hay trêu bạn",
+            "hay quên đồ"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_hat_dau",
+      "title": "Hạt đậu nảy mầm",
+      "text": "Em gieo một hạt đậu vào cốc đất. Ngày nào em cũng tưới một ít nước. Ba hôm sau, hạt đậu nhú mầm trắng. Rồi hai chiếc lá non xanh mở ra. Em vui lắm!",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Em gieo hạt đậu vào đâu?",
+          "options": [
+            "cốc đất",
+            "chậu nước",
+            "túi giấy"
+          ],
+          "evidence": "Em gieo một hạt đậu vào cốc đất."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ngày nào em cũng làm gì?",
+          "options": [
+            "tưới một ít nước",
+            "đào đất lên xem",
+            "cho hạt đậu vào tủ"
+          ],
+          "evidence": "Ngày nào em cũng tưới một ít nước."
+        },
+        {
+          "kind": "detail",
+          "ask": "Mấy hôm sau hạt đậu nhú mầm?",
+          "options": [
+            "ba hôm",
+            "một hôm",
+            "mười hôm"
+          ],
+          "evidence": "Ba hôm sau, hạt đậu nhú mầm trắng."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc nói về gì?",
+          "options": [
+            "hạt đậu em gieo nảy mầm",
+            "em đi hái đậu ngoài vườn",
+            "mẹ nấu chè đậu"
+          ],
+          "evidence": null
+        }
+      ]
+    },
+    {
+      "id": "rd_sinh_nhat",
+      "title": "Sinh nhật bé Mai",
+      "text": "Hôm nay là sinh nhật bé Mai tròn sáu tuổi. Mẹ làm một chiếc bánh kem có sáu ngọn nến. Các bạn đến chúc mừng và hát vang bài chúc mừng sinh nhật. Mai thổi nến, cả nhà vỗ tay.",
+      "questions": [
+        {
+          "kind": "detail",
+          "ask": "Bé Mai tròn mấy tuổi?",
+          "options": [
+            "sáu tuổi",
+            "năm tuổi",
+            "bảy tuổi"
+          ],
+          "evidence": "Hôm nay là sinh nhật bé Mai tròn sáu tuổi."
+        },
+        {
+          "kind": "detail",
+          "ask": "Ai làm bánh kem cho Mai?",
+          "options": [
+            "mẹ",
+            "bà",
+            "cô giáo"
+          ],
+          "evidence": "Mẹ làm một chiếc bánh kem có sáu ngọn nến."
+        },
+        {
+          "kind": "detail",
+          "ask": "Các bạn đến làm gì?",
+          "options": [
+            "chúc mừng và hát vang",
+            "xin bánh kẹo",
+            "rủ Mai đi chơi"
+          ],
+          "evidence": "Các bạn đến chúc mừng và hát vang bài chúc mừng sinh nhật."
+        },
+        {
+          "kind": "main",
+          "ask": "Bài đọc kể về gì?",
+          "options": [
+            "sinh nhật của bé Mai",
+            "ngày Tết của bé Mai",
+            "ngày đầu bé Mai đi học"
+          ],
+          "evidence": null
+        }
+      ]
+    }
+  ]
+}

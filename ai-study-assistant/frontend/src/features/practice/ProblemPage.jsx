@@ -16,6 +16,7 @@ import { DifficultyBadge, VerdictBadge } from "./common";
 import { LEVEL_TEXT, TAG_TEXT, verdictText, verdictTone } from "./labels";
 import "./practice.css";
 
+import { useT } from "../../i18n/useT";
 const TEMPLATE = `import sys
 
 
@@ -47,13 +48,14 @@ const writeDraft = (slug, code) => {
 };
 
 function CopyButton({ text }) {
+  const t = useT();
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
       className="icon-btn icon-btn--sm"
-      title="Copy"
-      aria-label="Copy"
+      title={t("Copy")}
+      aria-label={t("Copy")}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text);
@@ -82,34 +84,35 @@ function IoBlock({ label, text }) {
 }
 
 function Statement({ problem }) {
+  const t = useT();
   return (
     <section className="pp-statement card">
       <div className="card-pad">
         <Markdown text={problem.statement_md} />
         {problem.input_format && (
           <>
-            <h3 className="pp-h">Input</h3>
+            <h3 className="pp-h">{t("Input")}</h3>
             <Markdown text={problem.input_format} />
           </>
         )}
         {problem.output_format && (
           <>
-            <h3 className="pp-h">Output</h3>
+            <h3 className="pp-h">{t("Output")}</h3>
             <Markdown text={problem.output_format} />
           </>
         )}
         {problem.constraints_md && (
           <>
-            <h3 className="pp-h">Constraints</h3>
+            <h3 className="pp-h">{t("Constraints")}</h3>
             <Markdown text={problem.constraints_md} />
           </>
         )}
         {problem.samples.map((s, i) => (
           <div key={i} className="sample">
-            <h3 className="pp-h">Example {problem.samples.length > 1 ? i + 1 : ""}</h3>
+            <h3 className="pp-h">{t("Example")} {problem.samples.length > 1 ? i + 1 : ""}</h3>
             <div className="sample-grid">
-              <IoBlock label="Input" text={s.input} />
-              <IoBlock label="Output" text={s.output} />
+              <IoBlock label={t("Input")} text={s.input} />
+              <IoBlock label={t("Output")} text={s.output} />
             </div>
           </div>
         ))}
@@ -119,41 +122,42 @@ function Statement({ problem }) {
 }
 
 function TestStrip({ tests }) {
+  const t = useT();
   const [open, setOpen] = useState(null);
   if (!tests?.length) return null;
-  const opened = tests.find((t) => t.idx === open);
+  const opened = tests.find((tp) => tp.idx === open);
   return (
     <div className="tests">
       <div className="test-chips">
-        {tests.map((t) => (
+        {tests.map((tp) => (
           <button
-            key={t.idx}
+            key={tp.idx}
             type="button"
-            className={`test-chip test-chip--${verdictTone(t.verdict) || "muted"}`}
-            title={`Test ${t.idx} · ${TAG_TEXT[t.tag] || t.tag} · ${verdictText(t.verdict)} · ${t.time_ms} ms`}
-            aria-pressed={open === t.idx}
-            onClick={() => setOpen(open === t.idx ? null : t.idx)}
+            className={`test-chip test-chip--${verdictTone(tp.verdict) || "muted"}`}
+            title={`${t("Test")} ${tp.idx} · ${t(TAG_TEXT[tp.tag] || tp.tag)} · ${t(verdictText(tp.verdict))} · ${tp.time_ms} ms`}
+            aria-pressed={open === tp.idx}
+            onClick={() => setOpen(open === tp.idx ? null : tp.idx)}
           >
-            {t.verdict === "AC" ? <Icon name="check" size={12} /> : t.verdict}
-            <span className="test-chip-idx">{t.idx}</span>
+            {tp.verdict === "AC" ? <Icon name="check" size={12} /> : tp.verdict}
+            <span className="test-chip-idx">{tp.idx}</span>
           </button>
         ))}
       </div>
       {opened && (
         <div className="test-detail">
           <div className="test-detail-head">
-            Test {opened.idx} · {TAG_TEXT[opened.tag] || opened.tag} · {verdictText(opened.verdict)} · {opened.time_ms} ms
+            {t("Test")} {opened.idx} · {t(TAG_TEXT[opened.tag] || opened.tag)} · {t(verdictText(opened.verdict))} · {opened.time_ms} ms
             {opened.memory_kb ? ` · ${(opened.memory_kb / 1024).toFixed(1)} MB` : ""}
           </div>
           {opened.is_sample ? (
             <div className="sample-grid sample-grid--3">
-              <IoBlock label="Input" text={opened.input} />
-              <IoBlock label="Expected output" text={opened.expected} />
-              <IoBlock label="Your code printed" text={opened.output} />
-              {opened.stderr && <IoBlock label="Error" text={opened.stderr} />}
+              <IoBlock label={t("Input")} text={opened.input} />
+              <IoBlock label={t("Expected output")} text={opened.expected} />
+              <IoBlock label={t("Your code printed")} text={opened.output} />
+              {opened.stderr && <IoBlock label={t("Error")} text={opened.stderr} />}
             </div>
           ) : (
-            <p className="field-hint">This is a hidden test — its data isn't shown. Use hints to learn more.</p>
+            <p className="field-hint">{t("This is a hidden test — its data isn't shown. Use hints to learn more.")}</p>
           )}
         </div>
       )}
@@ -163,32 +167,42 @@ function TestStrip({ tests }) {
 
 // What the RL agent concluded from this submission (level up / down / unchanged).
 function LevelNote({ change }) {
+  const t = useT();
   if (!change) return null;
   if (!change.changed) {
-    return change.signal === "solved" ? <span>Level stays at {LEVEL_TEXT[change.after]}.</span> : null;
+    return change.signal === "solved" ? <span>{t("Level stays at {level}.", { level: t(LEVEL_TEXT[change.after]) })}</span> : null;
   }
   return change.signal === "solved" ? (
-    <span className="level-up"><Icon name="sparkle" size={14} /> Level up to {LEVEL_TEXT[change.after]}: the next suggested problem will be harder.</span>
+    <span className="level-up"><Icon name="sparkle" size={14} /> {t("Level up to {level}: the next suggested problem will be harder.", { level: t(LEVEL_TEXT[change.after]) })}</span>
   ) : (
-    <span>The system will suggest easier problems ({LEVEL_TEXT[change.before]} → {LEVEL_TEXT[change.after]}) to help you consolidate.</span>
+    <span>
+      {t("The system will suggest easier problems ({before} → {after}) to help you consolidate.", {
+        before: t(LEVEL_TEXT[change.before]),
+        after: t(LEVEL_TEXT[change.after]),
+      })}
+    </span>
   );
 }
 
 function RewardCard({ reward }) {
+  const t = useT();
   if (!reward) return null;
   if (!reward.first_solve) {
-    const reason = reward.blocked === "unpublished" ? "Draft problem — doesn't count toward your streak or level." : "You've already solved this problem.";
+    const reason =
+      reward.blocked === "unpublished"
+        ? t("Draft problem — doesn't count toward your streak or level.")
+        : t("You've already solved this problem.");
     return <div className="reward reward--muted">{reason}</div>;
   }
   return (
     <div className="reward">
       <div className="reward-main">
         {reward.streak && (
-          <span className="reward-streak"><Icon name="flame" size={20} /> {reward.streak.current}-day streak</span>
+          <span className="reward-streak"><Icon name="flame" size={20} /> {t("{n}-day streak", { n: reward.streak.current })}</span>
         )}
       </div>
       <div className="reward-notes">
-        {reward.hints_used > 0 && <span>{reward.hints_used} hint level(s) used.</span>}
+        {reward.hints_used > 0 && <span>{t("{n} hint level(s) used.", { n: reward.hints_used })}</span>}
         <LevelNote change={reward.level} />
       </div>
       {reward.badges?.length > 0 && (
@@ -203,6 +217,7 @@ function RewardCard({ reward }) {
 }
 
 function HintPanel({ submission, problem, onUnlocked }) {
+  const t = useT();
   const [steps, setSteps] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -245,10 +260,10 @@ function HintPanel({ submission, problem, onUnlocked }) {
   };
 
   const cost = problem.solved
-    ? "You've solved this problem, so hints don't affect your level assessment."
+    ? t("You've solved this problem, so hints don't affect your level assessment.")
     : level === 3
-      ? "Level 3 gives you an input that breaks your code — trace through it by hand."
-      : "Levels 1–2 also quote from your uploaded documents when relevant. The number of hints used is factored into the AI's level assessment.";
+      ? t("Level 3 gives you an input that breaks your code — trace through it by hand.")
+      : t("Levels 1–2 also quote from your uploaded documents when relevant. The number of hints used is factored into the AI's level assessment.");
 
   return (
     <div className="hints">
@@ -259,9 +274,9 @@ function HintPanel({ submission, problem, onUnlocked }) {
             <div className="diagnosis-head">{submission.diagnosis.headline}</div>
             {Object.keys(submission.diagnosis.failed_tags || {}).length > 0 && (
               <div className="diagnosis-tags">
-                Wrong at:{" "}
+                {t("Wrong at:")}{" "}
                 {Object.entries(submission.diagnosis.failed_tags).map(([tag, n]) => (
-                  <span key={tag} className="tag">{n} test {TAG_TEXT[tag] || tag}</span>
+                  <span key={tag} className="tag">{t("{n} test {tag}", { n, tag: t(TAG_TEXT[tag] || tag) })}</span>
                 ))}
               </div>
             )}
@@ -272,8 +287,8 @@ function HintPanel({ submission, problem, onUnlocked }) {
       {submission.hints.map((h) => (
         <div key={h.level} className="hint">
           <div className="hint-head">
-            <Icon name="bulb" size={16} /> Hint level {h.level} · {h.name}
-            {h.source === "llm" && <span className="hint-src">AI-phrased</span>}
+            <Icon name="bulb" size={16} /> {t("Hint level")} {h.level} · {h.name}
+            {h.source === "llm" && <span className="hint-src">{t("AI-phrased")}</span>}
           </div>
           <Markdown text={h.content} className="hint-body" />
         </div>
@@ -287,7 +302,7 @@ function HintPanel({ submission, problem, onUnlocked }) {
               <span>{s.label}{s.detail ? <span className="step-detail"> — {s.detail}</span> : null}</span>
             </li>
           ))}
-          {steps.length === 0 && <li className="step"><span className="spinner" /> Preparing hint…</li>}
+          {steps.length === 0 && <li className="step"><span className="spinner" /> {t("Preparing hint…")}</li>}
         </ul>
       )}
       {error && <div className="note note--err">{error}</div>}
@@ -295,7 +310,7 @@ function HintPanel({ submission, problem, onUnlocked }) {
       {level && !busy && (
         <div className="hint-cta">
           <button type="button" className="btn" onClick={open}>
-            <Icon name="bulb" size={16} /> Open hint level {level}: {HINT_NAMES[level]}
+            <Icon name="bulb" size={16} /> {t("Open hint level")} {level}: {HINT_NAMES[level]}
           </button>
           <span className="field-hint">{cost}</span>
         </div>
@@ -305,13 +320,14 @@ function HintPanel({ submission, problem, onUnlocked }) {
 }
 
 function SubmissionPanel({ submission, problem, onUnlocked }) {
+  const t = useT();
   if (!submission) return null;
   const pending = submission.status === "queued" || submission.status === "running";
   return (
     <div className="card card-pad result" aria-live="polite">
       {pending ? (
         <div className="result-pending">
-          <span className="spinner" /> {submission.status === "queued" ? "Waiting to be judged…" : "Running tests…"}
+          <span className="spinner" /> {submission.status === "queued" ? t("Waiting to be judged…") : t("Running tests…")}
         </div>
       ) : (
         <>
@@ -332,7 +348,7 @@ function SubmissionPanel({ submission, problem, onUnlocked }) {
             <div className="reward reward--muted"><LevelNote change={submission.reward.level} /></div>
           )}
           {submission.verdict === "SE" && (
-            <div className="note">{submission.diagnosis?.headline || "The judge hit a problem; this submission doesn't count."}</div>
+            <div className="note">{submission.diagnosis?.headline || t("The judge hit a problem; this submission doesn't count.")}</div>
           )}
           {submission.verdict !== "AC" && submission.verdict !== "SE" && (
             <HintPanel submission={submission} problem={problem} onUnlocked={onUnlocked} />
@@ -344,6 +360,7 @@ function SubmissionPanel({ submission, problem, onUnlocked }) {
 }
 
 export default function ProblemPage({ slug, onBack, onStatsChanged }) {
+  const t = useT();
   const [problem, setProblem] = useState(null);
   const [error, setError] = useState(null);
   const [code, setCode] = useState("");
@@ -375,12 +392,12 @@ export default function ProblemPage({ slug, onBack, onStatsChanged }) {
         setProblem(res.data);
         setCode(readDraft(slug) ?? res.data.last_code ?? TEMPLATE);
       })
-      .catch((err) => !cancelled && setError(getErrorMessage(err, "Couldn't open this problem.")));
+      .catch((err) => !cancelled && setError(getErrorMessage(err, t("Couldn't open this problem."))));
     loadHistory();
     return () => {
       cancelled = true;
     };
-  }, [slug, loadHistory]);
+  }, [slug, loadHistory, t]);
 
   const stopWatching = () => {
     clearTimeout(pollRef.current);
@@ -451,7 +468,7 @@ export default function ProblemPage({ slug, onBack, onStatsChanged }) {
       setSubmission({ id: res.data.submission_id, status: res.data.status, tests: [], hints: [] });
       watch(res.data.submission_id);
     } catch (err) {
-      setSubmitError(getErrorMessage(err, "Couldn't submit."));
+      setSubmitError(getErrorMessage(err, t("Couldn't submit.")));
     } finally {
       setSubmitting(false);
     }
@@ -463,7 +480,7 @@ export default function ProblemPage({ slug, onBack, onStatsChanged }) {
       const res = await getSubmission(id);
       setSubmission(res.data);
     } catch (err) {
-      setSubmitError(getErrorMessage(err, "Couldn't open the submission."));
+      setSubmitError(getErrorMessage(err, t("Couldn't open the submission.")));
     }
   };
 
@@ -475,30 +492,30 @@ export default function ProblemPage({ slug, onBack, onStatsChanged }) {
   if (error) {
     return (
       <div className="page">
-        <button type="button" className="btn" onClick={onBack}><Icon name="back" size={16} /> Problem list</button>
+        <button type="button" className="btn" onClick={onBack}><Icon name="back" size={16} /> {t("Problem list")}</button>
         <div className="note note--err" style={{ marginTop: 16 }}>{error}</div>
       </div>
     );
   }
-  if (!problem) return <div className="page"><p className="page-sub"><span className="spinner" /> Loading problem…</p></div>;
+  if (!problem) return <div className="page"><p className="page-sub"><span className="spinner" /> {t("Loading problem…")}</p></div>;
 
   const pending = submission && (submission.status === "queued" || submission.status === "running");
   return (
     <div className="problem-page">
       <div className="pp-head">
-        <button type="button" className="icon-btn" onClick={onBack} aria-label="Back to problem list" title="Problem list">
+        <button type="button" className="icon-btn" onClick={onBack} aria-label={t("Back to problem list")} title={t("Problem list")}>
           <Icon name="back" />
         </button>
         <div className="pp-title-wrap">
           <h1 className="pp-title">{problem.title}</h1>
           <div className="pp-meta">
             <DifficultyBadge value={problem.difficulty} />
-            {problem.status !== "published" && <span className="badge">Draft</span>}
-            {problem.solved && <span className="badge badge--ok"><Icon name="check" size={12} /> Solved</span>}
+            {problem.status !== "published" && <span className="badge">{t("Draft")}</span>}
+            {problem.solved && <span className="badge badge--ok"><Icon name="check" size={12} /> {t("Solved")}</span>}
             <span>{problem.time_limit_ms / 1000}s · {problem.memory_mb} MB</span>
             {problem.level && problem.difficulty !== problem.level && (
-              <span title="Your current level, assessed by the AI assistant">
-                Your level: {LEVEL_TEXT[problem.level]}
+              <span title={t("Your current level, assessed by the AI assistant")}>
+                {t("Your level:")} {t(LEVEL_TEXT[problem.level])}
               </span>
             )}
           </div>
@@ -510,23 +527,23 @@ export default function ProblemPage({ slug, onBack, onStatsChanged }) {
         <section className="pp-work">
           <div className="card editor-card">
             <div className="editor-bar">
-              <span className="editor-lang"><Icon name="code" size={15} /> Python 3</span>
+              <span className="editor-lang"><Icon name="code" size={15} /> {t("Python 3")}</span>
               <div className="editor-actions">
                 <button
                   type="button"
                   className="btn btn--sm"
                   onClick={() => onCodeChange(TEMPLATE)}
-                  title="Clear your code and restart from the template"
+                  title={t("Clear your code and restart from the template")}
                 >
-                  <Icon name="refresh" size={14} /> Template
+                  <Icon name="refresh" size={14} /> {t("Template")}
                 </button>
                 <button type="button" className="btn btn--primary btn--sm" onClick={handleSubmit} disabled={submitting || pending}>
-                  {submitting || pending ? <span className="spinner" /> : <Icon name="play" size={14} />} Submit
+                  {submitting || pending ? <span className="spinner" /> : <Icon name="play" size={14} />} {t("Submit")}
                 </button>
               </div>
             </div>
             <CodeEditor value={code} onChange={onCodeChange} onSubmit={handleSubmit} />
-            <div className="editor-foot">Ctrl/⌘ + Enter to submit · Read from stdin, print to stdout · Standard library only</div>
+            <div className="editor-foot">{t("Ctrl/⌘ + Enter to submit · Read from stdin, print to stdout · Standard library only")}</div>
           </div>
           {submitError && <div className="note note--err">{submitError}</div>}
           <SubmissionPanel
@@ -539,13 +556,13 @@ export default function ProblemPage({ slug, onBack, onStatsChanged }) {
           />
           {history.length > 0 && (
             <details className="history">
-              <summary>Submission history ({history.length})</summary>
+              <summary>{t("Submission history (")}{history.length})</summary>
               <ul>
                 {history.map((h) => (
                   <li key={h.id}>
                     <button type="button" className="history-row" onClick={() => openPast(h.id)} aria-pressed={submission?.id === h.id}>
                       <VerdictBadge verdict={h.verdict || (h.status === "error" ? "SE" : null)} />
-                      {!h.verdict && h.status !== "error" && <span className="badge">Judging</span>}
+                      {!h.verdict && h.status !== "error" && <span className="badge">{t("Judging")}</span>}
                       <span>{h.passed}/{h.total}</span>
                       <span className="history-time">{h.created_at ? new Date(h.created_at).toLocaleString("en-US") : ""}</span>
                     </button>

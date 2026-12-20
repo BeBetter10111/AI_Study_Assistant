@@ -3,11 +3,13 @@ import { resetPassword } from "../../services/api";
 import { authStyles as styles } from "./authStyles";
 import AuthFooterLinks from "./AuthFooterLinks";
 
+import { useT } from "../../i18n/useT";
 const MIN_LENGTH = 8;
 const MAX_BYTES = 72; // bcrypt limit, matching the backend.
 
 // Step 3: set a new password (accessible only after the code has been verified).
 export default function ResetPasswordPage({ resetToken, onSuccess, onSessionExpired, onGoLogin, onGoSignup }) {
+  const t = useT();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState(null);
@@ -19,15 +21,15 @@ export default function ResetPasswordPage({ resetToken, onSuccess, onSessionExpi
     setError(null);
 
     if (password.length < MIN_LENGTH) {
-      setError(`Password must be at least ${MIN_LENGTH} characters.`);
+      setError(t("Password must be at least {n} characters.", { n: MIN_LENGTH }));
       return;
     }
     if (new TextEncoder().encode(password).length > MAX_BYTES) {
-      setError(`Password must be at most ${MAX_BYTES} bytes.`);
+      setError(t("Password must be at most {n} bytes.", { n: MAX_BYTES }));
       return;
     }
     if (password !== confirm) {
-      setError("Passwords do not match.");
+      setError(t("Passwords do not match."));
       return;
     }
 
@@ -43,7 +45,7 @@ export default function ResetPasswordPage({ resetToken, onSuccess, onSessionExpi
         onSessionExpired(message);
         return;
       }
-      setError(message || "Could not reset password. Please try again.");
+      setError(message || t("Could not reset password. Please try again."));
     } finally {
       setIsLoading(false);
     }
@@ -51,14 +53,14 @@ export default function ResetPasswordPage({ resetToken, onSuccess, onSessionExpi
 
   return (
     <div style={styles.page}>
-      <h1 style={styles.appTitle}>AI Study Assistant</h1>
+      <h1 style={styles.appTitle}>{t("AI Study Assistant")}</h1>
       <div style={styles.card}>
-        <h2 style={styles.cardTitle}>Resetting your password</h2>
-        <p style={styles.cardSubtitle}>Enter your new password below to proceed</p>
+        <h2 style={styles.cardTitle}>{t("Resetting your password")}</h2>
+        <p style={styles.cardSubtitle}>{t("Enter your new password below to proceed")}</p>
 
         <form onSubmit={handleSubmit} style={styles.form}>
           <div style={styles.fieldGroup}>
-            <label style={styles.label}>Password</label>
+            <label style={styles.label}>{t("Password")}</label>
             <input
               style={styles.input}
               type="password"
@@ -71,7 +73,7 @@ export default function ResetPasswordPage({ resetToken, onSuccess, onSessionExpi
           </div>
 
           <div style={styles.fieldGroup}>
-            <label style={styles.label}>Confirm Password</label>
+            <label style={styles.label}>{t("Confirm Password")}</label>
             <input
               style={styles.input}
               type="password"

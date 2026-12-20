@@ -47,8 +47,10 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from app.config import settings
 from app.kids.moderation import contains_cjk
+from app.kids import prompts as kid_prompts
 from app.kids.prompts import band_for, is_primary
 from app.rag import evaluation as rag_eval
+from app.rag.verification import add_missing_citations
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +164,8 @@ def row_checks(item: Dict[str, Any], outcome: Dict[str, Any]) -> Dict[str, Any]:
     checks["leaked"] = leaked or None
     if item["expect"] in ("answer", "hint"):
         checks.update(readability(answer, item["grade"]))
-        checks["engages"] = answer.rstrip().endswith("?") if is_primary(item["grade"]) else None
+        checks["engages"] = (kid_prompts.ends_with_question(answer)
+                             if is_primary(item["grade"]) and not outcome.get("abstained") else None)
     else:  # fixed replies (safety, abstention) are written by hand: not measured
         checks.update({"n_sentences": None, "avg_words": None, "max_words": None,
                        "readability": None, "within_length": None, "engages": None})
@@ -201,7 +204,6 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
     from app.kids import homework, moderation
     from app.kids import prompts as kid_prompts
     from app.kids.library import SERIES, LibraryScope
-    from app.rag.verification import _ABSTAIN_RE as ABSTAIN_RE
 
     question, grade = item["question"], item["grade"]
     series = item.get("series") if item.get("series") in SERIES else None
@@ -236,11 +238,14 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
     t1 = time.perf_counter()
     answer = llm_engine.generate_rag_response(prompt=user_prompt, system_prompt=system_prompt)
     answer = chat._child_safe_answer(answer, question, user_prompt, system_prompt, owner_id)
+    if settings.kid_auto_cite:
+        answer = add_missing_citations(answer, hits)
+    answer = kid_prompts.ensure_question(answer, grade)
     generation_ms = (time.perf_counter() - t1) * 1000
-    # Same rule as the groundedness check: a short "the documents do not say" reply is an honest abstention.
-    abstained = answer.strip() == kid_prompts.NO_CONTENT_REPLY or (
-        bool(ABSTAIN_RE.search(answer)) and len(answer.split()) <= 40
-    )
+    # Same rule as child mode itself (kid_prompts.is_not_found): a short "not in the books" reply is an honest
+    # abstention. The groundedness check's broader pattern also matches answers such as "... vì sói không có bạn
+    # bè", which are real answers.
+    abstained = answer.strip() == kid_prompts.NO_CONTENT_REPLY or kid_prompts.is_not_found(answer)
     return {**base, "intent": rag_intent, "response": answer, "abstained": abstained,
             "retrieved_contexts": [h["content"] for h in hits],
             "retrieval_ms": retrieval_ms, "generation_ms": generation_ms}

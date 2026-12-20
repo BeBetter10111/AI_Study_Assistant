@@ -5,6 +5,7 @@ import { getLevel, listProblems } from "../../services/practice";
 import { DifficultyBadge, StatsBar } from "./common";
 import "./practice.css";
 
+import { useT } from "../../i18n/useT";
 const FILTERS = [
   { key: "all", label: "All" },
   { key: "easy", label: "Easy" },
@@ -19,6 +20,7 @@ const STATUS_ICON = {
 };
 
 export default function PracticePage({ stats, onOpenProblem }) {
+  const t = useT();
   const [problems, setProblems] = useState(null);
   const [error, setError] = useState(null);
   const [difficulty, setDifficulty] = useState("all");
@@ -31,7 +33,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
     let cancelled = false;
     listProblems()
       .then((res) => !cancelled && setProblems(res.data))
-      .catch((err) => !cancelled && setError(getErrorMessage(err, "Couldn't load the problem list.")));
+      .catch((err) => !cancelled && setError(getErrorMessage(err, t("Couldn't load the problem list."))));
     // The RL agent picks the next problem for the learner's current level.
     getLevel()
       .then((res) => !cancelled && setRecommended(res.data.recommended))
@@ -39,7 +41,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
     return () => {
       cancelled = true;
     };
-  }, [stats?.level?.level]);
+  }, [stats?.level?.level, t]);
 
   const topics = useMemo(
     () => [...new Set((problems || []).flatMap((p) => p.topics))].sort(),
@@ -58,8 +60,8 @@ export default function PracticePage({ stats, onOpenProblem }) {
   return (
     <div className="page page--wide">
       <header className="page-head">
-        <h1 className="page-title">Practice room</h1>
-        <p className="page-sub">Wrong submissions are fine: the assistant points out the mistake, gives step-by-step hints (using your documents) and picks the next problem to match your level.</p>
+        <h1 className="page-title">{t("Practice room")}</h1>
+        <p className="page-sub">{t("Wrong submissions are fine: the assistant points out the mistake, gives step-by-step hints (using your documents) and picks the next problem to match your level.")}</p>
       </header>
 
       <StatsBar stats={stats} />
@@ -69,8 +71,8 @@ export default function PracticePage({ stats, onOpenProblem }) {
           <Icon name="play" size={18} />
           <span className="next-up-text">
             <span className="next-up-label">
-              {next.reason === "in_progress" ? "Continue the problem in progress" : "Suggested by the assistant for your level"}
-              {stats?.streak && !stats.streak.today_done ? " · keep today's streak" : ""}
+              {next.reason === "in_progress" ? t("Continue the problem in progress") : t("Suggested by the assistant for your level")}
+              {stats?.streak && !stats.streak.today_done ? t(" · keep today's streak") : ""}
             </span>
             <span className="next-up-title">{next.title}</span>
           </span>
@@ -79,7 +81,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
       )}
 
       <div className="pr-toolbar">
-        <div className="segmented" role="group" aria-label="Filter by difficulty">
+        <div className="segmented" role="group" aria-label={t("Filter by difficulty")}>
           {FILTERS.map((f) => (
             <button key={f.key} type="button" aria-pressed={difficulty === f.key} onClick={() => setDifficulty(f.key)}>
               {f.label}
@@ -87,24 +89,24 @@ export default function PracticePage({ stats, onOpenProblem }) {
           ))}
         </div>
         {topics.length > 0 && (
-          <select className="input pr-select" value={topic} onChange={(e) => setTopic(e.target.value)} aria-label="Topic">
-            <option value="">All topics</option>
-            {topics.map((t) => (
-              <option key={t} value={t}>{t}</option>
+          <select className="input pr-select" value={topic} onChange={(e) => setTopic(e.target.value)} aria-label={t("Topic")}>
+            <option value="">{t("All topics")}</option>
+            {topics.map((tp) => (
+              <option key={tp} value={tp}>{tp}</option>
             ))}
           </select>
         )}
         <label className="pr-check">
           <input type="checkbox" checked={hideSolved} onChange={(e) => setHideSolved(e.target.checked)} />
-          Hide solved problems
+          {t("Hide solved problems")}
         </label>
-        {problems && <span className="pr-count">{solvedCount}/{problems.length} solved</span>}
+        {problems && <span className="pr-count">{t("{solved}/{total} solved", { solved: solvedCount, total: problems.length })}</span>}
       </div>
 
       {error && <div className="note note--err">{error}</div>}
-      {!problems && !error && <p className="page-sub"><span className="spinner" /> Loading…</p>}
+      {!problems && !error && <p className="page-sub"><span className="spinner" /> {t("Loading…")}</p>}
       {problems && problems.length === 0 && (
-        <div className="card card-pad"><p className="page-sub">No problems have been published yet. Check back later!</p></div>
+        <div className="card card-pad"><p className="page-sub">{t("No problems have been published yet. Check back later!")}</p></div>
       )}
 
       {visible.length > 0 && (
@@ -121,11 +123,11 @@ export default function PracticePage({ stats, onOpenProblem }) {
                     <span className="problem-title">{p.title}</span>
                     {p.topics.length > 0 && (
                       <span className="problem-tags">
-                        {p.topics.map((t) => <span key={t} className="tag">{t}</span>)}
+                        {p.topics.map((tp) => <span key={tp} className="tag">{tp}</span>)}
                       </span>
                     )}
                   </span>
-                  <span className="problem-solvers" title="Members who solved it">{p.solvers} solvers</span>
+                  <span className="problem-solvers" title={t("Members who solved it")}>{t("{n} solvers", { n: p.solvers })}</span>
                   <DifficultyBadge value={p.difficulty} />
                 </button>
               </li>
@@ -133,7 +135,7 @@ export default function PracticePage({ stats, onOpenProblem }) {
           })}
         </ul>
       )}
-      {problems && problems.length > 0 && visible.length === 0 && <p className="page-sub">No problems match the filter.</p>}
+      {problems && problems.length > 0 && visible.length === 0 && <p className="page-sub">{t("No problems match the filter.")}</p>}
     </div>
   );
 }

@@ -26,7 +26,10 @@ from app.api.endpoints import (
     practice,
     practice_admin,
     quiz,
+    school,
+    school_admin,
     speech,
+    teacher,
 )
 from app.api.security.rate_limiter import limiter
 from app.config import settings
@@ -37,8 +40,10 @@ from app.core.llm_engine import llm_engine
 from app.core.request_limits import UploadSizeLimitMiddleware
 from app.core.schema import ensure_schema
 from app.core.security_check import enforce_jwt_secret
+from app.document_index.catalog import dispatch_forever
 from app.practice.authoring import jobs as authoring_jobs
 from app.rag import vector_store as vs
+from app.school import jobs as school_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +130,9 @@ class UnhandledErrorMiddleware:
 async def lifespan(_app):
     # Fail fast: with a default/weak JWT_SECRET, anyone can forge tokens. This must run BEFORE anything else.
     enforce_jwt_secret(settings.jwt_secret, settings.app_env)
+    index_enabled = settings.index_service_url or settings.index_jobs_enabled or settings.index_relay_enabled
+    if index_enabled and not settings.index_service_token:
+        raise RuntimeError("Set INDEX_SERVICE_TOKEN before enabling the document index service")
 
     # A pre-existing database may lack columns/tables required by the current code (Postgres only runs the
     # migrations itself when the volume is empty) -> user queries raise UndefinedColumnError and login returns 500.
@@ -154,23 +162,35 @@ async def lifespan(_app):
             logger.warning("Marked %d interrupted problem-generation job(s) as failed.", interrupted)
     except Exception:  # noqa: BLE001
         logger.warning("Could not recover problem-generation jobs", exc_info=True)
+    # Same for the AI steps of class practice tests (app/school/jobs.py): put them back so the teacher can retry.
+    try:
+        async with coredb.async_session() as session:
+            interrupted = await school_jobs.recover_interrupted(session)
+        if interrupted:
+            logger.warning("Reset %d interrupted practice-test AI job(s).", interrupted)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not recover practice-test AI jobs", exc_info=True)
 
     def _warm():
         try:
-            vs._get_embedding_model().encode("warmup")
-            rr = vs._get_reranker()
-            if rr:
-                rr.predict([("warmup", "warmup")])
+            if not settings.index_service_url:
+                vs._get_embedding_model().encode("warmup")
+                rr = vs._get_reranker()
+                if rr:
+                    rr.predict([("warmup", "warmup")])
             llm_engine.generate_rag_response("hi", "Reply with one word.", max_tokens=1)
         except Exception:
             logger.warning("Warmup failed, continuing without it", exc_info=True)
     warmup_task = asyncio.create_task(run_in_threadpool(_warm))
+    tasks = [warmup_task]
+    if settings.index_jobs_enabled or settings.index_relay_enabled:
+        tasks.append(asyncio.create_task(dispatch_forever()))
     try:
         yield
     finally:
-        if not warmup_task.done():
-            warmup_task.cancel()
-            await asyncio.gather(warmup_task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 app = FastAPI(title="AI Study Assistant", version="0.1.0", lifespan=lifespan)
 
@@ -224,6 +244,7 @@ app.add_middleware(
     allow_credentials=True,       # allow cookies / Authorization headers
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
+    expose_headers=["Content-Disposition"],
 )
 
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
@@ -240,6 +261,9 @@ app.include_router(kids_vietnamese.router, prefix="/api/kids", tags=["kids"])
 app.include_router(kids_writing.router, prefix="/api/kids", tags=["kids"])
 app.include_router(practice.router, prefix="/api/practice", tags=["practice"])
 app.include_router(practice_admin.router, prefix="/api/practice/admin", tags=["practice-admin"])
+app.include_router(school_admin.router, prefix="/api/admin/school", tags=["school-admin"])
+app.include_router(teacher.router, prefix="/api/teacher", tags=["teacher"])
+app.include_router(school.router, prefix="/api/school", tags=["school"])
 
 @app.get("/health")
 async def health(response: Response, db: AsyncSession = Depends(get_db)):

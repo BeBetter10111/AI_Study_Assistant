@@ -294,3 +294,41 @@
   margin-top: 4px;
   color: var(--muted);
 }
+.fam-mastery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  cursor: help;
+}
+.fam-mastery-label {
+  color: var(--muted);
+}
+.fam-mastery-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.fam-mastery-dots > span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--active);
+}
+.fam-mastery--weak > span.is-on {
+  background: var(--danger);
+}
+.fam-mastery--learning > span.is-on {
+  background: var(--warn);
+}
+.fam-mastery--strong > span.is-on {
+  background: var(--ok);
+}
+.fam-mastery-text {
+  font-weight: 600;
+}
+.fam-mastery-from {
+  font-weight: 400;
+  color: var(--muted);
+}

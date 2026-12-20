@@ -1,0 +1,26 @@
+# Apply after the scoped reads and legacy documents have passed staging smoke tests.
+services:
+  backend-ai:
+    environment:
+      AUTO_MIGRATE_SCHEMA: "false"
+      INDEX_JOBS_ENABLED: "true"
+      INDEX_RELAY_ENABLED: "true"
+      INDEX_SERVICE_URL: http://document-index-api:8010
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+  qdrant:
+    networks: !override [index_store]
+    ports: !reset []
+  celery-worker:
+    profiles: [legacy-document-worker]
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  minio:
+    ports: !reset []

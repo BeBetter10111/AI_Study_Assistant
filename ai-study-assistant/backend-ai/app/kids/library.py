@@ -6,8 +6,8 @@ the matching grade searches them alongside their own documents:
 * a library document is a normal ``documents`` row with ``is_library = true`` + ``grade_level`` / ``subject`` /
   ``textbook_series`` (bộ sách). It is owned by the administrator who uploaded it (so the normal delete path works);
 * every Qdrant point of it carries ``library / grade / subject / series`` (+ ``lesson`` when detected), and the
-  search filter becomes ``owner_id == me  OR  (library AND grade == my grade AND series in {my series, shared})``;
-* adults (no ``grade_level``) never see the library, so their behaviour is unchanged.
+  learner searches combine personal/family documents with textbooks of the matching grade and series;
+* administrators retain access to the textbooks they uploaded.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, or_
 
+from app.api.dependencies import is_admin
 from app.kids import grade_of
 
 # Subjects of the GDPT 2018 programme (code -> display name). Codes are stored; names are for the UI.
@@ -68,20 +69,33 @@ def scope_for(user: Any) -> Optional[LibraryScope]:
     return LibraryScope(grade=grade, series=series if series in SERIES else None)
 
 
-def readable_document_clause(user: Any, owner_ids: Optional[List[Any]] = None):
-    """SQLAlchemy condition: the user's own documents (or those of ``owner_ids`` = their family), plus library
-    books of their grade/series."""
+def managed_library_owner(user: Any) -> Optional[str]:
+    """An administrator can also use textbooks they uploaded themselves."""
+    return str(user.id) if is_admin(user) else None
+
+
+def library_document_clause(scope: LibraryScope):
     from app.models.models import Document
 
-    own = Document.owner_id.in_(owner_ids) if owner_ids else Document.owner_id == user.id
-    scope = scope_for(user)
-    if scope is None:
-        return own
     library = and_(Document.is_library.is_(True), Document.grade_level == scope.grade)
     allowed = scope.allowed_series()
     if allowed is not None:
         library = and_(library, or_(Document.textbook_series.in_(allowed), Document.textbook_series.is_(None)))
-    return or_(own, library)
+    return library
+
+
+def readable_document_clause(user: Any, owner_ids: Optional[List[Any]] = None):
+    """Personal documents from the user's family and textbooks in the user's library scope."""
+    from app.models.models import Document
+
+    owners = Document.owner_id.in_(owner_ids) if owner_ids else Document.owner_id == user.id
+    clauses = [and_(owners, Document.is_library.is_not(True))]
+    if managed_library_owner(user) is not None:
+        clauses.append(and_(Document.owner_id == user.id, Document.is_library.is_(True)))
+    scope = scope_for(user)
+    if scope is not None:
+        clauses.append(library_document_clause(scope))
+    return or_(*clauses)
 
 
 def payload_for(grade: int, subject: str, series: Optional[str]) -> Dict[str, Any]:

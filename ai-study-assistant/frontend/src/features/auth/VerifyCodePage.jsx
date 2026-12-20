@@ -3,10 +3,12 @@ import { forgotPassword, getErrorMessage, verifyResetCode } from "../../services
 import { authStyles as styles } from "./authStyles";
 import AuthFooterLinks from "./AuthFooterLinks";
 
+import { useT } from "../../i18n/useT";
 const RESEND_COOLDOWN_S = 60; // Matches PASSWORD_RESET_RESEND_COOLDOWN_S on the backend.
 
 // Step 2: the user opens the email, copies the UUID code, and pastes it here.
 export default function VerifyCodePage({ email, onVerified, onChangeEmail, onGoLogin, onGoSignup }) {
+  const t = useT();
   const [code, setCode] = useState("");
   const [error, setError] = useState(null);
   const [info, setInfo] = useState(null);
@@ -30,7 +32,7 @@ export default function VerifyCodePage({ email, onVerified, onChangeEmail, onGoL
       const res = await verifyResetCode(email, value);
       onVerified(res.data.reset_token);
     } catch (err) {
-      setError(getErrorMessage(err, "Verification failed. Please try again."));
+      setError(getErrorMessage(err, t("Verification failed. Please try again.")));
     } finally {
       setIsLoading(false);
     }
@@ -44,31 +46,30 @@ export default function VerifyCodePage({ email, onVerified, onChangeEmail, onGoL
       await forgotPassword(email);
       setCooldown(RESEND_COOLDOWN_S);
       setCode("");
-      setInfo("A new code has been sent. Previous codes are no longer valid.");
+      setInfo(t("A new code has been sent. Previous codes are no longer valid."));
     } catch (err) {
-      setError(getErrorMessage(err, "Could not resend the code."));
+      setError(getErrorMessage(err, t("Could not resend the code.")));
     }
   };
 
   return (
     <div style={styles.page}>
-      <h1 style={styles.appTitle}>AI Study Assistant</h1>
+      <h1 style={styles.appTitle}>{t("AI Study Assistant")}</h1>
       <div style={styles.card}>
-        <h2 style={styles.cardTitle}>Verify your UUID</h2>
+        <h2 style={styles.cardTitle}>{t("Verify your UUID")}</h2>
         <p style={styles.cardSubtitle}>
-          Enter the UUID we sent to <strong>{email}</strong> to verify. Check your spam folder if you
-          don&apos;t see it.
+          {t("Enter the UUID we sent to")} <strong>{email}</strong> {t("to verify. Check your spam folder if you don't see it.")}
         </p>
 
         <form onSubmit={handleVerify} style={styles.form}>
           <div style={styles.fieldGroup}>
-            <label style={styles.label}>UUID</label>
+            <label style={styles.label}>{t("UUID")}</label>
             <input
               style={styles.input}
               type="text"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+              placeholder={t("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")}
               autoComplete="one-time-code"
               spellCheck={false}
               disabled={isLoading}
@@ -89,10 +90,10 @@ export default function VerifyCodePage({ email, onVerified, onChangeEmail, onGoL
             onClick={handleResend}
             disabled={cooldown > 0}
           >
-            {cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}
+            {cooldown > 0 ? t("Resend code in {n}s", { n: cooldown }) : t("Resend code")}
           </button>
           <button type="button" style={styles.linkButton} onClick={onChangeEmail}>
-            Use a different email
+            {t("Use a different email")}
           </button>
         </form>
 

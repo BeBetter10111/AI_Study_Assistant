@@ -79,7 +79,7 @@ def test_search_hits_completes_legal_articles(monkeypatch):
     sibling = {**HIT, "chunk_index": 1, "article_key": "2:5", "expanded": True}
     monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [legal_hit])
     monkeypatch.setattr(chat_module.vector_store, "expand_legal_articles",
-                        lambda hits, owner_id=None: [*hits, sibling])
+                        lambda hits, **kwargs: [*hits, sibling])
     hits = chat_module._search_hits("Điều 5 quy định gì?", 4, None, "owner")
     assert [h["chunk_index"] for h in hits] == [0, 1]
 

@@ -2,12 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteDocument, getErrorMessage, listAllDocuments, listLibrary, uploadLibraryBook } from "../../services/api";
 import { BOOK_SERIES, GRADES, SHARED_SERIES, SUBJECTS } from "../../utils/library";
 
-const STATUS_TEXT = { pending: "Waiting in queue…", chunking: "Processing…", embedded: "Ready", failed: "Failed" };
+import { useT } from "../../i18n/useT";
+import { msg } from "../../i18n/language";
+const STATUS_TEXT = {
+  pending: msg("Waiting in queue…"),
+  chunking: msg("Processing…"),
+  embedded: msg("Ready"),
+  failed: msg("Failed"),
+};
 const ACCEPT = ".pdf,.docx,.pptx,.md";
 
 // Admin page for the shared textbook library: every learner of the chosen grade (and series) searches these books
 // alongside their own documents.
 export default function LibraryAdminPage() {
+  const t = useT();
   const [books, setBooks] = useState(null);
   const [userDocs, setUserDocs] = useState(null);   // every user's personal documents (admin oversight)
   const [form, setForm] = useState({ grade: "1", subject: "toan", series: "ket_noi" });
@@ -19,11 +27,11 @@ export default function LibraryAdminPage() {
   const refresh = useCallback(() => {
     listLibrary()
       .then((res) => setBooks(res.data))
-      .catch((err) => setMessage({ tone: "err", text: getErrorMessage(err, "Could not load the library.") }));
+      .catch((err) => setMessage({ tone: "err", text: getErrorMessage(err, t("Could not load the library.")) }));
     listAllDocuments()
       .then((res) => setUserDocs(res.data))
-      .catch((err) => setMessage({ tone: "err", text: getErrorMessage(err, "Could not load user documents.") }));
-  }, []);
+      .catch((err) => setMessage({ tone: "err", text: getErrorMessage(err, t("Could not load user documents.")) }));
+  }, [t]);
 
   useEffect(() => {
     refresh();
@@ -46,52 +54,51 @@ export default function LibraryAdminPage() {
     setMessage(null);
     try {
       await uploadLibraryBook(file, { grade: Number(form.grade), subject: form.subject, series: form.series });
-      setMessage({ tone: "ok", text: `"${file.name}" was added and is being processed.` });
+      setMessage({ tone: "ok", text: t("\"{name}\" was added and is being processed.", { name: file.name }) });
       setFile(null);
       if (fileInput.current) fileInput.current.value = "";
       refresh();
     } catch (err) {
-      setMessage({ tone: "err", text: getErrorMessage(err, "Could not upload the textbook.") });
+      setMessage({ tone: "err", text: getErrorMessage(err, t("Could not upload the textbook.")) });
     } finally {
       setBusy(false);
     }
   };
 
   const handleDelete = async (book) => {
-    if (!window.confirm(`Remove "${book.filename}" from the library for every learner?`)) return;
+    if (!window.confirm(t("Remove \"{name}\" from the library for every learner?", { name: book.filename }))) return;
     try {
       await deleteDocument(book.id);
       refresh();
     } catch (err) {
-      setMessage({ tone: "err", text: getErrorMessage(err, "Could not remove the textbook.") });
+      setMessage({ tone: "err", text: getErrorMessage(err, t("Could not remove the textbook.")) });
     }
   };
 
   const handleDeleteUserDoc = async (doc) => {
-    if (!window.confirm(`Delete "${doc.filename}" uploaded by ${doc.owner_name}? This cannot be undone.`)) return;
+    if (!window.confirm(t("Delete \"{name}\" uploaded by {owner}? This cannot be undone.", { name: doc.filename, owner: doc.owner_name }))) return;
     try {
       await deleteDocument(doc.id);
       refresh();
     } catch (err) {
-      setMessage({ tone: "err", text: getErrorMessage(err, "Could not delete the document.") });
+      setMessage({ tone: "err", text: getErrorMessage(err, t("Could not delete the document.")) });
     }
   };
 
   return (
     <div className="page page--wide">
       <header className="page-head">
-        <h1 className="page-title">Textbook library</h1>
+        <h1 className="page-title">{t("Textbook library")}</h1>
         <p className="page-sub">
-          Textbooks added here are searched by every learner of that grade (and textbook series), next to their own
-          documents. Learners cannot see or edit this page.
+          {t("Textbooks added here are searched by every learner of that grade (and textbook series), next to their own documents. Learners cannot see or edit this page.")}
         </p>
       </header>
 
       <form className="card card-pad" onSubmit={handleUpload}>
-        <h2 className="card-title">Add a textbook</h2>
+        <h2 className="card-title">{t("Add a textbook")}</h2>
         <div className="form-grid" style={{ marginTop: 16 }}>
           <div className="field">
-            <label className="label" htmlFor="lib-file">File</label>
+            <label className="label" htmlFor="lib-file">{t("File")}</label>
             <input
               id="lib-file"
               ref={fileInput}
@@ -102,29 +109,29 @@ export default function LibraryAdminPage() {
             />
           </div>
           <div className="field">
-            <label className="label" htmlFor="lib-grade">Grade</label>
+            <label className="label" htmlFor="lib-grade">{t("Grade")}</label>
             <select id="lib-grade" className="input" value={form.grade} onChange={setField("grade")}>
-              {GRADES.map((g) => <option key={g} value={String(g)}>Grade {g}</option>)}
+              {GRADES.map((g) => <option key={g} value={String(g)}>{t("Grade")} {g}</option>)}
             </select>
           </div>
           <div className="field">
-            <label className="label" htmlFor="lib-subject">Subject</label>
+            <label className="label" htmlFor="lib-subject">{t("Subject")}</label>
             <select id="lib-subject" className="input" value={form.subject} onChange={setField("subject")}>
               {SUBJECTS.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
             </select>
           </div>
           <div className="field">
-            <label className="label" htmlFor="lib-series">Textbook series</label>
+            <label className="label" htmlFor="lib-series">{t("Textbook series")}</label>
             <select id="lib-series" className="input" value={form.series} onChange={setField("series")}>
               {BOOK_SERIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
             </select>
             {form.series === SHARED_SERIES && (
-              <span className="field-hint">Shown to learners of this grade whatever series their school uses.</span>
+              <span className="field-hint">{t("Shown to learners of this grade whatever series their school uses.")}</span>
             )}
           </div>
         </div>
         <p className="field-hint" style={{ marginTop: 12 }}>
-          Lessons are detected from headings like “Bài 12. Phép cộng” so answers can cite the lesson and page.
+          {t("Lessons are detected from headings like “Bài 12. Phép cộng” so answers can cite the lesson and page.")}
         </p>
         {message && (
           <p className={`note note--${message.tone}`} role={message.tone === "err" ? "alert" : "status"} style={{ marginTop: 12 }}>
@@ -133,26 +140,26 @@ export default function LibraryAdminPage() {
         )}
         <div className="actions" style={{ marginTop: 16 }}>
           <button type="submit" className="btn btn--primary" disabled={!file || busy}>
-            {busy ? "Uploading…" : "Add to library"}
+            {busy ? t("Uploading…") : t("Add to library")}
           </button>
         </div>
       </form>
 
       <section className="card card-pad">
-        <h2 className="card-title">Books</h2>
+        <h2 className="card-title">{t("Books")}</h2>
         {books === null ? (
-          <p className="page-sub"><span className="spinner" /> Loading…</p>
+          <p className="page-sub"><span className="spinner" /> {t("Loading…")}</p>
         ) : books.length === 0 ? (
-          <p className="page-sub">No textbooks yet.</p>
+          <p className="page-sub">{t("No textbooks yet.")}</p>
         ) : (
           <table className="coin-table" style={{ marginTop: 12, width: "100%" }}>
             <thead>
               <tr>
-                <th>Book</th>
-                <th>Grade</th>
-                <th>Subject</th>
-                <th>Series</th>
-                <th>Status</th>
+                <th>{t("Book")}</th>
+                <th>{t("Grade")}</th>
+                <th>{t("Subject")}</th>
+                <th>{t("Series")}</th>
+                <th>{t("Status")}</th>
                 <th />
               </tr>
             </thead>
@@ -168,7 +175,7 @@ export default function LibraryAdminPage() {
                   </td>
                   <td>
                     <button type="button" className="btn btn--danger" onClick={() => handleDelete(b)}>
-                      Remove
+                      {t("Remove")}
                     </button>
                   </td>
                 </tr>
@@ -179,22 +186,21 @@ export default function LibraryAdminPage() {
       </section>
 
       <section className="card card-pad">
-        <h2 className="card-title">Users' personal documents</h2>
+        <h2 className="card-title">{t("Users' personal documents")}</h2>
         <p className="page-sub">
-          Personal documents are private to their owner and the owner's family. As an administrator you can review and
-          remove them here.
+          {t("Personal documents are private to their owner and the owner's family. As an administrator you can review and remove them here.")}
         </p>
         {userDocs === null ? (
-          <p className="page-sub"><span className="spinner" /> Loading…</p>
+          <p className="page-sub"><span className="spinner" /> {t("Loading…")}</p>
         ) : userDocs.length === 0 ? (
-          <p className="page-sub">No personal documents yet.</p>
+          <p className="page-sub">{t("No personal documents yet.")}</p>
         ) : (
           <table className="coin-table" style={{ marginTop: 12, width: "100%" }}>
             <thead>
               <tr>
-                <th>Document</th>
-                <th>Owner</th>
-                <th>Status</th>
+                <th>{t("Document")}</th>
+                <th>{t("Owner")}</th>
+                <th>{t("Status")}</th>
                 <th />
               </tr>
             </thead>
@@ -208,7 +214,7 @@ export default function LibraryAdminPage() {
                   </td>
                   <td>
                     <button type="button" className="btn btn--danger" onClick={() => handleDeleteUserDoc(d)}>
-                      Delete
+                      {t("Delete")}
                     </button>
                   </td>
                 </tr>

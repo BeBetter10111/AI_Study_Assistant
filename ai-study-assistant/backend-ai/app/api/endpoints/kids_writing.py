@@ -27,8 +27,7 @@ from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
 from app.core.concurrency import gate
 from app.core.llm_engine import llm_engine
-from app.kids import grade_of
-from app.kids import moderation
+from app.kids import grade_of, moderation
 from app.kids import writing as wr
 from app.models.models import SkillAttempt, User
 

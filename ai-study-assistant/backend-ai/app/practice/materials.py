@@ -16,13 +16,16 @@ from typing import Dict, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
+from app.document_index import client as index_client
 from app.models.models import Document
 
 logger = logging.getLogger(__name__)
 
 SNIPPET_CHARS = 280
+CITATION_HEADING = "**Review in your documents**"
 
 # Diagnosis category -> the concept a course document would explain (Vietnamese + common English terms,
 # because course material mixes both).
@@ -65,6 +68,10 @@ def find_materials(owner_id: str, query: str, limit: int = 2) -> List[Dict]:
     except Exception:  # noqa: BLE001 - material is a bonus, never a reason to fail a hint
         logger.warning("Course-material search failed", exc_info=True)
         return []
+    return _material_from_hits(hits, limit)
+
+
+def _material_from_hits(hits: list[dict], limit: int) -> List[Dict]:
     out = []
     for hit in hits:
         similarity = hit.get("vector_score")
@@ -75,6 +82,7 @@ def find_materials(owner_id: str, query: str, limit: int = 2) -> List[Dict]:
             continue
         out.append({
             "document_id": str(hit.get("document_id") or ""),
+            "index_revision": hit.get("index_revision"),
             "snippet": text[:SNIPPET_CHARS] + ("…" if len(text) > SNIPPET_CHARS else ""),
             "page_number": hit.get("page_number"),
             "slide_number": hit.get("slide_number"),
@@ -86,6 +94,13 @@ def find_materials(owner_id: str, query: str, limit: int = 2) -> List[Dict]:
     return out
 
 
+async def search_materials(owner_id, query: str, limit: int = 2) -> List[Dict]:
+    if index_client.scoped_reads_enabled():
+        hits = await index_client.search(owner_id, query, limit + 2, policy="owner")
+        return _material_from_hits(hits, limit)
+    return await run_in_threadpool(find_materials, str(owner_id), query, limit=limit)
+
+
 async def attach_filenames(db: AsyncSession, owner_id, materials: List[Dict]) -> List[Dict]:
     ids = []
     for m in materials:
@@ -93,12 +108,16 @@ async def attach_filenames(db: AsyncSession, owner_id, materials: List[Dict]) ->
             ids.append(uuid.UUID(m["document_id"]))
         except ValueError:
             continue
-    names = dict((await db.execute(
-        select(Document.id, Document.filename).where(Document.id.in_(ids), Document.owner_id == owner_id)
-    )).all()) if ids else {}
+    query = select(Document.id, Document.filename, Document.index_revision).where(
+        Document.id.in_(ids), Document.owner_id == owner_id,
+    )
+    if index_client.scoped_reads_enabled():
+        query = query.where(Document.status == "embedded")
+    names = {doc: (name, rev) for doc, name, rev in (await db.execute(query)).all()} if ids else {}
     for m in materials:
         try:
-            m["filename"] = names.get(uuid.UUID(m["document_id"]))
+            name, revision = names.get(uuid.UUID(m["document_id"]), (None, None))
+            m["filename"] = name if not index_client.scoped_reads_enabled() or revision == m.get("index_revision") else None
         except ValueError:
             m["filename"] = None
     return [m for m in materials if m.get("filename")]  # only the learner's own, still-existing documents
@@ -123,7 +142,7 @@ def citation_block(materials: List[Optional[Dict]]) -> str:
     materials = [m for m in materials if m]
     if not materials:
         return ""
-    lines = ["", "", "**Review in your documents**", ""]
+    lines = ["", "", CITATION_HEADING, ""]
     for m in materials:
         lines.append(f"- *{_where(m)}*: {m['snippet']}")
     return "\n".join(lines)

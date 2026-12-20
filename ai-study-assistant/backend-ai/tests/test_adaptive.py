@@ -8,8 +8,7 @@ import pytest
 
 import app.core.database as coredb
 from app.api.security.rate_limiter import limiter
-from app.kids import adaptive
-from app.kids import examples
+from app.kids import adaptive, examples
 from app.kids import worksheet as ws
 from app.models.models import SkillAttempt
 

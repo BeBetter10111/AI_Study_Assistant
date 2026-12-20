@@ -1,4 +1,5 @@
 """Đọc hiểu: passages and questions, choosing the next passage, the parent's report and the endpoints."""
+import json
 import random
 import uuid
 
@@ -31,6 +32,71 @@ def test_passages_are_well_formed():
                 assert ev, q.text          # a detail question points at its sentence
     assert reading.evidence_for("rd_ga_me:1") == "Gà mẹ xù lông, dang rộng đôi cánh."
     assert reading.evidence_for("rd_ga_me:2") is None and reading.evidence_for("nope:1") is None
+
+
+def _good_passage(pid="rd_thu"):
+    return {"id": pid, "title": "Bài thử", "text": "Con mèo nằm sưởi nắng. Mèo kêu meo meo.", "questions": [
+        {"kind": "detail", "ask": "Con mèo làm gì?", "options": ["nằm sưởi nắng", "bắt chuột", "ngủ"],
+         "evidence": "Con mèo nằm sưởi nắng."},
+        {"kind": "word", "ask": "“Sưởi nắng” là gì?", "options": ["phơi mình cho ấm", "tắm", "chạy"],
+         "evidence": None},
+        {"kind": "main", "ask": "Bài nói về gì?", "options": ["con mèo", "con chó", "con gà"], "evidence": None},
+    ]}
+
+
+def _write(tmp_path, passages, grade=1, name=None):
+    (tmp_path / (name or f"lop{grade}.json")).write_text(
+        json.dumps({"grade": grade, "passages": passages}, ensure_ascii=False), encoding="utf-8")
+    return tmp_path
+
+
+def test_load_passages_from_files(tmp_path):
+    _write(tmp_path, [_good_passage("rd_b")], grade=2)
+    _write(tmp_path, [_good_passage("rd_a")], grade=1)
+    loaded = reading.load_passages(tmp_path)
+    assert [(p.id, p.grade) for p in loaded] == [("rd_a", 1), ("rd_b", 2)]
+    assert [q.id for q in loaded[0].questions] == ["rd_a:0", "rd_a:1", "rd_a:2"]
+    assert loaded[0].questions[1].skill == "tv_read_word" and loaded[0].questions[0].answer == "nằm sưởi nắng"
+
+
+def _broken(**change):
+    p = _good_passage()
+    q = change.pop("q", None)
+    if q is not None:
+        p["questions"][0].update(q)
+    p.update(change)
+    return p
+
+
+@pytest.mark.parametrize("passage, message", [
+    (_broken(id="Bài 1"), "id"),
+    (_broken(title=""), "title"),
+    (_broken(questions=_good_passage()["questions"][:2]), "at least 3 questions"),
+    (_broken(q={"kind": "chi_tiet"}), "kind"),
+    (_broken(q={"options": ["nằm sưởi nắng", "ngủ"]}), "options"),
+    (_broken(q={"options": ["ngủ", "ngủ", "bắt chuột"]}), "differ"),
+    (_broken(q={"evidence": "Con mèo nằm phơi nắng."}), "copied exactly"),
+    (_broken(q={"evidence": None}), "needs its evidence"),
+    (_broken(questions=[_good_passage()["questions"][0]] * 3), "main or infer"),
+])
+def test_a_broken_passage_names_file_passage_and_question(tmp_path, passage, message):
+    _write(tmp_path, [passage])
+    with pytest.raises(reading.PassageError, match=message) as err:
+        reading.load_passages(tmp_path)
+    assert "lop1.json" in str(err.value)
+
+
+def test_a_broken_file(tmp_path):
+    _write(tmp_path, [_good_passage()])
+    _write(tmp_path, [_good_passage()], grade=2)
+    with pytest.raises(reading.PassageError, match="already used in lop1.json"):
+        reading.load_passages(tmp_path)
+    (tmp_path / "lop2.json").write_text("{", encoding="utf-8")
+    with pytest.raises(reading.PassageError, match="not valid JSON"):
+        reading.load_passages(tmp_path)
+    _write(tmp_path, [_good_passage("rd_c")], grade=3, name="lop2.json")
+    with pytest.raises(reading.PassageError, match="grade"):
+        reading.load_passages(tmp_path)
 
 
 def test_longer_passages_for_older_grades():

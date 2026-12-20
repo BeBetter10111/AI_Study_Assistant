@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import KidChat from "./KidChat";
 import KidDrill from "./KidDrill";
+import KidClassExam from "./KidClassExam";
+import KidEnglish from "./KidEnglish";
 import KidReading from "./KidReading";
 import KidWriting from "./KidWriting";
 import KidTvPractice from "./KidTvPractice";
 import KidReview from "./KidReview";
 import KidScenery, { KidMascot } from "./KidScenery";
+import ListenButton from "./ListenButton";
+import { speakVietnamese } from "./speech";
 import { BADGES } from "./stars";
-import { getErrorMessage, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
+import { kidErrorMessage, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
 import "./kids.css";
 
 // Primary-school learners (profile grade 1–5) get this screen instead of the full app: four big picture buttons,
@@ -33,7 +37,18 @@ const SUBJECT_EMOJI = {
   khac: "📘",
 };
 
+// Lớp 1 (most cannot read yet in the first term) gets fewer, bigger tiles without the small print, in the order of
+// what the year is about: học vần first, then chính tả and đọc, then sums. Each tile says its name when tapped, and
+// every exercise behind them reads its questions aloud (`readAloud`). "Hỏi bài", "Làm bài tập" and "Sách của em"
+// need typing or reading, so they are left out; the stars stay one tap away in the top bar.
+const GRADE1_VIEWS = ["phonics", "math", "english", "spelling", "reading", "drill", "review"];
+
+const EXAM_TILE = { view: "exams", emoji: "📝", title: "Bài kiểm tra", sub: "Bài thầy cô giao cho lớp", tone: "yellow" };
+
 const TILES = [
+  { view: "math", emoji: "🔢", title: "Toán", sub: "Đếm, so sánh, hình, xem giờ", tone: "green", maxGrade: 1 },
+  { view: "english", emoji: "🌍", title: "Tiếng Anh", sub: "Nghe từ, nhìn hình, nhớ nghĩa", tone: "orange" },
+  { view: "phonics", emoji: "🔡", title: "Học vần", sub: "Âm, vần, dấu thanh, ghép tiếng", tone: "pink", maxGrade: 1 },
   { view: "ask", emoji: "💬", title: "Hỏi bài", sub: "Hỏi điều em muốn biết", tone: "blue" },
   { view: "homework", emoji: "✏️", title: "Làm bài tập", sub: "Mình gợi ý từng bước", tone: "orange" },
   { view: "books", emoji: "📚", title: "Sách của em", sub: "Hỏi về bài trong sách", tone: "green" },
@@ -46,6 +61,17 @@ const TILES = [
   { view: "writing", emoji: "✍️", title: "Viết đoạn văn", sub: "Tiếng Việt: em tự viết, cô nhận xét", tone: "purple", minGrade: 2 },
 ];
 
+// A pupil of a school class (signed in with the class code) also sees the tests the teacher published, first.
+const tilesFor = (grade, inClass = false) => [
+  ...(inClass ? [EXAM_TILE] : []),
+  ...(grade === 1
+    ? GRADE1_VIEWS.map((v) => TILES.find((t) => t.view === v))
+    : TILES.filter((t) => (!t.minGrade || grade >= t.minGrade) && (!t.maxGrade || grade <= t.maxGrade))),
+];
+
+const HOME_ASK = "Hôm nay em muốn làm gì nào? ✨";
+const HOME_ASK_GRADE1 = "Hôm nay em muốn học gì nào? Em chạm vào một ô nhé! ✨";
+
 const BOOK_TONES = ["green", "blue", "orange", "pink", "purple"];
 
 const TITLES = {
@@ -56,12 +82,16 @@ const TITLES = {
   stars: "Sao của em",
   review: "Thẻ ghi nhớ",
   drill: "Nhẩm nhanh",
+  phonics: "Học vần",
+  math: "Toán",
+  english: "Tiếng Anh",
   spelling: "Chính tả",
   words: "Luyện từ và câu",
   reading: "Đọc hiểu",
   writing: "Viết đoạn văn",
+  exams: "Bài kiểm tra",
 };
-const DIRECT_VIEWS = new Set(["stars", "books", "review", "drill", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
+const DIRECT_VIEWS = new Set(["exams", "stars", "books", "review", "drill", "english", "math", "phonics", "spelling", "words", "reading", "writing"]); // no fresh conversation needed
 
 const firstName = (profile) => {
   const full = (profile?.full_name || "").trim();
@@ -73,6 +103,7 @@ const bookTitle = (b) => b.filename.replace(/\.(pdf|docx|pptx|md)$/i, "").replac
 
 export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSwitchToParent, onSwitchChild }) {
   const grade = profile.grade_level;
+  const firstGrade = grade === 1;
   const isChild = Boolean(profile.is_child);
   const [view, setView] = useState("home");
   const [book, setBook] = useState(null);
@@ -174,18 +205,21 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
           <div className="kid-home">
             <div className="kid-greet">
               <KidMascot size="lg" />
-              <p className="kid-bubble kid-home-ask">
-                Hôm nay em muốn làm gì nào? ✨
-              </p>
+              <p className="kid-bubble kid-home-ask">{firstGrade ? HOME_ASK_GRADE1 : HOME_ASK}</p>
+              {firstGrade && <ListenButton text={HOME_ASK_GRADE1} label="Nghe" />}
             </div>
-            <div className="kid-tiles">
-              {TILES.filter((t) => !t.minGrade || grade >= t.minGrade).map((t, i, list) => (
+            <div className={`kid-tiles${firstGrade ? " kid-tiles--big" : ""}`}>
+              {tilesFor(grade, Boolean(profile.school_class_id)).map((t, i, list) => (
                 <button
                   key={t.view}
                   type="button"
                   className={`kid-tile kid-tile--${t.tone}${t.wide || (list.length % 2 && i === list.length - 1) ? " kid-tile--wide" : ""}`}
                   style={{ "--i": i }}
-                  onClick={() => (DIRECT_VIEWS.has(t.view) ? setView(t.view) : open(t.view))}
+                  onClick={() => {
+                    if (firstGrade) speakVietnamese(t.title); // a child who cannot read hears where they are going
+                    if (DIRECT_VIEWS.has(t.view)) setView(t.view);
+                    else open(t.view);
+                  }}
                 >
                   {t.view === "review" && dueCards > 0 && (
                     <span className="kid-tile-badge" aria-label={`${dueCards} thẻ cần ôn hôm nay`}>
@@ -196,7 +230,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
                     {t.emoji}
                   </span>
                   <span className="kid-tile-title">{t.title}</span>
-                  <span className="kid-tile-sub">{t.sub}</span>
+                  {!firstGrade && <span className="kid-tile-sub">{t.sub}</span>}
                 </button>
               ))}
             </div>
@@ -214,9 +248,11 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
         {!timeUp && view === "stars" && <StarsPage stars={stars} onHomework={() => open("homework")} />}
         {!timeUp && view === "review" && <KidReview grade={grade} onStar={earnStar} />}
         {!timeUp && view === "drill" && <KidDrill onStar={earnStar} />}
-        {!timeUp && (view === "spelling" || view === "words") && (
-          <KidTvPractice key={view} bank={view} onStar={earnStar} />
+        {!timeUp && ["math", "phonics", "spelling", "words"].includes(view) && (
+          <KidTvPractice key={view} bank={view} onStar={earnStar} readAloud={firstGrade} />
         )}
+        {!timeUp && view === "english" && <KidEnglish onStar={earnStar} readAloud={firstGrade} />}
+        {!timeUp && view === "exams" && <KidClassExam onStar={earnStar} readAloud={firstGrade} />}
         {!timeUp && view === "reading" && <KidReading onStar={earnStar} />}
         {!timeUp && view === "writing" && <KidWriting onStar={earnStar} />}
       </div>
@@ -235,6 +271,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
           <GrownUpGate
             onClose={() => setGrownUp(false)}
             onLogout={onLogout}
+            allowFullApp={!profile.school_class_id}
             onOpenFullApp={() => {
               setGrownUp(false);
               onOpenFullApp();
@@ -373,7 +410,7 @@ function ParentGate({ onClose, onUnlocked, onSwitchChild }) {
       onUnlocked(res.data.access_token);
     } catch (err) {
       setPassword("");
-      setError(getErrorMessage(err, "Mật khẩu của bố mẹ chưa đúng."));
+      setError(kidErrorMessage(err, "Mật khẩu của bố mẹ chưa đúng."));
     } finally {
       setBusy(false);
     }
@@ -416,10 +453,10 @@ function ParentGate({ onClose, onUnlocked, onSwitchChild }) {
 function VoiceHelp() {
   return (
     <details className="kid-gate-help">
-      <summary>🔊 Nút “Nghe” không đọc tiếng Việt?</summary>
+      <summary>🔊 Nút “Nghe” không đọc tiếng Việt / tiếng Anh?</summary>
       <p>
-        Máy cần có giọng đọc tiếng Việt. Cách nhanh nhất là mở trang này bằng Microsoft Edge (có sẵn giọng HoaiMy,
-        NamMinh). Hoặc cài thêm:
+        Máy cần có giọng đọc tiếng Việt (và tiếng Anh cho phần Tiếng Anh — hầu hết máy đã có sẵn). Cách nhanh nhất là
+        mở trang này bằng Microsoft Edge (có sẵn giọng HoaiMy, NamMinh và giọng tiếng Anh). Hoặc cài thêm:
       </p>
       <ul>
         <li>
@@ -438,7 +475,7 @@ function VoiceHelp() {
 }
 
 // Grown-ups only: a sum a young child cannot do yet, then log out or open the full app (profile, grade, settings).
-function GrownUpGate({ onClose, onLogout, onOpenFullApp }) {
+function GrownUpGate({ onClose, onLogout, onOpenFullApp, allowFullApp = true }) {
   const [sum] = useState(() => ({ a: 12 + Math.floor(Math.random() * 8), b: 6 + Math.floor(Math.random() * 4) }));
   const [value, setValue] = useState("");
   const [passed, setPassed] = useState(false);
@@ -493,9 +530,11 @@ function GrownUpGate({ onClose, onLogout, onOpenFullApp }) {
           </form>
         ) : (
           <div className="kid-gate-menu">
-            <button type="button" className="kid-btn kid-btn--big" onClick={onOpenFullApp}>
-              ⚙️ Mở giao diện đầy đủ (đổi lớp, cài đặt)
-            </button>
+            {allowFullApp && (
+              <button type="button" className="kid-btn kid-btn--big" onClick={onOpenFullApp}>
+                ⚙️ Mở giao diện đầy đủ (đổi lớp, cài đặt)
+              </button>
+            )}
             <button type="button" className="kid-btn kid-btn--danger" onClick={onLogout}>
               🚪 Đăng xuất
             </button>

@@ -65,3 +65,10 @@ def test_summary_dropped_only_when_its_detail_chunk_is_present():
     assert hybrid.drop_redundant_summaries([summ, detail]) == [detail]
     assert hybrid.drop_redundant_summaries([summ]) == [summ]
     assert other_page in hybrid.drop_redundant_summaries([other_page, detail])
+
+
+def test_duplicate_content_keeps_first_copy():
+    a = _hit("Sói thả  sóc ra.", chunk_index=91)
+    copy = {**_hit("sói thả sóc ra."), "document_id": "other-upload"}
+    b = _hit("Hải âu là loài chim của biển cả.")
+    assert hybrid.drop_duplicate_content([a, copy, b]) == [a, b]

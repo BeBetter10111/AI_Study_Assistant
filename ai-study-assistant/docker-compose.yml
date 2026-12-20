@@ -69,11 +69,20 @@ services:
 
   backend-ai:
     build: ./backend-ai
-    image: asa_backend:latest
+    image: ${STUDY_IMAGE:-asa_backend:latest}
     container_name: asa_backend
     # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
     init: true
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    # Development: set UVICORN_RELOAD=1 in .env and the API restarts by itself when a file under app/ changes (the
+    # code is mounted from ./backend-ai). Off by default, so a server deployed with this file never runs the reloader.
+    # Only app/ is watched: polling the whole mount (.venv, models, caches) would keep a CPU core busy, and a folder
+    # there that cannot be read stops the watcher. Uvicorn always watches its working directory too, so with the
+    # reloader it runs from /app/app (and imports from /app through --app-dir).
+    command: >-
+      sh -c 'if [ -n "$${UVICORN_RELOAD:-}" ];
+      then cd /app/app && exec uvicorn app.main:app --app-dir /app --host 0.0.0.0 --port 8000
+      --reload --reload-dir /app/app;
+      else exec uvicorn app.main:app --host 0.0.0.0 --port 8000; fi'
     env_file: .env
     environment:
       WATCHFILES_FORCE_POLLING: "true"
@@ -107,7 +116,7 @@ services:
 
   celery-worker:
     build: ./backend-ai
-    image: asa_backend:latest
+    image: ${STUDY_IMAGE:-asa_backend:latest}
     container_name: asa_worker
     # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
     init: true
@@ -130,7 +139,7 @@ services:
   # never delays a verdict. Talks to the judge over the internal judge_net network.
   practice-worker:
     build: ./backend-ai
-    image: asa_backend:latest
+    image: ${STUDY_IMAGE:-asa_backend:latest}
     container_name: asa_practice_worker
     # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
     init: true
@@ -148,6 +157,34 @@ services:
       - ./backend-ai:/app
       - onnx_models:/home/app/models
       - hf_cache:/home/app/.cache/huggingface
+
+  # Periodic RAGAS evaluation (app/rag/eval_scheduler.py). Opt-in: starts only with the "eval" profile —
+  #   docker compose --profile eval up -d        or COMPOSE_PROFILES=eval in .env
+  # Schedule and datasets: RAGAS_SCHEDULE_* / RAGAS_*EVAL_SET in .env. Reports go to the eval_results volume:
+  #   docker compose cp ragas-eval:/home/app/eval_results ./eval_results
+  # Run now, without waiting for the schedule:
+  #   docker compose exec ragas-eval python -m app.rag.eval_scheduler --once
+  ragas-eval:
+    build: ./backend-ai
+    image: ${STUDY_IMAGE:-asa_backend:latest}
+    container_name: asa_ragas_eval
+    profiles: [eval]
+    init: true
+    command: python -u -m app.rag.eval_scheduler
+    env_file: .env
+    environment:
+      RAGAS_OUTPUT_DIR: /home/app/eval_results
+    depends_on:
+      backend-ai:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    volumes:
+      - ./backend-ai:/app
+      - onnx_models:/home/app/models
+      - hf_cache:/home/app/.cache/huggingface
+      - eval_results:/home/app/eval_results
 
   # Code judge: runs untrusted code (submissions, AI-written solutions/generators) inside nsjail.
   # - Image contains only backend-ai/judge/ (no DB credentials, no models); its only secret is JUDGE_TOKEN.
@@ -210,3 +247,4 @@ volumes:
   minio_data:
   onnx_models:
   hf_cache:
+  eval_results:

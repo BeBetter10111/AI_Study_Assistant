@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../../i18n/useT";
 import {
   deleteExam, generateExam, getErrorMessage, getExam, getWeakTopics, listExams, submitExam,
 } from "../../services/api";
@@ -17,7 +18,8 @@ function Bar({ value, low, high, weak }) {
 }
 
 // Exam-prep mode: syllabus -> exam -> server-side grading -> per-topic report.
-export default function ExamView({ documentId = null, scopeLabel = "All documents", onPracticeTopic }) {
+export default function ExamView({ documentId = null, scopeLabel, onPracticeTopic }) {
+  const t = useT();
   const [tab, setTab] = useState("new");
   const [phase, setPhase] = useState(PHASE.HOME);
   const [title, setTitle] = useState("");
@@ -39,18 +41,18 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
     try {
       setHistory((await listExams()).data);
     } catch (err) {
-      setError(getErrorMessage(err, "Could not load the exam list."));
+      setError(getErrorMessage(err, t("Could not load the exam list.")));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (tab === "history") refreshHistory();
     if (tab === "report") {
       getWeakTopics()
         .then((res) => setReport(res.data))
-        .catch((err) => setError(getErrorMessage(err, "Could not load the report.")));
+        .catch((err) => setError(getErrorMessage(err, t("Could not load the report."))));
     }
-  }, [tab, refreshHistory]);
+  }, [tab, refreshHistory, t]);
 
   const begin = (e) => {
     setExam(e);
@@ -76,7 +78,7 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
       });
       begin(res.data);
     } catch (err) {
-      setError(getErrorMessage(err, "Could not generate the exam."));
+      setError(getErrorMessage(err, t("Could not generate the exam.")));
     } finally {
       setBusy(false);
     }
@@ -93,11 +95,11 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
       setPhase(PHASE.RESULT);
     } catch (err) {
       submittingRef.current = false;
-      setError(getErrorMessage(err, "Could not submit the exam."));
+      setError(getErrorMessage(err, t("Could not submit the exam.")));
     } finally {
       setBusy(false);
     }
-  }, [exam, answers]);
+  }, [exam, answers, t]);
 
   // Countdown; auto-submit when time is up.
   useEffect(() => {
@@ -115,7 +117,7 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
       begin((await getExam(id)).data);
       setTab("new");
     } catch (err) {
-      setError(getErrorMessage(err, "Could not open the exam."));
+      setError(getErrorMessage(err, t("Could not open the exam.")));
     }
   };
 
@@ -124,7 +126,7 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
       await deleteExam(id);
       refreshHistory();
     } catch (err) {
-      setError(getErrorMessage(err, "Could not delete the exam."));
+      setError(getErrorMessage(err, t("Could not delete the exam.")));
     }
   };
 
@@ -136,7 +138,7 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
         <header className="page-head">
           <h1 className="page-title">{exam.title}</h1>
           <p className="page-sub">
-            {answered}/{exam.num_questions} questions answered
+            {t("{answered}/{total} questions answered", { answered, total: exam.num_questions })}
             {secondsLeft != null && (
               <span className={`badge ${secondsLeft < 60 ? "badge--err" : "badge--ok"}`} style={{ marginLeft: 10 }}>
                 Time left: {fmtTime(secondsLeft)}
@@ -146,12 +148,12 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
         </header>
         {error && <p className="note note--err">{error}</p>}
         {exam.skipped_topics?.length > 0 && (
-          <p className="note">Topics with no matching document content were skipped: {exam.skipped_topics.join(", ")}.</p>
+          <p className="note">{t("Topics with no matching document content were skipped:")} {exam.skipped_topics.join(", ")}.</p>
         )}
         {exam.questions.map((q) => (
           <section key={q.index} className="card card-pad exam-q">
             <p className="field-hint">
-              Question {q.index + 1} · {q.topic}
+              {t("Question")} {q.index + 1} · {q.topic}
             </p>
             <h2 className="question">{q.question}</h2>
             <div className="options">
@@ -172,7 +174,7 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
         ))}
         <div className="actions">
           <button type="button" className="btn btn--primary btn--lg" disabled={busy} onClick={handleSubmit}>
-            {busy ? "Grading…" : "Submit exam"}
+            {busy ? t("Grading…") : t("Submit exam")}
           </button>
         </div>
       </div>
@@ -184,44 +186,44 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
     return (
       <div className="page">
         <header className="page-head">
-          <h1 className="page-title">Results</h1>
+          <h1 className="page-title">{t("Results")}</h1>
           <p className="page-sub">Graded on the server; answers are shown only after submission.</p>
         </header>
         <section className="card card-pad" style={{ display: "grid", gap: 14 }}>
           <div className="result-score">{result.score}%</div>
           <p className="page-sub">
-            Correct: {result.correct}/{result.total}
-            {result.unanswered > 0 ? ` · unanswered: ${result.unanswered}` : ""}
+            {t("Correct:")} {result.correct}/{result.total}
+            {result.unanswered > 0 ? t(" · unanswered: {n}", { n: result.unanswered }) : ""}
             {result.overtime ? " · overtime" : ""}
           </p>
-          <h3 className="card-title">By topic</h3>
-          {result.per_topic.map((t) => (
-            <div key={t.topic} className="topic-row">
-              <span>{t.topic}</span>
-              <Bar value={t.accuracy} weak={t.weak} />
-              <span className={`badge badge--${t.weak ? "err" : "ok"}`}>
-                {t.correct}/{t.total}
+          <h3 className="card-title">{t("By topic")}</h3>
+          {result.per_topic.map((tp) => (
+            <div key={tp.topic} className="topic-row">
+              <span>{tp.topic}</span>
+              <Bar value={tp.accuracy} weak={tp.weak} />
+              <span className={`badge badge--${tp.weak ? "err" : "ok"}`}>
+                {tp.correct}/{tp.total}
               </span>
             </div>
           ))}
           {result.weak_topics.length > 0 && (
             <div>
-              <h3 className="card-title">Needs review</h3>
+              <h3 className="card-title">{t("Needs review")}</h3>
               <div className="actions">
-                {result.weak_topics.map((t) => (
-                  <button key={t} type="button" className="btn" onClick={() => onPracticeTopic?.(t)}>
-                    Practice quiz: {t}
+                {result.weak_topics.map((tp) => (
+                  <button key={tp} type="button" className="btn" onClick={() => onPracticeTopic?.(tp)}>
+                    {t("Practice quiz:")} {tp}
                   </button>
                 ))}
               </div>
             </div>
           )}
         </section>
-        <h3 className="card-title" style={{ margin: "18px 0 8px" }}>Review answers</h3>
+        <h3 className="card-title" style={{ margin: "18px 0 8px" }}>{t("Review answers")}</h3>
         {result.review.map((r) => (
           <section key={r.index} className="card card-pad exam-q">
             <p className="field-hint">
-              Question {r.index + 1} · {r.topic} ·{" "}
+              {t("Question")} {r.index + 1} · {r.topic} ·{" "}
               <span className={`badge badge--${r.is_correct ? "ok" : "err"}`}>{r.is_correct ? "Correct" : "Incorrect"}</span>
             </p>
             <h2 className="question">{r.question}</h2>
@@ -243,10 +245,10 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
         ))}
         <div className="actions">
           <button type="button" className="btn btn--primary btn--lg" onClick={() => setPhase(PHASE.HOME)}>
-            Done
+            {t("Done")}
           </button>
           <button type="button" className="btn btn--lg" onClick={() => begin(exam)}>
-            Retake this exam
+            {t("Retake this exam")}
           </button>
         </div>
       </div>
@@ -257,11 +259,11 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
   return (
     <div className="page">
       <header className="page-head">
-        <h1 className="page-title">Exam Practice</h1>
-        <p className="page-sub">Create an exam from a syllabus, take it with a time limit, and review weak topics.</p>
+        <h1 className="page-title">{t("Exam Practice")}</h1>
+        <p className="page-sub">{t("Create an exam from a syllabus, take it with a time limit, and review weak topics.")}</p>
       </header>
       <div className="tabs" role="tablist">
-        {[["new", "Create"], ["history", "History"], ["report", "Weak topics"]].map(([key, label]) => (
+        {[["new", t("Create")], ["history", t("History")], ["report", t("Weak topics")]].map(([key, label]) => (
           <button key={key} type="button" role="tab" aria-selected={tab === key} className="tab" onClick={() => setTab(key)}>
             {label}
           </button>
@@ -272,36 +274,36 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
       {tab === "new" && (
         <section className="card card-pad" style={{ display: "grid", gap: 14 }}>
           <div className="field">
-            <label htmlFor="exam-title">Exam title (optional)</label>
+            <label htmlFor="exam-title">{t("Exam title (optional)")}</label>
             <input id="exam-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
           </div>
           <div className="field">
-            <label htmlFor="exam-syllabus">Syllabus (one topic per line)</label>
+            <label htmlFor="exam-syllabus">{t("Syllabus (one topic per line)")}</label>
             <textarea
               id="exam-syllabus"
               className="input"
               rows={6}
               value={syllabus}
               onChange={(e) => setSyllabus(e.target.value)}
-              placeholder={"1. Stacks and queues\n2. Linked lists\n3. Binary trees"}
+              placeholder={t("1. Stacks and queues\n2. Linked lists\n3. Binary trees")}
             />
           </div>
           <div className="exam-row">
             <div className="field">
-              <label htmlFor="exam-n">Number of questions</label>
+              <label htmlFor="exam-n">{t("Number of questions")}</label>
               <input id="exam-n" type="number" min={1} max={40} className="input input--num" value={numQuestions}
                 onChange={(e) => setNumQuestions(e.target.value)} />
             </div>
             <div className="field">
-              <label htmlFor="exam-d">Time limit (minutes, optional)</label>
+              <label htmlFor="exam-d">{t("Time limit (minutes, optional)")}</label>
               <input id="exam-d" type="number" min={1} max={600} className="input input--num" value={duration}
                 onChange={(e) => setDuration(e.target.value)} />
             </div>
           </div>
-          <p className="field-hint">Scope: {scopeLabel}. Questions are generated only from document content.</p>
+          <p className="field-hint">{t("Scope: {scope}. Questions are generated only from document content.", { scope: scopeLabel })}</p>
           <div className="actions">
             <button type="button" className="btn btn--primary btn--lg" disabled={busy || syllabus.trim().length < 3} onClick={handleGenerate}>
-              {busy ? "Generating exam…" : "Generate exam"}
+              {busy ? t("Generating exam…") : t("Generate exam")}
             </button>
           </div>
         </section>
@@ -310,21 +312,21 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
       {tab === "history" && (
         <section className="card card-pad">
           {history.length === 0 ? (
-            <p className="field-hint">No exams yet.</p>
+            <p className="field-hint">{t("No exams yet.")}</p>
           ) : (
             history.map((h) => (
               <div key={h.id} className="list-row">
                 <div>
                   <b>{h.title}</b>
                   <p className="field-hint">
-                    {h.num_questions} questions · {h.attempts} attempts
-                    {h.best_score != null ? ` · best ${h.best_score}%` : ""}
-                    {h.last_score != null ? ` · latest ${h.last_score}%` : ""}
+                    {t("{n} questions · {attempts} attempts", { n: h.num_questions, attempts: h.attempts })}
+                    {h.best_score != null ? t(" · best {score}%", { score: h.best_score }) : ""}
+                    {h.last_score != null ? t(" · latest {score}%", { score: h.last_score }) : ""}
                   </p>
                 </div>
                 <div className="actions">
-                  <button type="button" className="btn" onClick={() => retake(h.id)}>Take exam</button>
-                  <button type="button" className="btn" onClick={() => remove(h.id)}>Delete</button>
+                  <button type="button" className="btn" onClick={() => retake(h.id)}>{t("Take exam")}</button>
+                  <button type="button" className="btn" onClick={() => remove(h.id)}>{t("Delete")}</button>
                 </div>
               </div>
             ))
@@ -335,21 +337,21 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
       {tab === "report" && (
         <section className="card card-pad" style={{ display: "grid", gap: 12 }}>
           {!report ? (
-            <p className="field-hint">Loading…</p>
+            <p className="field-hint">{t("Loading…")}</p>
           ) : report.topics.length === 0 ? (
-            <p className="field-hint">No data yet. Complete at least one exam.</p>
+            <p className="field-hint">{t("No data yet. Complete at least one exam.")}</p>
           ) : (
             <>
               <p className="field-hint">
-                Based on {report.attempts_considered} attempts. Accuracy is Laplace-smoothed and shown with Wilson confidence intervals;
+                {t("Based on")} {report.attempts_considered} attempts. Accuracy is Laplace-smoothed and shown with Wilson confidence intervals;
                 topics with fewer than 3 questions are for reference only.
               </p>
-              {report.topics.map((t) => (
-                <div key={t.topic} className="topic-row">
-                  <span>{t.topic}</span>
-                  <Bar value={t.smoothed_accuracy} low={t.wilson_low} high={t.wilson_high} weak={t.weak} />
-                  <span className={`badge badge--${t.weak ? "err" : t.needs_more_data ? "warn" : "ok"}`}>
-                    {t.weak ? "Weak" : t.needs_more_data ? "More data needed" : "Good"} · {t.correct}/{t.total}
+              {report.topics.map((tp) => (
+                <div key={tp.topic} className="topic-row">
+                  <span>{tp.topic}</span>
+                  <Bar value={tp.smoothed_accuracy} low={tp.wilson_low} high={tp.wilson_high} weak={tp.weak} />
+                  <span className={`badge badge--${tp.weak ? "err" : tp.needs_more_data ? "warn" : "ok"}`}>
+                    {tp.weak ? t("Weak") : tp.needs_more_data ? t("More data needed") : t("Good")} · {tp.correct}/{tp.total}
                   </span>
                 </div>
               ))}
@@ -357,7 +359,7 @@ export default function ExamView({ documentId = null, scopeLabel = "All document
                 <div className="actions">
                   {report.recommendations.map((r) => (
                     <button key={r.topic} type="button" className="btn" onClick={() => onPracticeTopic?.(r.topic)}>
-                      Practice quiz: {r.topic}
+                      {t("Practice quiz:")} {r.topic}
                     </button>
                   ))}
                 </div>

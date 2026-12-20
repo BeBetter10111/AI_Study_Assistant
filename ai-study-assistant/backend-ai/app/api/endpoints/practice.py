@@ -19,7 +19,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -32,6 +31,7 @@ from app.config import settings
 from app.core import database as coredb
 from app.core.concurrency import gate
 from app.core.streaming import HEARTBEAT, SSE_KEEPALIVE, Done, run_with_heartbeat
+from app.document_index import client as index_client
 from app.models.models import (
     HintRequest,
     Problem,
@@ -269,6 +269,20 @@ def _free_diagnosis(diagnosis: Optional[Dict]) -> Optional[Dict]:
             "failed_tags": diagnosis.get("failed_tags") or {}}
 
 
+async def _read_hint(hint: HintRequest, diagnosis: Dict) -> dict:
+    content, source = hint.content, hint.source
+    if index_client.scoped_reads_enabled() and hint.level <= 2:
+        sources = hint.index_sources or {}
+        if sources:
+            current = await index_client.published(hint.user_id, policy="owner", candidates=sources)
+            stale = current != sources
+        else:
+            stale = materials.CITATION_HEADING in content
+        if stale:
+            content, source = hints.template_hint(diagnosis, hint.level), "template"
+    return {"level": hint.level, "name": hints.LEVEL_NAMES.get(hint.level, ""), "content": content, "source": source}
+
+
 @router.get("/submissions/{submission_id}")
 async def get_submission(submission_id: str, db: AsyncSession = Depends(get_db),
                          current_user: User = Depends(get_current_user)):
@@ -280,6 +294,7 @@ async def get_submission(submission_id: str, db: AsyncSession = Depends(get_db),
     problem_level = await _max_hint_level(db, current_user.id, sub.problem_id)
     sub_level = max((h.level for h in unlocked), default=0)
     can_hint = sub.status == "done" and sub.verdict not in NO_HINT_VERDICTS
+    diagnosis = _loads(sub.diagnosis_json, {}) or {}
     return {
         "id": str(sub.id),
         "problem": {"slug": problem.slug, "title": problem.title} if problem else None,
@@ -297,8 +312,7 @@ async def get_submission(submission_id: str, db: AsyncSession = Depends(get_db),
         "compile_line": results.get("compile_line"),
         "diagnosis": _free_diagnosis(_loads(sub.diagnosis_json)),
         "reward": _loads(sub.reward_json),
-        "hints": [{"level": h.level, "name": hints.LEVEL_NAMES.get(h.level, ""), "content": h.content,
-                   "source": h.source} for h in unlocked],
+        "hints": [await _read_hint(hint, diagnosis) for hint in unlocked],
         "next_hint_level": (min(hints.MAX_LEVEL, max(problem_level, sub_level) + 1)
                             if can_hint and sub_level < hints.MAX_LEVEL else None),
         "created_at": sub.created_at.isoformat() if sub.created_at else None,
@@ -345,9 +359,13 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
                                 detail=f"Open hint level {allowed} first.")
 
     diagnosis = _loads(sub.diagnosis_json, {}) or {}
-    previous = list((await db.execute(
-        select(HintRequest.content).where(HintRequest.submission_id == sub.id, HintRequest.level < level)
-        .order_by(HintRequest.level))).scalars())
+    previous = []
+    if existing is None:
+        prior = (await db.scalars(
+            select(HintRequest).where(HintRequest.submission_id == sub.id, HintRequest.level < level)
+            .order_by(HintRequest.level)
+        )).all()
+        previous = [(await _read_hint(hint, diagnosis))["content"] for hint in prior]
     heartbeat_s = settings.sse_heartbeat_s if settings.sse_heartbeat_s > 0 else None
     user_id, problem_id = current_user.id, sub.problem_id
 
@@ -355,12 +373,11 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
         def step(step_id: str, label: str, state: str, detail: Optional[str] = None, ms: Optional[int] = None):
             return _sse({"type": "step", "id": step_id, "label": label, "status": state, "detail": detail, "ms": ms})
 
-        def result(hint: HintRequest) -> str:
-            return _sse({"type": "result", "data": {"level": hint.level, "name": hints.LEVEL_NAMES[hint.level],
-                                                    "content": hint.content, "source": hint.source}})
+        async def result(hint: HintRequest) -> str:
+            return _sse({"type": "result", "data": await _read_hint(hint, diagnosis)})
 
         if existing is not None:
-            yield result(existing)
+            yield await result(existing)
             return
         yield step("diagnose", "Read the judging result", "done", diagnosis.get("headline"), 0)
 
@@ -371,7 +388,7 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
             yield step("material", "Search your documents", "running")
             try:
                 query = materials.build_query(problem.title, problem.topics, diagnosis)
-                raw = await run_in_threadpool(materials.find_materials, str(user_id), query)
+                raw = await materials.search_materials(user_id, query)
                 if raw:
                     async with coredb.async_session() as session:
                         found = await materials.attach_filenames(session, user_id, raw)
@@ -414,7 +431,8 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
 
         async with coredb.async_session() as session:
             hint = HintRequest(submission_id=sub.id, user_id=user_id, problem_id=problem_id, level=level,
-                               content=produced.content, source=produced.source)
+                               content=produced.content, source=produced.source,
+                               index_sources=index_client.source_revisions(found))
             session.add(hint)
             try:
                 await session.commit()
@@ -422,7 +440,7 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
                 await session.rollback()
                 hint = (await session.execute(select(HintRequest).where(
                     HintRequest.submission_id == sub.id, HintRequest.level == level))).scalar_one()
-        yield result(hint)
+        yield await result(hint)
 
     return StreamingResponse(events_stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

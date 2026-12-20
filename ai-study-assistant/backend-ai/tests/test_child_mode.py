@@ -220,7 +220,9 @@ async def test_stream_child_uses_grade_prompt_and_withholds_tokens(app_client, m
     assert not any(e["type"] == "token" for e in events)          # nothing shown before the safety check
     steps = [(e["id"], e["status"]) for e in events if e["type"] == "step"]
     assert ("safety", "done") in steps
-    assert events[-1]["data"]["answer"] == "Phép cộng là gộp lại [1]"
+    answer, follow_up = events[-1]["data"]["answer"].split("\n\n")
+    assert answer == "Phép cộng là gộp lại [1]"
+    assert kp.ends_with_question(follow_up)  # primary grades: a question is added at the end
 
 
 async def test_stream_child_cjk_answer_is_regenerated(app_client, monkeypatch):
@@ -240,7 +242,9 @@ async def test_stream_child_cjk_answer_is_regenerated(app_client, monkeypatch):
         "/api/chat/query/stream", headers=headers, json={"question": "Phép cộng là gì?"}))
 
     assert len(retries) == 1 and kp.VIETNAMESE_ONLY_RETRY in retries[0]
-    assert events[-1]["data"]["answer"] == "Phép cộng là gộp hai nhóm lại [1]"
+    answer, follow_up = events[-1]["data"]["answer"].split("\n\n")
+    assert answer == "Phép cộng là gộp hai nhóm lại [1]"
+    assert kp.ends_with_question(follow_up)  # primary grades: a question is added at the end
 
 
 async def test_stream_child_cjk_stripped_when_retry_fails(app_client, monkeypatch):
@@ -257,7 +261,9 @@ async def test_stream_child_cjk_stripped_when_retry_fails(app_client, monkeypatc
     events = _events(await app_client.post(
         "/api/chat/query/stream", headers=headers, json={"question": "Phép cộng là gì?"}))
 
-    assert events[-1]["data"]["answer"] == "Phép cộng là rất dễ [1]"
+    answer, follow_up = events[-1]["data"]["answer"].split("\n\n")
+    assert answer == "Phép cộng là rất dễ [1]"
+    assert kp.ends_with_question(follow_up)  # primary grades: a question is added at the end
 
 
 async def test_stream_child_unsafe_answer_replaced(app_client, monkeypatch):
@@ -286,7 +292,7 @@ async def test_semantic_cache_scope_includes_grade(app_client, monkeypatch):
     monkeypatch.setattr(settings, "semantic_cache_enabled", True)
     scopes = []
 
-    async def fake_open(owner_id, document_id, intent, top_k, query, shared_owner=None):
+    async def fake_open(owner_id, document_id, intent, top_k, query, shared_owner=None, family_owners=()):
         scopes.append((intent, shared_owner))
         return None
 
@@ -297,5 +303,5 @@ async def test_semantic_cache_scope_includes_grade(app_client, monkeypatch):
     await app_client.post("/api/chat/query/stream", headers=headers, json={"question": "Phép cộng là gì?"})
 
     intent, shared_owner = scopes[0]
-    assert intent.endswith(":grade2")
+    assert intent.endswith(":grade2:*")
     assert shared_owner == "__library__"     # textbook changes invalidate learners' cached answers

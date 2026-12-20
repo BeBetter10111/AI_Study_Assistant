@@ -3,6 +3,16 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://asa:asa_password@postgres:5432/asa_db"
+    index_jobs_enabled: bool = False
+    index_relay_enabled: bool = False
+    index_service_url: str = ""
+    index_service_token: str = ""
+    index_database_url: str = ""
+    index_http_timeout_s: float = 25
+    index_read_concurrency: int = 4
+    index_soft_timeout_s: int = 2400
+    index_hard_timeout_s: int = 2460
+    index_publish_interval_s: float = 2
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "asa_documents"
     # The client default (5 s) is too short while the worker saturates the CPU during ingestion -> upserts timed out.
@@ -64,6 +74,7 @@ class Settings(BaseSettings):
     verification_max_claims: int = 20
 
     # --- Child mode: homework coach (app/kids/homework.py) ---
+    kid_auto_cite: bool = True            # add the [n] a textbook answer forgot, from the passage that supports it
     kid_homework_enabled: bool = True     # False -> school learners get direct answers to exercises
     kid_homework_hints: int = 3           # hint levels before the worked solution is shown
     kid_hint_max_tokens: int = 200        # LLM output cap for a homework hint / answer check (4 short sentences)
@@ -77,6 +88,9 @@ class Settings(BaseSettings):
     family_device_days: int = 365         # how long a family device stays set up (avatar + PIN sign-in)
     kid_pin_max_failures: int = 5         # wrong PINs in a row before the child profile is locked for a while
     kid_pin_lock_minutes: int = 10
+    # Primary-school classes (app/school)
+    school_class_max_students: int = 45
+    school_ai_blueprint_max_tries: int = 3    # AI blueprints per test; after that the teacher writes it
 
     # --- Exam-prep mode and lecturer mode ---
     max_exams_per_user: int = 100
@@ -207,6 +221,7 @@ class Settings(BaseSettings):
     # At query time, pull sibling clauses of every retrieved article (keeps exceptions/conditions).
     rag_legal_expand_article: bool = True
     rag_legal_expand_max_chunks: int = 6    # extra chunks added per answer (token budget guard)
+    rag_library_expand_next_chunks: int = 2  # textbooks: add the next chunk of the best hits (0 = off)
 
     # --- Medicine / life sciences: entity linking & query expansion ---
     query_expansion_enabled: bool = True
@@ -234,6 +249,16 @@ class Settings(BaseSettings):
     ragas_max_workers: int = 2           # parallel judge calls; keep low for a local GPU
     ragas_timeout_s: float = 600.0       # per judge call
     ragas_output_dir: str = "eval_results"
+    # Periodic runs (`ragas-eval` compose service, app/rag/eval_scheduler.py). Paths are relative to /app.
+    ragas_schedule_hour: int = 2         # daily at this hour (RAGAS_SCHEDULE_TZ); -1 -> every INTERVAL_H hours
+    ragas_schedule_interval_h: float = 24.0
+    ragas_schedule_tz: str = "Asia/Ho_Chi_Minh"
+    ragas_run_on_start: bool = False     # also run once when the service starts
+    ragas_job_timeout_h: float = 6.0     # a run taking longer is killed
+    ragas_eval_set: str = "eval/eval_set.jsonl"            # empty -> skip the general RAG evaluation
+    ragas_eval_args: str = ""                              # extra CLI flags, e.g. "--limit 50"
+    ragas_kids_eval_set: str = "eval/eval_set_cap1.jsonl"  # empty -> skip the child-mode evaluation
+    ragas_kids_eval_args: str = "--age-judge"
 
     # --- Practice room (code judge, hints, streak, RL level) -------------------------------------------------
     # "http": call the isolated judge container (nsjail). "local": run code in-process with rlimits only —

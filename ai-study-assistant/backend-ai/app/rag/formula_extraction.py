@@ -159,6 +159,7 @@ class PageMarkdownExtractor(Protocol):
 
 
 _FENCE_RE = re.compile(r"^\s*```(?:markdown|md|latex)?\s*\n(.*?)\n\s*```\s*$", re.DOTALL | re.IGNORECASE)
+_VLM_CONSECUTIVE_TIMEOUT_LIMIT = 2
 
 
 def _clean_markdown(text: str) -> str:
@@ -248,6 +249,7 @@ class VLMExtractor:
         import fitz
 
         out: Dict[int, str] = {}
+        consecutive_timeouts = 0
         with fitz.open(file_path) as doc:
             for idx in page_indices:
                 if idx < 0 or idx >= doc.page_count:
@@ -255,9 +257,17 @@ class VLMExtractor:
                 try:
                     png = doc[idx].get_pixmap(dpi=self.dpi).tobytes("png")
                     text = self.transcribe_png(png)
+                    consecutive_timeouts = 0
                     if text:
                         out[idx] = text
+                except httpx.TimeoutException:
+                    consecutive_timeouts += 1
+                    logger.warning("VLM transcription timed out on page %s.", idx + 1)
+                    if consecutive_timeouts >= _VLM_CONSECUTIVE_TIMEOUT_LIMIT:
+                        logger.warning("Skipping remaining VLM pages after consecutive timeouts.")
+                        break
                 except Exception as exc:  # noqa: BLE001 - per-page fallback
+                    consecutive_timeouts = 0
                     logger.warning(f"VLM transcription failed on page {idx + 1}: {exc}")
         return out
 
