@@ -186,8 +186,27 @@ async def record_turn(user_id: Any, intent: str) -> None:
             logger.exception("Could not add a star")
 
 
-async def record_safety(user_id: Any, category: str) -> None:
-    """Count the event and, for a child account, leave an alert for the parent (+ e-mail for the serious ones)."""
+async def _alerted_since(user_id: Any, category: str, since: datetime) -> bool:
+    try:
+        async with coredb.async_session() as session:
+            return (await session.execute(
+                select(SafetyAlert.id).where(
+                    SafetyAlert.child_id == _uuid(user_id), SafetyAlert.category == category,
+                    SafetyAlert.created_at >= since,
+                ).limit(1)
+            )).first() is not None
+    except Exception:  # noqa: BLE001 - when in doubt, alert again
+        logger.exception("Could not look up recent safety alerts")
+        return False
+
+
+async def record_safety(user_id: Any, category: str, repeat_after: Optional[timedelta] = None) -> None:
+    """Count the event and, for a child account, leave an alert for the parent (+ e-mail for the serious ones).
+
+    ``repeat_after``: skip it when the parent already got an alert of this category within that time. For texts the
+    child submits again and again (a draft in the writing task); chat messages are recorded every time."""
+    if repeat_after and await _alerted_since(user_id, category, datetime.now(timezone.utc) - repeat_after):
+        return
     await _bump(user_id, safety=1)
     uid = _uuid(user_id)
     try:

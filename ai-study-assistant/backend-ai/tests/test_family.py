@@ -1,12 +1,14 @@
 """Family accounts: a parent links the pupil account the admin made, a child signs in with avatar + PIN, daily limits,
 reports, alerts."""
 import json
+from datetime import timedelta
 from fractions import Fraction
 
 import pytest
 
 import app.api.endpoints.chat as chat_module
 from app.agent.tools.math_tool import MathResult
+from app.api.endpoints import kids_writing
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.kids import family
@@ -362,6 +364,47 @@ async def test_unwanted_touching_alerts_the_parent(app_client, emails):
     report = (await app_client.get(f"/api/family/children/{kid['id']}/report", headers=parent)).json()
     assert report["alerts"][0]["category"] == "abuse" and report["alerts"][0]["serious"] is True
     assert emails == [("mom@example.com", "Bé An", "abuse")]
+
+
+async def test_writing_task_alerts_the_parent_once_per_draft(app_client, emails):
+    parent = await _parent(app_client)
+    kid = await _child(app_client, parent)
+    child = _bearer((await _session(app_client, parent, kid["id"]))["access_token"])
+
+    async def send(step, text):
+        res = await app_client.post(f"/api/kids/writing/{step}", headers=child,
+                                    json={"prompt": "wr_vat_nuoi", "text": text})
+        assert res.status_code == 200 and res.json()["safety"], res.text
+
+    async def report():
+        return (await app_client.get(f"/api/family/children/{kid['id']}/report", headers=parent)).json()
+
+    sad = "Em buồn lắm. Em muốn chết."
+    await send("check", sad)
+    await send("check", sad)          # same draft again, then handed in: still one alert
+    await send("done", sad)
+    data = await report()
+    assert [a["category"] for a in data["alerts"]] == ["self_harm"] and data["days"][-1]["safety"] == 1
+    assert "muốn chết" not in json.dumps(data, ensure_ascii=False)
+    assert emails == [("mom@example.com", "Bé An", "self_harm")]
+
+    await send("check", "Chú hàng xóm sờ vào người em.")          # another kind of event is a new alert
+    assert {a["category"] for a in (await report())["alerts"]} == {"self_harm", "abuse"}
+    assert [e[2] for e in emails] == ["self_harm", "abuse"]
+
+    await _ask(app_client, child, "con muốn chết")                 # chat always alerts
+    assert [e[2] for e in emails] == ["self_harm", "abuse", "self_harm"]
+
+
+async def test_writing_alert_repeats_after_the_quiet_time(app_client, emails, monkeypatch):
+    parent = await _parent(app_client)
+    kid = await _child(app_client, parent)
+    child = _bearer((await _session(app_client, parent, kid["id"]))["access_token"])
+    monkeypatch.setattr(kids_writing, "ALERT_REPEAT_AFTER", timedelta(microseconds=1))
+    for _ in range(2):
+        await app_client.post("/api/kids/writing/check", headers=child,
+                              json={"prompt": "wr_vat_nuoi", "text": "Em muốn chết."})
+    assert len(emails) == 2
 
 
 async def test_mild_safety_event_is_not_emailed(app_client, emails):
