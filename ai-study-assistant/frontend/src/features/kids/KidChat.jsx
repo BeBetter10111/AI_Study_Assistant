@@ -6,6 +6,7 @@ import NumberPicture from "./KidVisual";
 import { pictureFor } from "./visual";
 import useVoiceInput from "./useVoiceInput";
 import { KidMascot } from "./KidScenery";
+import ListenButton from "./ListenButton";
 import { canSpeak, pickVietnameseVoice, speakable } from "./speech";
 
 // Example questions a child can tap instead of typing, per screen and grade band.
@@ -79,7 +80,9 @@ const waitingText = (seconds, homework) =>
         : "Mình đang tìm trong sách"
       : "Sắp xong rồi, em đợi mình chút nhé ⏳";
 
-export default function KidChat({ mode, grade, documentId = null, onStar, onTimeUp }) {
+// `readAloud` (Lớp 1, most cannot read or type yet): voice first. The empty screen shows a big micro button, a question
+// said into it is sent at once, every example can be heard, and each answer is read aloud when it arrives.
+export default function KidChat({ mode, grade, documentId = null, onStar, onTimeUp, readAloud = false }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -94,7 +97,11 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
   const abortRef = useRef(null);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
-  const voice = useVoiceInput((text) => setInput((prev) => (prev ? `${prev} ${text}` : text)));
+  const voice = useVoiceInput((text) => {
+    if (readAloud) send(text); // nothing to read back or edit: ask right away
+    else setInput((prev) => (prev ? `${prev} ${text}` : text));
+  });
+  const spokenRef = useRef(-1);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -151,6 +158,18 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
     setSpeakingIndex(index);
     synth.speak(utter);
   };
+
+  // Read each finished answer aloud once (readAloud only).
+  useEffect(() => {
+    if (!readAloud || isLoading) return;
+    const i = messages.length - 1;
+    const m = messages[i];
+    if (m?.role === "assistant" && !m.partial && m.content && spokenRef.current !== i) {
+      spokenRef.current = i;
+      speak(m.content, i);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readAloud, isLoading, messages]);
 
   const buildHistory = () =>
     messages
@@ -260,16 +279,44 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
               {hero.emoji}
             </div>
             <h1 className="kid-hero-title">{hero.title}</h1>
-            <p className="kid-hero-sub">{hero.sub}</p>
-            <p className="kid-try">Thử bấm một câu nhé:</p>
+            {readAloud ? (
+              <ListenButton text={`${hero.title} Em bấm nút micro rồi nói câu hỏi nhé. Hoặc chạm vào một câu bên dưới.`} label="Nghe" />
+            ) : (
+              <p className="kid-hero-sub">{hero.sub}</p>
+            )}
+            {readAloud && voice.available && (
+              <button
+                type="button"
+                className={`kid-mic kid-mic--hero${voice.state === "recording" ? " is-on" : ""}`}
+                onClick={voice.toggle}
+                disabled={voice.state === "working"}
+                aria-label={voice.state === "recording" ? "Dừng nói" : "Bấm để nói"}
+              >
+                <span aria-hidden="true">{voice.state === "recording" ? "⏹️" : "🎤"}</span>
+                <span className="kid-mic-label">
+                  {voice.state === "recording" ? "Nói xong bấm lại" : voice.state === "working" ? "Đang nghe…" : "Bấm để nói"}
+                </span>
+              </button>
+            )}
+            {readAloud && voice.error && <p className="kid-voice-note is-err">{voice.error}</p>}
+            <p className="kid-try">{readAloud ? "Hoặc chạm vào một câu hỏi:" : "Thử bấm một câu nhé:"}</p>
             <div className="kid-chips">
-              {examplesFor(mode, grade).map((q, i) => (
-                <button key={q} type="button" className="kid-chip" style={{ "--i": i }} onClick={() => send(q)}>
-                  {q}
-                </button>
-              ))}
+              {examplesFor(mode, grade).map((q, i) =>
+                readAloud ? (
+                  <span key={q} className="kid-chip-row" style={{ "--i": i }}>
+                    <button type="button" className="kid-chip" onClick={() => send(q)}>
+                      {q}
+                    </button>
+                    <ListenButton text={q} label="Nghe" />
+                  </span>
+                ) : (
+                  <button key={q} type="button" className="kid-chip" style={{ "--i": i }} onClick={() => send(q)}>
+                    {q}
+                  </button>
+                )
+              )}
             </div>
-            {mode === "ask" && <AskGuide open={guideOpen} onToggle={() => setGuideOpen((v) => !v)} />}
+            {mode === "ask" && !readAloud && <AskGuide open={guideOpen} onToggle={() => setGuideOpen((v) => !v)} />}
           </div>
         ) : (
           <div className="kid-col">
@@ -444,11 +491,10 @@ function Worksheet({ items, grade, onAllCorrect }) {
       setMarks((m) => [...m, ...extra.map(() => null)]);
     }
 
+    // Every sum right: the server gives the star (it re-checks the answers sent with `complete`).
     const allRight = !extra.length && nextMarks.every((m) => m === true);
-    if (allRight && !rewarded.current) {
-      rewarded.current = true;
-      onAllCorrect?.();
-    }
+    const complete = allRight && !rewarded.current;
+    if (complete) rewarded.current = true;
 
     const toSend = rows
       .map((row, i) => ({
@@ -459,12 +505,16 @@ function Worksheet({ items, grade, onAllCorrect }) {
         k: row.w ? row.k : undefined,
       }))
       .filter(({ i, given }) => typedNumber(given) !== "" && sent.current[i] !== given);
-    if (!toSend.length) return;
+    if (!toSend.length) {
+      if (complete) rewarded.current = false; // nothing new to send: no star this time
+      return;
+    }
     toSend.forEach(({ i, given }) => {
       sent.current[i] = given;
     });
-    checkWorksheet(toSend.map(({ q, given, source, k }) => ({ q, given, source, k })))
+    checkWorksheet(toSend.map(({ q, given, source, k }) => ({ q, given, source, k })), complete)
       .then(({ data }) => {
+        if (data.star) onAllCorrect?.();
         const nextHints = {};
         const nextExamples = {};
         const nextSolutions = {};
@@ -484,6 +534,7 @@ function Worksheet({ items, grade, onAllCorrect }) {
         toSend.forEach(({ i }) => {
           delete sent.current[i];
         });
+        if (complete) rewarded.current = false; // the star was not saved: the next check may try again
       });
   };
 

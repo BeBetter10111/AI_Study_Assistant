@@ -11,7 +11,8 @@ import KidScenery, { KidMascot } from "./KidScenery";
 import ListenButton from "./ListenButton";
 import { speakVietnamese } from "./speech";
 import { BADGES } from "./stars";
-import { kidErrorMessage, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
+import { celebrate } from "../practice/celebrate";
+import { kidErrorMessage, getKidRewards, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
 import "./kids.css";
 
 // Primary-school learners (profile grade 1–5) get this screen instead of the full app: four big picture buttons,
@@ -39,9 +40,10 @@ const SUBJECT_EMOJI = {
 
 // Lớp 1 (most cannot read yet in the first term) gets fewer, bigger tiles without the small print, in the order of
 // what the year is about: học vần first, then chính tả and đọc, then sums. Each tile says its name when tapped, and
-// every exercise behind them reads its questions aloud (`readAloud`). "Hỏi bài", "Làm bài tập" and "Sách của em"
-// need typing or reading, so they are left out; the stars stay one tap away in the top bar.
-const GRADE1_VIEWS = ["phonics", "math", "english", "spelling", "reading", "drill", "review"];
+// every exercise behind them reads its questions aloud (`readAloud`). "Hỏi bài" is there too, voice first: a big
+// micro button and the answer read aloud. "Làm bài tập" and "Sách của em" need typing or reading, so they are left
+// out; the stars stay one tap away in the top bar.
+const GRADE1_VIEWS = ["phonics", "math", "english", "spelling", "reading", "ask", "drill", "review"];
 
 const EXAM_TILE = { view: "exams", emoji: "📝", title: "Bài kiểm tra", sub: "Bài thầy cô giao cho lớp", tone: "yellow" };
 
@@ -147,6 +149,25 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
       .catch(() => setDueCards(0));
   }, [view]);
 
+  // Achievements (right answers in a row, days in a row): checked on the home screen and the stars page. The server
+  // records a newly reached one and its bonus stars; it comes back once in `new`, to celebrate.
+  const [rewards, setRewards] = useState(null);
+  const [celebrating, setCelebrating] = useState([]);
+  const closeReward = useCallback(() => setCelebrating([]), []);
+  useEffect(() => {
+    if (view !== "home" && view !== "stars") return;
+    getKidRewards()
+      .then(({ data }) => {
+        setRewards(data);
+        setStars(data.stars); // every star is counted on the server, bonus stars included
+        if (data.new?.length) {
+          setCelebrating(data.new);
+          celebrate(true);
+        }
+      })
+      .catch(() => {});
+  }, [view]);
+
   const open = (next, selectedBook = null) => {
     setBook(selectedBook);
     setChatKey((k) => k + 1); // each visit starts a fresh conversation
@@ -180,6 +201,17 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
             <span className={`kid-clock${time.remaining_min <= 5 ? " is-low" : ""}`} title="Thời gian học còn lại hôm nay">
               ⏰ còn {time.remaining_min} phút
             </span>
+          )}
+          {rewards?.streak > 0 && (
+            <button
+              type="button"
+              className="kid-streak-chip"
+              onClick={() => setView("stars")}
+              title={`Em đã học ${rewards.streak} ngày liên tiếp`}
+              aria-label={`${rewards.streak} ngày học liên tiếp`}
+            >
+              🔥 {rewards.streak}
+            </button>
           )}
           <button type="button" className="kid-star-count" onClick={() => setView("stars")} title="Sao của em">
             <span className="kid-star-icon" key={stars} aria-hidden="true">
@@ -238,14 +270,14 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
         )}
 
         {!timeUp && (view === "ask" || view === "homework") && (
-          <KidChat key={chatKey} mode={view} grade={grade} onStar={earnStar} onTimeUp={onTimeUp} />
+          <KidChat key={chatKey} mode={view} grade={grade} onStar={earnStar} onTimeUp={onTimeUp} readAloud={firstGrade} />
         )}
         {!timeUp && view === "book" && book && (
           <KidChat key={chatKey} mode="book" grade={grade} documentId={book.id} onStar={earnStar} onTimeUp={onTimeUp} />
         )}
 
         {!timeUp && view === "books" && <Bookshelf library={library} onPick={(b) => open("book", b)} />}
-        {!timeUp && view === "stars" && <StarsPage stars={stars} onHomework={() => open("homework")} />}
+        {!timeUp && view === "stars" && <StarsPage stars={stars} rewards={rewards} onPractice={() => setView("home")} />}
         {!timeUp && view === "review" && <KidReview grade={grade} onStar={earnStar} />}
         {!timeUp && view === "drill" && <KidDrill onStar={earnStar} />}
         {!timeUp && ["math", "phonics", "spelling", "words"].includes(view) && (
@@ -256,6 +288,10 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
         {!timeUp && view === "reading" && <KidReading onStar={earnStar} />}
         {!timeUp && view === "writing" && <KidWriting onStar={earnStar} />}
       </div>
+
+      {celebrating.length > 0 && (
+        <RewardPopup items={celebrating} readAloud={firstGrade} onClose={closeReward} />
+      )}
 
       {grownUp &&
         (isChild ? (
@@ -334,8 +370,9 @@ function Bookshelf({ library, onPick }) {
   );
 }
 
-function StarsPage({ stars, onHomework }) {
+function StarsPage({ stars, rewards, onPractice }) {
   const next = BADGES.find((b) => b.stars > stars);
+  const list = rewards?.achievements || [];
   return (
     <div className="kid-stars">
       <div className="kid-stars-big">
@@ -362,9 +399,91 @@ function StarsPage({ stars, onHomework }) {
           );
         })}
       </div>
-      <button type="button" className="kid-btn kid-btn--big" onClick={onHomework}>
-        ✏️ Làm bài tập để nhận sao
+
+      {rewards && (
+        <>
+          <AchievementGroup
+            title="🔥 Chuỗi ngày học"
+            value={rewards.streak}
+            valueLabel={`${rewards.streak} ngày liên tiếp`}
+            items={list.filter((a) => a.kind === "streak")}
+            nextText={(a, left) => `Học thêm ${left} ngày nữa để nhận “${a.name}” ${a.emoji} (+${a.bonus} ⭐)`}
+            unit="ngày"
+          />
+          <AchievementGroup
+            title="🎯 Làm đúng liên tiếp"
+            value={rewards.best_combo}
+            valueLabel={`Đang đúng liền ${rewards.current_combo} bài · Kỉ lục ${rewards.best_combo} bài`}
+            items={list.filter((a) => a.kind === "combo")}
+            nextText={(a) => `Làm đúng liền ${a.goal} bài để nhận “${a.name}” ${a.emoji} (+${a.bonus} ⭐)`}
+            unit="bài"
+          />
+        </>
+      )}
+
+      <button type="button" className="kid-btn kid-btn--big" onClick={onPractice}>
+        ✏️ Làm bài để nhận sao
       </button>
+    </div>
+  );
+}
+
+function AchievementGroup({ title, value, valueLabel, items, nextText, unit }) {
+  const next = items.find((a) => !a.earned);
+  return (
+    <section className="kid-achieve">
+      <h2 className="kid-achieve-title">{title}</h2>
+      <p className="kid-achieve-value">{valueLabel}</p>
+      {next && <p className="kid-stars-note">{nextText(next, next.goal - value)}</p>}
+      <div className="kid-badges">
+        {items.map((a, i) => (
+          <div key={a.code} className={`kid-badge${a.earned ? " is-got" : ""}`} style={{ "--i": i }}>
+            <span className="kid-badge-emoji" aria-hidden="true">
+              {a.earned ? a.emoji : "🔒"}
+            </span>
+            <span className="kid-badge-name">{a.name}</span>
+            <span className="kid-muted">
+              {a.goal} {unit} · +{a.bonus} ⭐
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// Shown once when the server reports newly earned achievements; read aloud for children who cannot read yet.
+function RewardPopup({ items, readAloud, onClose }) {
+  const bonus = items.reduce((sum, a) => sum + a.bonus, 0);
+  const text = `Chúc mừng em! Em nhận huy hiệu ${items.map((a) => a.name).join(", ")} và được thêm ${bonus} ngôi sao!`;
+  useEffect(() => {
+    if (readAloud) speakVietnamese(text);
+    const onKey = (e) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [readAloud, text, onClose]);
+  return (
+    <div className="kid-gate-scrim" onClick={onClose}>
+      <div className="kid-gate kid-reward" role="dialog" aria-modal="true" aria-labelledby="reward-title" onClick={(e) => e.stopPropagation()}>
+        <div className="kid-reward-emojis" aria-hidden="true">
+          {items.map((a) => (
+            <span key={a.code}>{a.emoji}</span>
+          ))}
+        </div>
+        <h2 id="reward-title">Chúc mừng em! 🎉</h2>
+        {items.map((a) => (
+          <p key={a.code} className="kid-reward-line">
+            Huy hiệu <b>“{a.name}”</b>
+          </p>
+        ))}
+        <p className="kid-reward-bonus">+{bonus} ⭐</p>
+        <div className="kid-gate-actions">
+          {readAloud && <ListenButton text={text} label="Nghe" />}
+          <button type="button" className="kid-btn kid-btn--big" onClick={onClose}>
+            Tuyệt quá!
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

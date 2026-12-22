@@ -1,4 +1,5 @@
-"""Family accounts: a parent manages child profiles, a child signs in with avatar + PIN, daily limits, reports, alerts."""
+"""Family accounts: a parent links the pupil account the admin made, a child signs in with avatar + PIN, daily limits,
+reports, alerts."""
 import json
 from fractions import Fraction
 
@@ -10,9 +11,11 @@ from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.kids import family
 from app.kids import homework as hw
+from tests.family_fixtures import linked_child, school_with_pupil
 
 PW = "parentpassword1"
 KID = {"name": "Bé An", "grade_level": 2, "avatar": "🐰", "pin": "1234", "textbook_series": "ket_noi"}
+LINK = "/api/family/children/link"
 
 
 @pytest.fixture(autouse=True)
@@ -52,9 +55,12 @@ async def _parent(client, name="mom"):
 
 
 async def _child(client, parent, **overrides):
-    res = await client.post("/api/family/children", headers=parent, json={**KID, **overrides})
-    assert res.status_code == 201, res.text
-    return res.json()
+    return await linked_child(client, parent, **{**KID, **overrides})
+
+
+async def _link(client, parent, cls, student, pin="1234"):
+    return await client.post(LINK, headers=parent, json={"class_code": cls["join_code"], "student_id": student["id"],
+                                                         "pin": pin})
 
 
 async def _session(client, parent, child_id):
@@ -73,32 +79,61 @@ async def _ask(client, headers, question, history=()):
     return _events(res)[-1]["data"]
 
 
-# --- Managing children ------------------------------------------------------------------------------------------
-async def test_parent_creates_and_lists_children(app_client):
+# --- Linking children -------------------------------------------------------------------------------------------
+async def test_parent_links_the_pupil_account_the_admin_made(app_client):
+    admin, cls, (student,) = await school_with_pupil(app_client)
     parent = await _parent(app_client)
-    kid = await _child(app_client, parent)
-    assert kid["name"] == "Bé An" and kid["grade_level"] == 2 and kid["avatar"] == "🐰"
-    assert kid["stars"] == 0 and kid["unread_alerts"] == 0 and kid["today"]["questions"] == 0
+    res = await _link(app_client, parent, cls, student)
+    assert res.status_code == 200, res.text
+    kid = res.json()
+    assert kid["id"] == student["id"] and kid["name"] == "Bé An" and kid["grade_level"] == 1
     listed = (await app_client.get("/api/family/children", headers=parent)).json()
-    assert [c["id"] for c in listed] == [kid["id"]]
+    assert [c["id"] for c in listed] == [student["id"]]
     assert "pin" not in json.dumps(listed)
+    assert (await app_client.get(f"/api/family/children/{kid['id']}/report", headers=parent)).status_code == 200
+    # Linking again is harmless; the admin sees the link.
+    assert (await _link(app_client, parent, cls, student)).status_code == 200
+    pupils = (await app_client.get(f"/api/admin/school/classes/{cls['id']}", headers=admin)).json()["students"]
+    assert pupils[0]["parent_linked"] is True
 
 
-@pytest.mark.parametrize("bad", [{"pin": "12a4"}, {"pin": "123"}, {"avatar": "💣"}, {"grade_level": 0},
-                                 {"daily_limit_min": 5}, {"daily_limit_min": 500}, {"name": "   "},
-                                 {"textbook_series": "chung"}])
-async def test_create_child_validates(app_client, bad):
+async def test_parents_can_no_longer_create_child_accounts(app_client):
     parent = await _parent(app_client)
-    res = await app_client.post("/api/family/children", headers=parent, json={**KID, **bad})
-    assert res.status_code == 422, res.text
+    assert (await app_client.post("/api/family/children", headers=parent, json=KID)).status_code == 405
+
+
+async def test_link_needs_the_right_class_code_pupil_and_pin(app_client, monkeypatch):
+    monkeypatch.setattr(settings, "kid_pin_max_failures", 3)
+    _, cls, (student,) = await school_with_pupil(app_client)
+    parent = await _parent(app_client)
+    body = {"class_code": cls["join_code"], "student_id": student["id"], "pin": "1234"}
+    assert (await app_client.post(LINK, headers=parent, json={**body, "class_code": "ZZZZZZ"})).status_code == 404
+    assert (await app_client.post(LINK, headers=parent, json={**body, "student_id": "nope"})).status_code == 404
+    other = await linked_child(app_client, await _parent(app_client, "dad2"))   # exists, but in no class
+    assert (await app_client.post(LINK, headers=parent, json={**body, "student_id": other["id"]})).status_code == 404
+    for _ in range(3):
+        assert (await app_client.post(LINK, headers=parent, json={**body, "pin": "0000"})).status_code == 401
+    assert (await app_client.post(LINK, headers=parent, json=body)).status_code == 423     # locked, like class sign-in
+    assert (await app_client.get("/api/family/children", headers=parent)).json() == []
+
+
+async def test_a_pupil_has_one_parent_until_unlinked(app_client):
+    admin, cls, (student,) = await school_with_pupil(app_client)
+    mom, dad = await _parent(app_client), await _parent(app_client, "dad2")
+    assert (await _link(app_client, mom, cls, student)).status_code == 200
+    assert (await _link(app_client, dad, cls, student)).status_code == 409
+    res = await app_client.post(f"/api/admin/school/students/{student['id']}/unlink-parent", headers=admin)
+    assert res.status_code == 200 and res.json()["parent_linked"] is False
+    assert (await _link(app_client, dad, cls, student)).status_code == 200
+    assert (await app_client.get("/api/family/children", headers=mom)).json() == []
 
 
 async def test_family_size_is_capped(app_client, monkeypatch):
     monkeypatch.setattr(settings, "family_max_children", 1)
+    _, cls, students = await school_with_pupil(app_client, pupils=2)
     parent = await _parent(app_client)
-    await _child(app_client, parent)
-    res = await app_client.post("/api/family/children", headers=parent, json=KID)
-    assert res.status_code == 409
+    assert (await _link(app_client, parent, cls, students[0])).status_code == 200
+    assert (await _link(app_client, parent, cls, students[1], pin="2001")).status_code == 409
 
 
 async def test_other_parent_cannot_see_or_change_a_child(app_client):
@@ -107,29 +142,45 @@ async def test_other_parent_cannot_see_or_change_a_child(app_client):
     other = await _parent(app_client, "dad2")
     assert (await app_client.get(f"/api/family/children/{kid['id']}/report", headers=other)).status_code == 404
     assert (await app_client.patch(f"/api/family/children/{kid['id']}", headers=other,
-                                   json={"grade_level": 5})).status_code == 404
+                                   json={"daily_limit_min": 30})).status_code == 404
     assert (await app_client.delete(f"/api/family/children/{kid['id']}", headers=other)).status_code == 404
     assert (await app_client.get("/api/family/children", headers=other)).json() == []
 
 
-async def test_update_and_delete_child(app_client):
+async def test_parent_sets_only_the_daily_limit(app_client):
     parent = await _parent(app_client)
     kid = await _child(app_client, parent)
     res = await app_client.patch(f"/api/family/children/{kid['id']}", headers=parent,
-                                 json={"name": "An", "grade_level": 3, "daily_limit_min": 30, "avatar": "🐼"})
+                                 json={"name": "An", "grade_level": 3, "daily_limit_min": 30, "pin": "9999"})
     assert res.status_code == 200
-    assert res.json()["grade_level"] == 3 and res.json()["daily_limit_min"] == 30 and res.json()["avatar"] == "🐼"
+    assert res.json()["daily_limit_min"] == 30 and res.json()["name"] == "Bé An" and res.json()["grade_level"] == 2
     res = await app_client.patch(f"/api/family/children/{kid['id']}", headers=parent, json={"daily_limit_min": 0})
     assert res.json()["daily_limit_min"] is None
-    assert (await app_client.delete(f"/api/family/children/{kid['id']}", headers=parent)).status_code == 204
+    for bad in (5, 500):
+        res = await app_client.patch(f"/api/family/children/{kid['id']}", headers=parent, json={"daily_limit_min": bad})
+        assert res.status_code == 422
+
+
+async def test_unlink_keeps_the_pupil_account(app_client):
+    _, cls, (student,) = await school_with_pupil(app_client)
+    parent = await _parent(app_client)
+    await _link(app_client, parent, cls, student)
+    await app_client.patch(f"/api/family/children/{student['id']}", headers=parent, json={"daily_limit_min": 30})
+    assert (await app_client.delete(f"/api/family/children/{student['id']}", headers=parent)).status_code == 204
     assert (await app_client.get("/api/family/children", headers=parent)).json() == []
+    res = await app_client.post("/api/school/class-login", json={"class_code": cls["join_code"],
+                                                                 "student_id": student["id"], "pin": "1234"})
+    assert res.status_code == 200                       # the pupil still signs in at school
+    me = (await app_client.get("/api/auth/me", headers=_bearer(res.json()["access_token"]))).json()
+    assert me["is_child"] is False and me["daily_limit_min"] is None
 
 
 async def test_school_learner_and_child_cannot_manage_children(app_client):
     res = await app_client.post("/api/auth/register", json={"username": "pupil", "email": "p@example.com",
                                                              "password": PW, "grade_level": 4})
     pupil = _bearer(res.json()["access_token"])
-    assert (await app_client.post("/api/family/children", headers=pupil, json=KID)).status_code == 403
+    _, cls, (student,) = await school_with_pupil(app_client)
+    assert (await _link(app_client, pupil, cls, student)).status_code == 403
 
     parent = await _parent(app_client)
     kid = await _child(app_client, parent)
@@ -161,7 +212,7 @@ async def test_child_cannot_use_password_login_or_password_reset(app_client):
                                headers=_bearer((await _session(app_client, parent, kid["id"]))["access_token"]))).json()
     res = await app_client.post("/api/auth/login", json={"identifier": me["username"], "password": "anything"})
     assert res.status_code == 401
-    assert me["email"].endswith("@child.invalid")
+    assert me["email"].endswith(".invalid")
 
 
 async def test_pin_sign_in_on_a_family_device(app_client):
@@ -197,11 +248,8 @@ async def test_wrong_pins_lock_the_profile(app_client, monkeypatch):
 
     for _ in range(3):
         assert (await app_client.post("/api/family/child-login", json={**body, "pin": "0000"})).status_code == 401
-    # Locked now: even the right PIN waits.
+    # Locked now: even the right PIN waits (the school admin can set a new PIN).
     assert (await app_client.post("/api/family/child-login", json={**body, "pin": "1234"})).status_code == 423
-    # A parent setting a new PIN unlocks the profile.
-    await app_client.patch(f"/api/family/children/{kid['id']}", headers=parent, json={"pin": "4321"})
-    assert (await app_client.post("/api/family/child-login", json={**body, "pin": "4321"})).status_code == 200
 
 
 async def test_device_of_another_family_cannot_sign_in_a_child(app_client):

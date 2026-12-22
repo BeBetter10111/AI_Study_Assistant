@@ -27,6 +27,7 @@ from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
 from app.core.concurrency import gate
 from app.core.llm_engine import llm_engine
+from app.kids import family as kid_family
 from app.kids import grade_of, moderation
 from app.kids import writing as wr
 from app.models.models import SkillAttempt, User
@@ -191,7 +192,10 @@ async def writing_done(request: Request, payload: WritingIn, db: AsyncSession = 
             user_id=learner.id, skill=c.code, question=prompt.id, given=len(c.notes), expected=0, is_correct=c.ok,
             error_code=None if c.ok else wr.ERROR_CODE, source="writing",
         ))
+    star = wr.earns_star(prompt, rv)
+    if star:
+        await kid_family.add_stars(db, learner.id)
     await db.commit()
     return DoneOut(sentences=rv.sentences, passed=rv.passed, total=len(rv.checks), checks=_checks_out(rv),
-                   message=wr.message(prompt, rv), star=wr.earns_star(prompt, rv),
+                   message=wr.message(prompt, rv), star=star,
                    safety=flagged.reply if flagged else None)

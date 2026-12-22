@@ -1,4 +1,5 @@
-"""Family accounts: a parent creates child profiles, sets a grade / PIN / daily limit and reads a report.
+"""Family accounts: a parent links the pupil account the school admin made for their child, sets a daily limit
+and reads a report. Linking needs the child's class sign-in (class code + PIN), see ``link_child``.
 
 Sign-in on a shared family device:
 1. The parent (normal login) sets the device up: ``POST /family/device`` (or ``/children/{id}/session``, which also
@@ -13,7 +14,6 @@ A parent's password change revokes their device tokens, like their access tokens
 """
 
 import re
-import secrets
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from typing import List, Optional
@@ -22,22 +22,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from jose import JWTError, jwt
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
-from app.api.endpoints.auth import _check_series, _create_access_token, pwd_context
+from app.api.endpoints.auth import _create_access_token, pwd_context
 from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.kids import elo, family, flashcards, skill_report
+from app.kids import elo, family, flashcards, rewards, skill_report
 from app.models.models import (
     ChatMessage,
     Conversation,
-    Document,
     Flashcard,
     KidActivity,
-    QuizAttempt,
     SafetyAlert,
+    SchoolClass,
     SkillAttempt,
     User,
 )
@@ -65,70 +64,21 @@ def _clean_name(v: str) -> str:
     return v
 
 
-class ChildCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
-    grade_level: int = Field(ge=1, le=12)
-    textbook_series: Optional[str] = Field(default=None, max_length=32)
-    avatar: str = Field(default=family.AVATARS[0], max_length=16)
-    pin: str
-    daily_limit_min: Optional[int] = None
-
-    @field_validator("daily_limit_min")
-    @classmethod
-    def _limit(cls, v: Optional[int]) -> Optional[int]:
-        return _check_limit(v)
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, v: str) -> str:
-        return _clean_name(v)
-
-    @field_validator("avatar")
-    @classmethod
-    def _avatar(cls, v: str) -> str:
-        if v not in family.AVATARS:
-            raise ValueError("unknown avatar")
-        return v
-
-    @field_validator("pin")
-    @classmethod
-    def _pin(cls, v: str) -> str:
-        if not _PIN_RE.match(v or ""):
-            raise ValueError("PIN must be exactly 4 digits")
-        return v
+class ChildLink(BaseModel):
+    """The child's own class sign-in: class code, the pupil picked from the class list, and their 4-digit PIN."""
+    class_code: str = Field(min_length=4, max_length=12)
+    student_id: str = Field(max_length=64)
+    pin: str = Field(max_length=8)
 
 
 class ChildUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, min_length=1, max_length=60)
-    grade_level: Optional[int] = Field(default=None, ge=1, le=12)
-    textbook_series: Optional[str] = Field(default=None, max_length=32)
-    avatar: Optional[str] = Field(default=None, max_length=16)
-    pin: Optional[str] = None
+    # Name, avatar, class and PIN belong to the school admin; a parent only sets the daily limit.
     daily_limit_min: Optional[int] = None
 
     @field_validator("daily_limit_min")
     @classmethod
     def _limit(cls, v: Optional[int]) -> Optional[int]:
         return _check_limit(v)
-
-    @field_validator("name")
-    @classmethod
-    def _name(cls, v: Optional[str]) -> Optional[str]:
-        return None if v is None else _clean_name(v)
-
-    @field_validator("avatar")
-    @classmethod
-    def _avatar(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None and v not in family.AVATARS:
-            raise ValueError("unknown avatar")
-        return v
-
-    @field_validator("pin")
-    @classmethod
-    def _pin(cls, v: Optional[str]) -> Optional[str]:
-        if v is not None and not _PIN_RE.match(v):
-            raise ValueError("PIN must be exactly 4 digits")
-        return v
 
 
 class TodayOut(BaseModel):
@@ -148,6 +98,9 @@ class ChildOut(BaseModel):
     stars: int
     today: TodayOut
     unread_alerts: int
+    streak: int = 0                                   # days of learning in a row (app/kids/rewards.py)
+    best_combo: int = 0                               # most answers right in a row
+    badges: List[str] = Field(default_factory=list)   # achievements earned, "emoji name"
 
 
 class DayOut(BaseModel):
@@ -284,6 +237,7 @@ async def _child_out(db: AsyncSession, child: User) -> ChildOut:
         select(func.count()).select_from(SafetyAlert)
         .where(SafetyAlert.child_id == child.id, SafetyAlert.seen.is_(False))
     )).scalar_one()
+    progress = await rewards.summary(db, child, award=False)   # the child's own screen awards them
     return ChildOut(
         id=str(child.id), name=child.full_name or child.username, avatar=child.avatar,
         grade_level=child.grade_level, textbook_series=child.textbook_series,
@@ -293,6 +247,8 @@ async def _child_out(db: AsyncSession, child: User) -> ChildOut:
             hints=row.hints or 0, correct=row.correct or 0,
         ) if row else TodayOut(),
         unread_alerts=int(unread or 0),
+        streak=progress["streak"], best_combo=progress["best_combo"],
+        badges=[f"{a['emoji']} {a['name']}" for a in progress["achievements"] if a["earned"]],
     )
 
 
@@ -309,68 +265,62 @@ async def list_children(db: AsyncSession = Depends(get_db), parent: User = Depen
     return [await _child_out(db, c) for c in await family.children_of(db, parent)]
 
 
-@router.post("/children", response_model=ChildOut, status_code=status.HTTP_201_CREATED)
-@limiter.limit("20/minute")
-async def create_child(request: Request, payload: ChildCreate, db: AsyncSession = Depends(get_db),
-                       parent: User = Depends(require_parent)):
+@router.post("/children/link", response_model=ChildOut)
+@limiter.limit("10/minute")
+async def link_child(request: Request, payload: ChildLink, db: AsyncSession = Depends(get_db),
+                     parent: User = Depends(require_parent)):
+    """Link a pupil account the school admin made: the parent proves it is their child with the child's own class
+    sign-in (class code + PIN). The account stays the school's; the parent gets its report, alerts and daily limit."""
+    not_found = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy bé trong lớp này.")
+    cls = (await db.execute(
+        select(SchoolClass).where(SchoolClass.join_code == payload.class_code.strip().upper())
+    )).scalar_one_or_none()
+    if cls is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mã lớp chưa đúng.")
+    try:
+        pupil = await db.get(User, uuid.UUID(payload.student_id))
+    except ValueError as exc:
+        raise not_found from exc
+    if pupil is None or pupil.school_class_id != cls.id or not pupil.pin_hash:
+        raise not_found
+    await check_pin(db, pupil, payload.pin)          # wrong PINs lock the profile, as at the class sign-in
+    if pupil.parent_id == parent.id:
+        return await _child_out(db, pupil)
+    if pupil.parent_id is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Bé đã được liên kết với một phụ huynh khác. Hãy liên hệ nhà trường.")
     if len(await family.children_of(db, parent)) >= settings.family_max_children:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail=f"A family can have at most {settings.family_max_children} children.")
-    series = _check_series(payload.textbook_series)
-    child_id = uuid.uuid4()
-    # No usable e-mail or password: ".invalid" is a reserved domain (nothing is ever sent there) and the password
-    # is a random secret nobody knows. The child signs in with the PIN on a family device.
-    unusable_password, pin_hash = await run_in_threadpool(
-        lambda: (pwd_context.hash(secrets.token_urlsafe(32)), pwd_context.hash(payload.pin))
+                            detail=f"Mỗi gia đình liên kết tối đa {settings.family_max_children} bé.")
+    # Only if still unlinked: two parents linking at the same moment cannot both win.
+    linked = await db.execute(
+        update(User).where(User.id == pupil.id, User.parent_id.is_(None)).values(parent_id=parent.id)
     )
-    child = User(
-        id=child_id, username=f"kid_{child_id.hex[:12]}", full_name=payload.name,
-        email=f"{child_id.hex}@child.invalid", hashed_password=unusable_password, role="Student",
-        grade_level=payload.grade_level, textbook_series=series, parent_id=parent.id, pin_hash=pin_hash,
-        pin_failed=0, avatar=payload.avatar, daily_limit_min=payload.daily_limit_min or None, kid_stars=0,
-    )
-    db.add(child)
     await db.commit()
-    await db.refresh(child)
-    return await _child_out(db, child)
+    if linked.rowcount != 1:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Bé đã được liên kết với một phụ huynh khác. Hãy liên hệ nhà trường.")
+    await db.refresh(pupil)
+    return await _child_out(db, pupil)
 
 
 @router.patch("/children/{child_id}", response_model=ChildOut)
 async def update_child(child_id: str, payload: ChildUpdate, db: AsyncSession = Depends(get_db),
                        parent: User = Depends(require_parent)):
     child = await _get_child(db, parent, child_id)
-    sent = payload.model_fields_set
-    if "name" in sent and payload.name:
-        child.full_name = payload.name
-    if "grade_level" in sent and payload.grade_level is not None:
-        child.grade_level = payload.grade_level
-    if "textbook_series" in sent:
-        child.textbook_series = _check_series(payload.textbook_series)
-    if "avatar" in sent and payload.avatar:
-        child.avatar = payload.avatar
-    if "daily_limit_min" in sent:
+    if "daily_limit_min" in payload.model_fields_set:
         child.daily_limit_min = payload.daily_limit_min or None
-    if "pin" in sent and payload.pin:
-        child.pin_hash = await run_in_threadpool(pwd_context.hash, payload.pin)
-        child.pin_failed = 0
-        child.pin_locked_until = None
     await db.commit()
     await db.refresh(child)
     return await _child_out(db, child)
 
 
 @router.delete("/children/{child_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_child(child_id: str, db: AsyncSession = Depends(get_db), parent: User = Depends(require_parent)):
+async def unlink_child(child_id: str, db: AsyncSession = Depends(get_db), parent: User = Depends(require_parent)):
+    """Unlink only: the pupil account, its work and its class stay; the parent's daily limit goes."""
     child = await _get_child(db, parent, child_id)
-    has_docs = (await db.execute(
-        select(func.count()).select_from(Document).where(Document.owner_id == child.id)
-    )).scalar_one()
-    if has_docs:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="This child has uploaded documents. Delete them first.")
-    # Rows whose foreign key has no ON DELETE CASCADE; the rest (conversations, activity, alerts…) cascade.
-    await db.execute(delete(QuizAttempt).where(QuizAttempt.user_id == child.id))
-    await db.delete(child)
+    child.parent_id = None
+    child.daily_limit_min = None
     await db.commit()
 
 

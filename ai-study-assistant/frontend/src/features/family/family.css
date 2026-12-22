@@ -37,7 +37,7 @@
 }
 .fam-today {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   gap: 8px;
   margin: 0;
 }
@@ -59,6 +59,12 @@
 .fam-today small {
   color: var(--muted);
   font-weight: 400;
+}
+.fam-badges {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
 }
 .fam-actions {
   display: flex;
@@ -112,6 +118,14 @@
   background: var(--surface);
   font-size: 26px;
   cursor: pointer;
+}
+.fam-avatar-pick.fam-student-pick {
+  width: auto;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 22px;
+  font-size: 16px;
+  color: var(--text);
 }
 .fam-avatar-pick.is-on {
   border-color: var(--accent);

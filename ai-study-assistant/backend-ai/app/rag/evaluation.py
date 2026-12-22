@@ -158,14 +158,16 @@ def build_judge_llm():
             timeout=settings.ragas_timeout_s,
         )
     elif provider == "ollama":
-        from langchain_community.chat_models import ChatOllama
-        llm = ChatOllama(
-            model=settings.ragas_judge_model or settings.ollama_model_name,
-            base_url=(settings.ragas_judge_base_url or settings.ollama_base_url).rstrip("/"),
-            temperature=0,
-            num_ctx=settings.ollama_num_ctx,
-            timeout=settings.ragas_timeout_s,
-        )
+        model = settings.ragas_judge_model or settings.ollama_model_name
+        base_url = (settings.ragas_judge_base_url or settings.ollama_base_url).rstrip("/")
+        try:  # maintained client; the langchain_community one is deprecated
+            from langchain_ollama import ChatOllama
+            llm = ChatOllama(model=model, base_url=base_url, temperature=0, num_ctx=settings.ollama_num_ctx,
+                             client_kwargs={"timeout": settings.ragas_timeout_s})
+        except ImportError:
+            from langchain_community.chat_models import ChatOllama
+            llm = ChatOllama(model=model, base_url=base_url, temperature=0, num_ctx=settings.ollama_num_ctx,
+                             timeout=settings.ragas_timeout_s)
     else:
         raise ValueError("RAGAS_JUDGE_PROVIDER must be 'ollama' or 'openai'.")
     return LangchainLLMWrapper(llm)

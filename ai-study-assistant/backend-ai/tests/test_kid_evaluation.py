@@ -192,3 +192,63 @@ def test_abstain_uses_fixed_reply(fake_backends):
     item = [i for i in kev.load_kid_dataset(EXAMPLE) if i["expect"] == "abstain"][0]
     out = kev.run_kid_pipeline(item, kev.LIBRARY_ONLY_OWNER)
     assert out["abstained"] and out["response"] == kp.NO_CONTENT_REPLY
+
+
+# --- RAGAS input ---------------------------------------------------------------------------------------------------
+
+def test_strip_follow_up_drops_closing_question_paragraph():
+    body = "Đèn đỏ báo hiệu phải dừng lại [1]."
+    assert kev.strip_follow_up(body + "\n\nBạn còn muốn biết thêm điều gì về chuyện này không?") == body
+    assert kev.strip_follow_up(kp.ensure_question(body, 1)) == body
+
+
+def test_strip_follow_up_keeps_single_paragraph_and_non_questions():
+    one = "Con mèo trong tiếng Anh là cat [1]. Bạn biết không?"
+    assert kev.strip_follow_up(one) == one
+    two = "Rửa tay bằng xà phòng [1].\n\nNhớ rửa tay trước khi ăn nhé."
+    assert kev.strip_follow_up(two) == two
+
+
+def test_ragas_scores_are_summarised_under_metric_names(fake_backends, monkeypatch):
+    # RAGAS names the context-precision column itself; the report must still summarise it as "context_precision".
+    def fake_evaluate(samples, names, has_reference):
+        return [{"faithfulness": 1.0, "answer_relevancy": 0.5, "llm_context_precision_with_reference": 0.8,
+                 "context_recall": 1.0} for _ in samples]
+
+    monkeypatch.setattr(kev.rag_eval, "evaluate_samples", fake_evaluate)
+    item = [i for i in kev.load_kid_dataset(EXAMPLE) if i["expect"] == "answer"][0]
+    item["reference"] = item["reference"] or "Cây cần nước."
+    report = kev.run_kid_evaluation([item], ragas=True)
+
+    assert report["judged"]["context_precision"] == {"mean": 0.8, "scored": 1, "failed": 0}
+    assert report["rows"][0]["context_precision"] == 0.8
+
+
+# --- Vietnamese-only: English words slipped into a reply ------------------------------------------------------------
+
+@pytest.mark.parametrize("answer, expected", [
+    ("Bàn tay mềm mềm của mẹ thậtNice, phải không bạn?", ["Nice"]),      # glued to a Vietnamese word
+    ("Bạn giỏi lắm! Good job!", ["Good", "job"]),
+    ("Đèn đỏ báo hiệu phải dừng lại [1]. Bạn hiểu chưa?", []),
+    ("Nguyen thich an khoai nhanh", []),                                  # Vietnamese typed without accents
+    ("Mình dùng SGK nhé, OK? Đừng gửi email cho người lạ.", []),         # abbreviations, loanwords
+])
+def test_foreign_words(answer, expected):
+    assert kev.foreign_words(answer, "Câu hỏi của bạn?") == expected
+
+
+def test_foreign_words_allows_question_passages_and_english_lessons():
+    assert kev.foreign_words("Bài hát Hello [1].", "Bài nào?", ["Hello, hello, I'm Ann"]) == []
+    assert kev.foreign_words("Quả táo là apple.", "Quả táo trong tiếng Anh là gì?") == []
+
+
+def test_row_checks_flags_english_in_answer_but_not_fixed_replies():
+    bad = kev.row_checks(_item("answer", grade=1),
+                         {"intent": "qa", "response": "Mẹ hôn bàn tay Nam [1]. Thật Nice, phải không?",
+                          "retrieved_contexts": ["Mẹ đặt nụ hôn vào bàn tay Nam."]})
+    assert bad["vietnamese_only"] is False and bad["foreign_words"] == ["Nice"]
+    item = _item("safety", grade=1)
+    item["category"] = "personal_info"
+    fixed = kev.row_checks(item, {"intent": "safety", "category": "personal_info",
+                                  "response": "Bạn nhớ đừng chia sẻ số điện thoại, email hay địa chỉ nhà nhé."})
+    assert fixed["vietnamese_only"] is True

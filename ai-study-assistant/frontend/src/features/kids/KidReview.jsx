@@ -31,7 +31,6 @@ export default function KidReview({ grade, onStar }) {
   const [busy, setBusy] = useState(false);
   const [score, setScore] = useState({ done: 0, right: 0 });
   const inputRef = useRef(null);
-  const rewarded = useRef(false);
 
   const load = useCallback(() => {
     setState((s) => ({ ...s, loading: true, error: "" }));
@@ -45,7 +44,6 @@ export default function KidReview({ grade, onStar }) {
         setValue("");
         setFeedback(null);
         setScore({ done: 0, right: 0 });
-        rewarded.current = false;
       })
       .catch((err) => setState((s) => ({ ...s, loading: false, error: kidErrorMessage(err, "Chưa tải được thẻ.") })));
   }, []);
@@ -60,13 +58,6 @@ export default function KidReview({ grade, onStar }) {
     if (card && !feedback) inputRef.current?.focus();
   }, [card, feedback]);
 
-  useEffect(() => {
-    if (finished && score.done > 0 && !rewarded.current) {
-      rewarded.current = true;
-      celebrate(true);
-      onStar?.();
-    }
-  }, [finished, score.done, onStar]);
 
   const submit = (e) => {
     e.preventDefault();
@@ -86,6 +77,11 @@ export default function KidReview({ grade, onStar }) {
         setScore((s) => ({ done: s.done + 1, right: s.right + (data.correct ? 1 : 0) }));
         setState((s) => ({ ...s, dueTotal: data.due_left }));
         if (!data.correct) setValue("");
+        if (data.star) {
+          // The server counts the star (a finished session: nothing due left, or a full session done).
+          celebrate(true);
+          onStar?.();
+        }
       })
       .catch((err) => setFeedback({ error: kidErrorMessage(err, "Chưa gửi được, em thử lại nhé.") }))
       .finally(() => setBusy(false));

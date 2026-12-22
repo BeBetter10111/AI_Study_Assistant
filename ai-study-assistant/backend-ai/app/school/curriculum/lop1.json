@@ -23,6 +23,9 @@
           {"title": "Phép cộng, phép trừ trong phạm vi 100", "outcomes": [
             {"id": "T1.SO.09", "text": "Thực hiện được phép cộng, phép trừ (không nhớ) các số trong phạm vi 100.", "term": 4, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 100},
             {"id": "T1.SO.10", "text": "Giải quyết được vấn đề thực tế đơn giản gắn với phép cộng, phép trừ (không nhớ) trong phạm vi 100.", "term": 4, "levels": ["M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 100}
+          ]},
+          {"title": "Tính nhẩm các số tròn chục", "outcomes": [
+            {"id": "T1.SO.11", "text": "Tính nhẩm được phép cộng, phép trừ các số tròn chục trong phạm vi 100.", "term": 4, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 100}
           ]}
         ]},
         {"code": "HH", "title": "Hình học và Đo lường", "contents": [
@@ -54,7 +57,8 @@
             {"id": "V1.AV.03", "text": "Nhận biết được vần đã học; tìm được tiếng, từ chứa vần đã học.", "term": 2, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai"]}
           ]},
           {"title": "Quy tắc chính tả", "outcomes": [
-            {"id": "V1.AV.04", "text": "Viết đúng các trường hợp chính tả c/k, g/gh, ng/ngh (chọn được chữ đúng).", "term": 2, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai"]}
+            {"id": "V1.AV.04", "text": "Viết đúng các trường hợp chính tả c/k, g/gh, ng/ngh (chọn được chữ đúng).", "term": 2, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai"]},
+            {"id": "V1.AV.05", "text": "Chọn được cách viết hoa đúng chữ cái đầu câu và tên riêng quen thuộc.", "term": 3, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai"]}
           ]}
         ]},
         {"code": "TC", "title": "Từ và câu", "contents": [
@@ -70,7 +74,8 @@
           {"title": "Đọc hiểu văn bản ngắn", "outcomes": [
             {"id": "V1.DH.01", "text": "Trả lời được câu hỏi về chi tiết, nhân vật, sự việc trong bài đọc ngắn.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai"], "passage": true},
             {"id": "V1.DH.02", "text": "Hiểu được điều chính được nói đến trong bài đọc ngắn.", "term": 3, "levels": ["M2", "M3"], "types": ["mcq"], "passage": true},
-            {"id": "V1.DH.03", "text": "Liên hệ được nội dung bài đọc với bản thân hoặc thực tế đơn giản.", "term": 3, "levels": ["M3"], "types": ["mcq"], "passage": true}
+            {"id": "V1.DH.03", "text": "Liên hệ được nội dung bài đọc với bản thân hoặc thực tế đơn giản.", "term": 3, "levels": ["M3"], "types": ["mcq"], "passage": true},
+            {"id": "V1.DH.04", "text": "Xác định được thứ tự các sự việc nêu trong văn bản thông tin ngắn.", "term": 4, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai"], "passage": true}
           ]}
         ]}
       ]

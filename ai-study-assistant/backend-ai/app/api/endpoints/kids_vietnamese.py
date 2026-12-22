@@ -29,6 +29,7 @@ from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
 from app.kids import elo, english, grade_of, grammar, math1, phonics, reading, spelling
+from app.kids import family as kid_family
 from app.kids import tv_practice as tv
 from app.models.models import SkillAttempt, User
 
@@ -257,6 +258,9 @@ async def tv_finish(request: Request, bank_name: AnyBank, payload: FinishIn, db:
             expected=m.item.index_of(m.item.answer), is_correct=m.correct,
             error_code=None if m.correct else bank.error_code, source=bank.name,
         ))
+    star = bank.earns_star(sum(m.correct for m in answered), len(marked))
+    if star:
+        await kid_family.add_stars(db, learner.id)
     await db.commit()
     await elo.record(db, learner.id, bank.name, [(m.item.skill, m.item.id, m.correct) for m in answered])
 
@@ -269,4 +273,4 @@ async def tv_finish(request: Request, bank_name: AnyBank, payload: FinishIn, db:
                                   answer=m.item.answer, rule=bank.rule_for_item(m.item)))
     total = len(marked)
     return ResultOut(correct=correct, total=total, message=bank.message(correct, total),
-                     star=bank.earns_star(correct, total), missed=missed)
+                     star=star, missed=missed)

@@ -118,6 +118,7 @@ def teacher_out(user: User, cls: Optional[SchoolClass] = None) -> dict:
 def student_out(user: User) -> dict:
     return {"id": str(user.id), "name": user.full_name or user.username, "avatar": user.avatar,
             "class_id": str(user.school_class_id) if user.school_class_id else None,
+            "parent_linked": user.parent_id is not None,      # a parent linked it (POST /family/children/link)
             "locked": bool(user.pin_locked_until and family._aware(user.pin_locked_until) > _now())}
 
 
@@ -394,6 +395,16 @@ async def update_student(student_id: str, payload: StudentUpdate, db: AsyncSessi
         _full(target, await _class_size(db, target.id))
         pupil.school_class_id = target.id
         pupil.grade_level = target.grade
+    await db.commit()
+    return student_out(pupil)
+
+
+@router.post("/students/{student_id}/unlink-parent")
+async def unlink_parent(student_id: str, db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
+    """Undo a wrong parent link; the right parent can then link with the class code + PIN."""
+    pupil = await _get_student(db, student_id)
+    pupil.parent_id = None
+    pupil.daily_limit_min = None
     await db.commit()
     return student_out(pupil)
 

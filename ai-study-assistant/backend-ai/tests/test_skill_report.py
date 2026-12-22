@@ -8,6 +8,7 @@ import app.core.database as coredb
 from app.api.security.rate_limiter import limiter
 from app.kids import skill_report as sr
 from app.models.models import SkillAttempt
+from tests.family_fixtures import linked_child
 
 PW = "firstpassword1"
 KID = {"name": "Bé An", "pin": "1234", "avatar": "🐰", "grade_level": 2}
@@ -78,7 +79,7 @@ async def _parent_and_child(client):
     res = await client.post("/api/auth/register", json={"username": "mom", "email": "mom@example.com",
                                                           "password": PW, "full_name": "Mẹ"})
     parent = {"Authorization": f"Bearer {res.json()['access_token']}"}
-    kid = (await client.post("/api/family/children", headers=parent, json=KID)).json()
+    kid = await linked_child(client, parent, **KID)
     token = (await client.post(f"/api/family/children/{kid['id']}/session", headers=parent)).json()["access_token"]
     return parent, kid, {"Authorization": f"Bearer {token}"}
 

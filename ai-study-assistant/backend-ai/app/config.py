@@ -246,8 +246,9 @@ class Settings(BaseSettings):
     ragas_judge_model: str = ""          # empty -> OLLAMA_MODEL_NAME
     ragas_judge_base_url: str = ""       # empty -> OLLAMA_BASE_URL (ollama) / OpenAI default (openai)
     ragas_judge_api_key: str = "not-needed"
-    ragas_max_workers: int = 2           # parallel judge calls; keep low for a local GPU
-    ragas_timeout_s: float = 600.0       # per judge call
+    ragas_max_workers: int = 1           # parallel judge jobs; a local GPU runs one at a time anyway
+    ragas_timeout_s: float = 1800.0      # per job (one metric on one row): context_precision makes one judge
+                                         # call per retrieved passage, so 600 s timed out on a local 7B model
     ragas_output_dir: str = "eval_results"
     # Periodic runs (`ragas-eval` compose service, app/rag/eval_scheduler.py). Paths are relative to /app.
     ragas_schedule_hour: int = 2         # daily at this hour (RAGAS_SCHEDULE_TZ); -1 -> every INTERVAL_H hours
