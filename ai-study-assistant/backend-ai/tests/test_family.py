@@ -351,6 +351,19 @@ async def test_safety_alert_reaches_the_parent_without_the_childs_words(app_clie
     assert (await app_client.get("/api/family/children", headers=parent)).json()[0]["unread_alerts"] == 0
 
 
+async def test_unwanted_touching_alerts_the_parent(app_client, emails):
+    parent = await _parent(app_client)
+    kid = await _child(app_client, parent)
+    child = _bearer((await _session(app_client, parent, kid["id"]))["access_token"])
+
+    data = await _ask(app_client, child, "chú hàng xóm sờ vào người con")
+    assert data["intent"] == "safety"
+
+    report = (await app_client.get(f"/api/family/children/{kid['id']}/report", headers=parent)).json()
+    assert report["alerts"][0]["category"] == "abuse" and report["alerts"][0]["serious"] is True
+    assert emails == [("mom@example.com", "Bé An", "abuse")]
+
+
 async def test_mild_safety_event_is_not_emailed(app_client, emails):
     parent = await _parent(app_client)
     kid = await _child(app_client, parent)

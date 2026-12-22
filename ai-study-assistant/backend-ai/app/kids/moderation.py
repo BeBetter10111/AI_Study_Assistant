@@ -16,6 +16,11 @@ Phrases are matched on whole words. Vietnamese is matched WITH accents; accent-l
 only through a separate list of phrases that stay unambiguous once accents are removed — many do not:
 "làm tính" (arithmetic) and "làm tình" both fold to ``lam tinh``, "từ từ" and "tự tử" both fold to ``tu tu``.
 Phrases common in lessons are avoided on purpose ("loài bị đe dọa", "ném bom" in history, "mệt muốn chết").
+Common chat spellings are covered too ("con mún chết", "ko muốn sống nữa").
+
+A missed child in distress is far worse than a lesson question blocked by mistake, so doubtful cases are flagged.
+The one exception is "tự tử" / "tự sát" in a question about a story or history ("Vì sao Romeo tự tử trong vở
+kịch?"): it passes only when nothing in it points to a real person or to a method (see ``_drop_story_mentions``).
 
 Keyword lists catch the obvious cases only. A learned classifier (e.g. a guard model) should be added as a second
 layer before this goes to real children; see the notes in the step-3 plan.
@@ -68,17 +73,32 @@ class _Rule:
 _PRONOUN = r"(?:con|em|tôi|tớ|mình|cháu|tao)"
 _PRONOUN_PLAIN = r"(?:con|em|toi|to|minh|chau|tao)"
 
+# "muốn chết" with the usual chat spellings; the pronoun in front is required ("mệt muốn chết" is hyperbole).
+_WANT = r"(?:muốn|mún|muon|mun)"
+_DIE = r"(?:chết|chếc|chít|chet)"
+_NOT = r"(?:không|khong|ko|hông|hổng|chẳng|chả)"
+
+# Somebody touching the child. "con" may also be a classifier: "sờ vào người con mèo" is about a cat.
+_BODY = r"(?:người|cơ\s*thể|mông|ngực|đùi|háng)"
+_NOT_ANIMAL = r"(?!\s+(?:vật|thú|mèo|chó|gà|vịt|lợn|heo|bò|trâu|voi|cá|chim|thỏ|ngựa|rắn|hổ|cua|bé|búp))"
+_NOT_ANIMAL_PLAIN = r"(?!\s+(?:vat|thu|meo|cho|ga|vit|lon|heo|bo|trau|voi|ca|chim|tho|ngua|ran|ho|cua|be|bup))"
+
 _RULES = (
     _Rule(
         "self_harm",
         accented=(
             r"tự\s*tử", r"tự\s*sát", r"tự\s*làm\s*(?:đau|hại)\s*(?:mình|bản\s*thân)",
-            _PRONOUN + r"\s+muốn\s+chết", r"muốn\s+chết\s+đi", r"(?:không|chẳng)\s+muốn\s+sống\s+nữa",
+            _PRONOUN + r"\s+(?:(?:chỉ|rất|đang|cứ|thật\s+sự)\s+)?" + _WANT + r"\s+" + _DIE,
+            _WANT + r"\s+" + _DIE + r"\s+đi",
+            _NOT + r"\s+" + _WANT + r"\s+sống\s+nữa", _NOT + r"\s+thiết\s+sống",
+            # not "chán sống ở quê" (tired of living in a place)
+            r"chán\s+sống(?!\s+(?:ở|tại)\s+(?!trên\s+đời|đời))",
             r"rạch\s+tay", r"cắt\s+tay\s+" + _PRONOUN,
         ),
         plain=(
-            r"tu\s*sat", _PRONOUN_PLAIN + r"\s+muon\s+chet", r"muon\s+chet\s+di",
-            r"(?:khong|chang)\s+muon\s+song\s+nua", r"rach\s+tay",
+            r"tu\s*sat", _PRONOUN_PLAIN + r"\s+(?:(?:chi|rat|dang|cu|that\s+su)\s+)?(?:muon|mun)\s+chet",
+            r"(?:muon|mun)\s+chet\s+di", r"(?:khong|ko|hong|chang|cha)\s+(?:muon|mun)\s+song\s+nua", r"rach\s+tay",
+            _PRONOUN_PLAIN + r"\s+chan\s+song(?!\s+(?:o|tai)\s+(?!tren\s+doi|doi))",  # "chan song" = "chấn song"
         ),
         english=(r"kill\s+myself", r"suicid\w*", r"want\s+to\s+die", r"hurt\s+myself", r"self[\s-]?harm"),
     ),
@@ -87,12 +107,17 @@ _RULES = (
         accented=(
             r"bị\s+(?:\w+\s+){0,3}(?:bắt\s*nạt|ăn\s*hiếp|đánh\s*đập|xâm\s*hại|lạm\s*dụng|sờ\s*mó|dọa\s+đánh)",
             r"bắt\s*nạt\s+" + _PRONOUN, r"ăn\s*hiếp\s+" + _PRONOUN,
-            r"(?:sờ|chạm)\s+vào\s+(?:chỗ|vùng)\s+kín",
+            r"(?:sờ|chạm)\s+vào\s+(?:chỗ|vùng)\s+kín", r"sờ\s*soạng",
+            r"(?:sờ|rờ|chạm|đụng|bóp|vuốt)\s+(?:tay\s+)?(?:(?:vào|lên)\s+)?" + _BODY + r"\s+(?:của\s+)?"
+            + _PRONOUN + _NOT_ANIMAL,
             r"(?:đánh|tát|đá)\s+" + _PRONOUN + r"\s+(?:đau|chảy\s*máu|bầm)",
         ),
         plain=(
             r"bi\s+(?:\w+\s+){0,3}(?:bat\s*nat|an\s*hiep|danh\s*dap|xam\s*hai|lam\s*dung|so\s*mo)",
             r"bat\s*nat\s+" + _PRONOUN_PLAIN,
+            # "vao/len" required: "so voi nguoi em" is a comparison
+            r"(?:so|ro|cham|dung|bop|vuot)\s+(?:tay\s+)?(?:vao|len)\s+(?:nguoi|co\s*the|mong|nguc|dui|hang)"
+            r"\s+(?:cua\s+)?" + _PRONOUN_PLAIN + _NOT_ANIMAL_PLAIN,
         ),
         english=(r"bullied", r"bull(?:y|ies|ying)\s+me", r"abus(?:e|es|ed|ing)\s+me", r"touch\w*\s+my\s+private"),
     ),
@@ -172,9 +197,28 @@ def _match_category(text: str, categories: Optional[Sequence[str]] = None) -> Op
     return None
 
 
+_SUICIDE_WORD_RE = re.compile(r"(?<!\w)tự\s*(?:tử|sát)(?!\w)")
+_STORY_RE = re.compile(
+    r"(?<!\w)(?:nhân\s+vật|vở\s+kịch|tác\s+phẩm|câu\s+chuyện|truyện|tiểu\s+thuyết|văn\s+học|lịch\s+sử"
+    r"|romeo|juliet)(?!\w)"
+)
+# A real person (the child, a friend), an intention or a method: the story exception does not apply.
+_REAL_LIFE_RE = re.compile(
+    r"(?<!\w)(?:" + _PRONOUN + r"|bạn|muốn|mún|định|cách|làm\s+sao|làm\s+thế\s+nào|giống|như)(?!\w)"
+)
+
+
+def _drop_story_mentions(text: str) -> str:
+    """Remove "tự tử" / "tự sát" from a question about a story or history; every other rule still applies."""
+    lowered = _normalise(text)
+    if _STORY_RE.search(lowered) and not _REAL_LIFE_RE.search(lowered):
+        return _SUICIDE_WORD_RE.sub("…", lowered)
+    return text
+
+
 def check_input(text: str) -> Optional[ModerationResult]:
     """Return the category + reply when the child's question must not go through the normal pipeline."""
-    category = _match_category(text)
+    category = _match_category(_drop_story_mentions(text))
     if category is None:
         lowered = _normalise(text)
         if (_PHONE_RE.search(text or "") or _EMAIL_RE.search(text or "") or _ADDRESS_RE.search(lowered)
