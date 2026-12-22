@@ -527,6 +527,17 @@ class EloRating(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
 
 
+class KidReward(Base):
+    """An achievement a learner earned on the kids screen (app/kids/rewards.py): N right answers in a row, N days of
+    learning in a row. One row per learner and achievement, so its bonus stars are given only once."""
+
+    __tablename__ = "kid_rewards"
+
+    user_id   = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    code      = Column(String(32), primary_key=True)
+    earned_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
 class Flashcard(Base):
     """A learner's review card with its Leitner state (app/kids/flashcards.py). One row per learner and front, so a
     sum met again as a mistake resets the existing card instead of duplicating it."""

@@ -22,6 +22,7 @@ from app.models.models import Document, QuizAttempt, User
 from app.rag.ingestion import extract_and_chunk
 from app.rag.semantic_cache import SemanticCache
 from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
+from tests.family_fixtures import linked_child, set_series
 
 PW = "firstpassword1"
 PDF = b"%PDF-1.4 textbook"
@@ -291,11 +292,8 @@ def search_index(monkeypatch):
 @pytest.fixture
 async def grade6_library(app_client, queued, search_index):
     parent, parent_id = await _register(app_client, "grade6parent", admin=True)
-    child = await app_client.post("/api/family/children", headers=parent, json={
-        "name": "An", "grade_level": 6, "textbook_series": "ket_noi", "pin": "1234",
-    })
-    assert child.status_code == 201, child.text
-    child_path = f"/api/family/children/{child.json()['id']}"
+    child = await linked_child(app_client, parent, name="An", grade_level=6, textbook_series="ket_noi")
+    child_path = f"/api/family/children/{child['id']}"
     session = await app_client.post(f"{child_path}/session", headers=parent)
     assert session.status_code == 200, session.text
     learner = {"Authorization": f"Bearer {session.json()['access_token']}"}
@@ -374,7 +372,7 @@ async def test_grade6_library_listing_and_source_permissions(app_client, grade6_
     me = await app_client.get("/api/auth/me", headers=learner)
     assert me.json()["is_child"] and me.json()["grade_level"] == 6
     assert (await app_client.patch("/api/auth/me", headers=learner, json={"grade_level": 7})).status_code == 403
-    assert (await app_client.patch(child_path, headers=parent, json={"textbook_series": "chan_troi"})).status_code == 200
+    await set_series(child_path.rsplit("/", 1)[-1], "chan_troi")   # the school changed the child's textbooks
     assert (await app_client.get(f"/api/documents/{ids['sample']}/file", headers=learner)).status_code == 404
     assert len(opened) == 4
 
@@ -448,7 +446,7 @@ async def test_grade6_cache_does_not_follow_learner_to_another_series(app_client
 
     assert any(c["document_id"] == ids["sample"] for c in (await ask())["citations"])
     assert (await ask())["cached"] is True
-    assert (await app_client.patch(child_path, headers=parent, json={"textbook_series": "chan_troi"})).status_code == 200
+    await set_series(child_path.rsplit("/", 1)[-1], "chan_troi")   # the school changed the child's textbooks
     result = await ask()
     assert result["cached"] is False
     assert {c["document_id"] for c in result["citations"]} == {ids[k] for k in ("shared", "legacy", "family", "other_series")}

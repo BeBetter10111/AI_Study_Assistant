@@ -8,6 +8,7 @@ from sqlalchemy import select
 import app.core.database as coredb
 from app.kids import elo, math1, phonics
 from app.models.models import EloRating
+from tests.family_fixtures import linked_child
 
 PW = "hunter22"
 
@@ -160,8 +161,7 @@ async def test_parent_report_shows_mastery_for_bank_topics(app_client, no_rate_l
     res = await app_client.post("/api/auth/register", json={"username": "mom2", "email": "mom2@example.com",
                                                              "password": PW, "full_name": "Mẹ"})
     parent = {"Authorization": f"Bearer {res.json()['access_token']}"}
-    kid = (await app_client.post("/api/family/children", headers=parent,
-                                 json={"name": "Bé Na", "pin": "1234", "avatar": "🐰", "grade_level": 1})).json()
+    kid = await linked_child(app_client, parent, name="Bé Na", grade_level=1)
     token = (await app_client.post(f"/api/family/children/{kid['id']}/session", headers=parent)).json()["access_token"]
     child = {"Authorization": f"Bearer {token}"}
 

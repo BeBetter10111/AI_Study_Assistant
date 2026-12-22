@@ -2779,3 +2779,106 @@
   font-weight: 700;
   color: #6b6385;
 }
+
+/* --- Achievements: streak chip, streak / combo sections, reward popup ------------------------------------------ */
+.kid-streak-chip {
+  min-height: 48px;
+  padding: 0 14px;
+  border: var(--k-outline);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe0c2, #ffb36b);
+  color: var(--k-ink);
+  font-weight: 800;
+  font-size: 18px;
+  box-shadow: 0 3px 0 var(--k-ink);
+  transition: transform 0.12s;
+}
+.kid-streak-chip:hover {
+  transform: scale(1.06);
+}
+.kid-achieve {
+  margin: 8px 0 24px;
+  padding: 18px 16px 4px;
+  border: var(--k-outline);
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.8);
+}
+.kid-achieve-title {
+  margin: 0 0 4px;
+  font-family: var(--k-font-fun);
+  font-size: 26px;
+  color: var(--k-ink);
+}
+.kid-achieve-value {
+  margin: 0;
+  font-weight: 800;
+  font-size: 18px;
+}
+.kid-achieve .kid-stars-note {
+  margin: 12px 0 16px;
+  background: #fff6d6;
+}
+.kid-achieve .kid-badges {
+  margin-bottom: 14px;
+}
+.kid-reward {
+  text-align: center;
+}
+.kid-reward h2 {
+  font-family: var(--k-font-fun);
+  font-size: 30px;
+  margin: 6px 0;
+}
+.kid-reward-emojis {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  font-size: 72px;
+  line-height: 1.1;
+}
+.kid-reward-emojis span {
+  display: inline-block;
+  animation: kid-bob 2.6s ease-in-out infinite;
+}
+.kid-reward-line {
+  margin: 4px 0;
+  font-size: 19px;
+}
+.kid-reward-bonus {
+  display: inline-block;
+  margin: 10px 0 4px;
+  padding: 6px 22px;
+  border: var(--k-outline);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff3b0, #ffd84d);
+  font-family: var(--k-font-fun);
+  font-size: 32px;
+  font-weight: 800;
+}
+.kid-reward .kid-gate-actions {
+  justify-content: center;
+}
+
+/* --- "Hỏi bài" voice first (Lớp 1) ------------------------------------------------------------------------------- */
+.kid-mic--hero {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 150px;
+  height: 150px;
+  margin: 18px auto 6px;
+  font-size: 56px;
+  box-shadow: 0 6px 0 var(--k-ink);
+}
+.kid-mic--hero .kid-mic-label {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--k-ink);
+}
+.kid-chip-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

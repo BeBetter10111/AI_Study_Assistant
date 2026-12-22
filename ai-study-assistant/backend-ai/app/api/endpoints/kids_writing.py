@@ -10,7 +10,8 @@
                                    itself is not stored.
 
 The child's text goes through the child-mode safety screen first: words about self-harm or abuse get the caring
-reply (and no feedback on the writing), personal details get a reminder and no model call.
+reply (and no feedback on the writing), personal details get a reminder and no model call. As in the chat, the
+parent gets an alert (category only); checking the same draft again does not repeat it for ``ALERT_REPEAT_AFTER``.
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -27,6 +28,7 @@ from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
 from app.core.concurrency import gate
 from app.core.llm_engine import llm_engine
+from app.kids import family as kid_family
 from app.kids import grade_of, moderation
 from app.kids import writing as wr
 from app.models.models import SkillAttempt, User
@@ -37,6 +39,7 @@ router = APIRouter()
 HISTORY_DAYS = 60
 HISTORY_ROWS = 400
 MAX_TOKENS = 260
+ALERT_REPEAT_AFTER = timedelta(minutes=30)
 _SERIOUS = {"self_harm", "abuse", "sexual", "dangerous"}   # no feedback on the writing, only the safety reply
 
 
@@ -98,10 +101,11 @@ def _checks_out(rv: wr.Review) -> List[CheckOut]:
     return [CheckOut(code=c.code, title=c.title, ok=c.ok, notes=list(c.notes), tip=c.tip) for c in rv.checks]
 
 
-def _screen(text: str, learner: User) -> Optional[moderation.ModerationResult]:
+async def _screen(text: str, learner: User) -> Optional[moderation.ModerationResult]:
     flagged = moderation.check_input(text)
     if flagged is not None:   # category only: the child's words are never logged
         logger.warning("Child-safety event: %s (writing) user=%s", flagged.category, learner.id)
+        await kid_family.record_safety(learner.id, flagged.category, repeat_after=ALERT_REPEAT_AFTER)
     return flagged
 
 
@@ -148,7 +152,7 @@ async def writing_prompts(db: AsyncSession = Depends(get_db), learner: User = De
 @limiter.limit("10/minute")
 async def writing_check(request: Request, payload: WritingIn, learner: User = Depends(require_learner)):
     prompt = _prompt_for(learner, payload.prompt)
-    flagged = _screen(payload.text, learner)
+    flagged = await _screen(payload.text, learner)
     if flagged is not None and flagged.category in _SERIOUS:
         return FeedbackOut(sentences=0, words=0, passed=0, checks=[], praise=None, questions=[], ai=False,
                            safety=flagged.reply)
@@ -179,7 +183,7 @@ async def writing_check(request: Request, payload: WritingIn, learner: User = De
 async def writing_done(request: Request, payload: WritingIn, db: AsyncSession = Depends(get_db),
                        learner: User = Depends(require_learner)):
     prompt = _prompt_for(learner, payload.prompt)
-    flagged = _screen(payload.text, learner)
+    flagged = await _screen(payload.text, learner)
     if flagged is not None and flagged.category in _SERIOUS:
         return DoneOut(sentences=0, passed=0, total=0, checks=[], message="", star=False, safety=flagged.reply)
 
@@ -191,7 +195,10 @@ async def writing_done(request: Request, payload: WritingIn, db: AsyncSession = 
             user_id=learner.id, skill=c.code, question=prompt.id, given=len(c.notes), expected=0, is_correct=c.ok,
             error_code=None if c.ok else wr.ERROR_CODE, source="writing",
         ))
+    star = wr.earns_star(prompt, rv)
+    if star:
+        await kid_family.add_stars(db, learner.id)
     await db.commit()
     return DoneOut(sentences=rv.sentences, passed=rv.passed, total=len(rv.checks), checks=_checks_out(rv),
-                   message=wr.message(prompt, rv), star=wr.earns_star(prompt, rv),
+                   message=wr.message(prompt, rv), star=star,
                    safety=flagged.reply if flagged else None)

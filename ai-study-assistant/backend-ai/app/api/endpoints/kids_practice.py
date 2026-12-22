@@ -41,6 +41,7 @@ from app.api.security.rate_limiter import limiter
 from app.kids import drill, examples, grade_of, mistakes
 from app.kids import family as kid_family
 from app.kids import flashcards as fc
+from app.kids import rewards
 from app.kids import word_problems as wp
 from app.kids import worksheet as ws
 from app.models.models import DrillRun, Flashcard, SkillAttempt, User
@@ -60,6 +61,9 @@ class CheckItem(BaseModel):
 
 class CheckRequest(BaseModel):
     items: List[CheckItem] = Field(..., min_length=1, max_length=MAX_ITEMS)
+    # The web app marks the whole worksheet; it says so when this check makes every sum on it right. The star is
+    # given only when every answer sent here is right too.
+    complete: bool = False
 
 
 class ErrorOut(BaseModel):
@@ -95,6 +99,7 @@ class ResultOut(BaseModel):
 
 class CheckResponse(BaseModel):
     results: List[ResultOut]
+    star: bool = False
 
 
 async def require_learner(current_user: User = Depends(get_current_user)) -> User:
@@ -183,10 +188,13 @@ async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSess
             error=None if correct else ErrorOut(code=diagnosis.code, hint=diagnosis.hint),
             retry=retry, example=example, solution=solution,
         ))
+    star = payload.complete and all(r.correct for r in results)
+    if star:
+        await kid_family.add_stars(db, learner.id)
     await db.commit()
     if missed:
         await _cards_from_mistakes(db, learner.id, missed)
-    return CheckResponse(results=results)
+    return CheckResponse(results=results, star=star)
 
 
 def _retry(template: Optional[wp.Template], skill: str, rng: random.Random, shown: set, easier: bool) -> RetryOut:
@@ -273,6 +281,7 @@ class ReviewOut(BaseModel):
     box_icon: str
     due_on: date
     due_left: int
+    star: bool = False                # a review session finished (nothing due left, or a full session done)
 
 
 class DeckOut(BaseModel):
@@ -350,12 +359,23 @@ async def review_card(request: Request, card_id: str, payload: ReviewIn, db: Asy
         expected=ws.answer_of(op, a, b), is_correct=correct, error_code=None if correct else diagnosis.code,
         source="card",
     ))
+    await db.flush()
+    due_left = await _due_count(db, learner.id, today)
+    # One star per finished session, as the web app shows it: a session is today's due cards, at most SESSION_SIZE.
+    day_start = datetime.combine(today, datetime.min.time(), tzinfo=kid_family.local_tz()).astimezone(timezone.utc)
+    reviewed_today = (await db.execute(
+        select(func.count(SkillAttempt.id)).where(
+            SkillAttempt.user_id == learner.id, SkillAttempt.source == "card", SkillAttempt.created_at >= day_start,
+        )
+    )).scalar_one()
+    star = due_left == 0 or reviewed_today % fc.SESSION_SIZE == 0
+    if star:
+        await kid_family.add_stars(db, learner.id)
     await db.commit()
     return ReviewOut(
         correct=correct, hint=None if correct else diagnosis.hint,
         answer=None if correct else ws.answer_of(op, a, b),
-        box=card.box, box_icon=fc.box_label(card.box), due_on=card.due_on,
-        due_left=await _due_count(db, learner.id, today),
+        box=card.box, box_icon=fc.box_label(card.box), due_on=card.due_on, due_left=due_left, star=star,
     )
 
 
@@ -479,8 +499,11 @@ async def drill_finish(request: Request, code: str, payload: DrillFinishIn, db: 
     best_before = (await db.execute(
         select(func.max(DrillRun.correct)).where(DrillRun.user_id == learner.id, DrillRun.deck == deck.code)
     )).scalar_one_or_none()
+    new_best = bool(result.answered) and result.correct > 0 and (best_before is None or result.correct > best_before)
     if result.answered:
         db.add(DrillRun(user_id=learner.id, deck=deck.code, correct=result.correct, answered=result.answered))
+    if new_best:
+        await kid_family.add_stars(db, learner.id)
     for s in result.answers:
         if s.given is None:   # skipped / blank: not an attempt
             continue
@@ -497,7 +520,7 @@ async def drill_finish(request: Request, code: str, payload: DrillFinishIn, db: 
         await _cards_for_slow_facts(db, learner.id, result.slow)
     return DrillResultOut(
         correct=result.correct, answered=result.answered, best_before=best_before,
-        new_best=bool(result.answered) and result.correct > 0 and (best_before is None or result.correct > best_before),
+        new_best=new_best,
         message=drill.message(result.correct, best_before),
         missed=[DrillMissOut(q=q, a=a) for q, a in result.missed], slow=result.slow,
     )
@@ -519,3 +542,32 @@ async def _cards_for_slow_facts(db: AsyncSession, user_id: uuid.UUID, fronts: Li
         await db.commit()
     except IntegrityError:   # created by a parallel request: it exists, which is all we need
         await db.rollback()
+
+
+# --- Achievements (app/kids/rewards.py) -------------------------------------------------------------------------
+class AchievementOut(BaseModel):
+    code: str
+    kind: str
+    goal: int
+    bonus: int
+    emoji: str
+    name: str
+    earned: bool
+
+
+class RewardsOut(BaseModel):
+    stars: int
+    streak: int
+    best_combo: int
+    current_combo: int
+    achievements: List[AchievementOut]
+    new: List[AchievementOut]
+
+
+@router.get("/rewards", response_model=RewardsOut)
+@limiter.limit("60/minute")
+async def rewards_get(request: Request, db: AsyncSession = Depends(get_db),
+                      learner: User = Depends(require_learner)):
+    """Streak, right-in-a-row runs and achievements; an achievement reached since the last call is recorded now and
+    its bonus stars added (listed in ``new`` once, for the kids screen to celebrate)."""
+    return RewardsOut(**await rewards.summary(db, learner))

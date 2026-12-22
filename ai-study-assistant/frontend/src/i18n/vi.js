@@ -284,8 +284,6 @@ const vi = {
   "More data needed": "Cần thêm dữ liệu",
   "Good": "Tốt",
   "Sao": "Sao",
-  " (THCS)": " (THCS)",
-  " (THPT)": " (THPT)",
   "Multiple choice": "Trắc nghiệm",
   "Short answer": "Trả lời ngắn",
   "Essay": "Tự luận",

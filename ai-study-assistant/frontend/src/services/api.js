@@ -307,7 +307,7 @@ export const askQuestionStream = async (
 
 // --- Family accounts (backend: app/api/endpoints/family.py) -------------------------------------------------------
 // Worksheet answers -> per-skill record, a hint for each mistake and a similar sum to practise again.
-export const checkWorksheet = (items) => api.post("/kids/worksheet/check", { items });
+export const checkWorksheet = (items, complete = false) => api.post("/kids/worksheet/check", { items, complete });
 
 // Review cards (thẻ ghi nhớ, Leitner boxes): today's due cards, one review each, built-in decks.
 export const getTodayCards = () => api.get("/kids/cards/today");
@@ -316,6 +316,7 @@ export const reviewCard = (id, given) => api.post(`/kids/cards/${id}/review`, { 
 // Nhẩm nhanh: one-minute timed rounds on a built-in deck (best score per deck; wrong / slow facts become cards).
 export const listDrillDecks = () => api.get("/kids/drill/decks");
 export const startDrill = (code) => api.post(`/kids/drill/${code}/start`);
+export const getKidRewards = () => api.get("/kids/rewards");
 export const finishDrill = (code, answers) => api.post(`/kids/drill/${code}/finish`, { answers });
 // Tiếng Việt practice; bank is "english" (nghe tiếng Anh), "math" (toán lớp 1), "phonics" (học vần, lớp 1), "spelling" (chính tả) or "words" (luyện từ và câu).
 export const listTvTopics = (bank) => api.get(`/kids/${bank}/topics`);
@@ -332,9 +333,11 @@ export const listCardDecks = () => api.get("/kids/cards/decks");
 export const addCardDeck = (code) => api.post(`/kids/cards/decks/${code}`);
 
 export const listChildren = () => api.get("/family/children");
-export const createChild = (data) => api.post("/family/children", data);
+// The school admin makes pupil accounts; a parent links their child with the child's class code + PIN.
+export const linkChild = (classCode, studentId, pin) =>
+  api.post("/family/children/link", { class_code: classCode, student_id: studentId, pin });
 export const updateChild = (id, data) => api.patch(`/family/children/${id}`, data);
-export const deleteChild = (id) => api.delete(`/family/children/${id}`);
+export const unlinkChild = (id) => api.delete(`/family/children/${id}`);
 export const getChildReport = (id, days = 7) => api.get(`/family/children/${id}/report`, { params: { days } });
 export const markChildAlertsSeen = (id) => api.post(`/family/children/${id}/alerts/seen`);
 export const startChildSession = (id) => api.post(`/family/children/${id}/session`);
@@ -368,6 +371,7 @@ export const schoolAdmin = {
   createStudent: (classId, data) => api.post(`/admin/school/classes/${classId}/students`, data),
   updateStudent: (id, data) => api.patch(`/admin/school/students/${id}`, data),
   deleteStudent: (id) => api.delete(`/admin/school/students/${id}`),
+  unlinkParent: (id) => api.post(`/admin/school/students/${id}/unlink-parent`),
   searchStudents: (params) => api.get("/admin/school/students", { params }),
   rankings: (params) => api.get("/admin/school/rankings", { params }),
 };

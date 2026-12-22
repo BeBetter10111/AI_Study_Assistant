@@ -534,6 +534,7 @@ function SearchResults({ query, grade, classes, run, cardActions, onOpen }) {
                   <td>
                     {s.avatar} {s.name}{" "}
                     {s.locked && <span className="badge badge--warn">{t("Tạm khóa (sai PIN)")}</span>}
+                    {s.parent_linked && <span className="badge badge--ok">{t("Đã liên kết phụ huynh")}</span>}
                   </td>
                   <td>
                     <button type="button" className="tc-link" onClick={() => onOpen(s.class.id, s.id)}>
@@ -610,6 +611,20 @@ function PupilActions({ pupil, classId, classes, run, cardActions, onChanged }) 
             </option>
           ))}
       </select>
+      {pupil.parent_linked && (
+        <button
+          type="button"
+          className="btn btn--sm"
+          onClick={async () => {
+            if (!window.confirm(t("Gỡ liên kết phụ huynh của {name}? Phụ huynh đúng có thể liên kết lại bằng mã lớp và mã PIN.", { name: pupil.name })))
+              return;
+            await run(() => schoolAdmin.unlinkParent(pupil.id), t("Đã gỡ liên kết phụ huynh của {name}.", { name: pupil.name }));
+            onChanged();
+          }}
+        >
+          {t("Gỡ phụ huynh")}
+        </button>
+      )}
       <button
         type="button"
         className="btn btn--sm btn--danger"
@@ -822,6 +837,7 @@ function ClassPanel({ cls, teachers, classes, run, cards, cardActions, focus }) 
                 <td className="tc-num tc-muted">{i + 1}</td>
                 <td>
                   {s.avatar} {s.name} {s.locked && <span className="badge badge--warn">{t("Tạm khóa (sai PIN)")}</span>}
+                  {s.parent_linked && <span className="badge badge--ok">{t("Đã liên kết phụ huynh")}</span>}
                 </td>
                 <td className="tc-actions-cell">
                   <div className="tc-row-actions">

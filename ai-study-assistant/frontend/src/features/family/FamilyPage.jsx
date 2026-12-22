@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import {
-  createChild,
-  deleteChild,
+  classProfiles,
   getChildReport,
   getErrorMessage,
   listChildren,
   markChildAlertsSeen,
   setFamilyDevice,
   setupFamilyDevice,
+  linkChild,
   startChildSession,
+  unlinkChild,
   updateChild,
 } from "../../services/api";
-import { GRADES, SCHOOL_SERIES } from "../../utils/library";
+import { SCHOOL_SERIES } from "../../utils/library";
 import "./family.css";
 
 import { useT } from "../../i18n/useT";
 import { msg } from "../../i18n/language";
-// Parents' page (Vietnamese: it is for Vietnamese parents of school children). Create child profiles, hand the
-// device to a child, read what they did, and see safety alerts.
-const AVATARS = ["🐱", "🐶", "🐰", "🦊", "🐼", "🐯", "🦁", "🐸", "🐵", "🐧", "🦄", "🐢"];
+// Parents' page (Vietnamese: it is for Vietnamese parents of school children). Link the pupil account the school
+// made for the child (class code + the child's PIN), set a daily limit, hand the device to the child, read what they
+// did, and see safety alerts. Name, class and PIN are managed by the school.
 const LIMITS = [
   [0, msg("Không giới hạn")],
   [15, msg("15 phút")],
@@ -29,7 +30,6 @@ const LIMITS = [
   [90, msg("1 giờ 30 phút")],
   [120, msg("2 giờ")],
 ];
-const EMPTY = { name: "", grade_level: "1", textbook_series: "", avatar: AVATARS[0], pin: "", daily_limit_min: "30" };
 const WEEKDAY = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 
 const limitLabel = (t, m) =>
@@ -42,7 +42,7 @@ export default function FamilyPage({ onHandToChild }) {
   const [children, setChildren] = useState(null);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
-  const [editing, setEditing] = useState(null); // null | "new" | child
+  const [editing, setEditing] = useState(null); // null | "link" | child (daily limit)
   const [reportOf, setReportOf] = useState(null);
   const [deleting, setDeleting] = useState(null);
 
@@ -82,15 +82,15 @@ export default function FamilyPage({ onHandToChild }) {
     }
   };
 
-  const confirmDelete = async () => {
+  const confirmUnlink = async () => {
     const child = deleting;
     setDeleting(null);
     try {
-      await deleteChild(child.id);
+      await unlinkChild(child.id);
       if (reportOf?.id === child.id) setReportOf(null);
       await load();
     } catch (err) {
-      setError(getErrorMessage(err, t("Không xóa được hồ sơ.")));
+      setError(getErrorMessage(err, t("Không hủy liên kết được.")));
     }
   };
 
@@ -103,7 +103,7 @@ export default function FamilyPage({ onHandToChild }) {
       <header className="page-head">
         <h1 className="page-title">{t("Gia đình")}</h1>
         <p className="page-sub">
-          {t("Tạo hồ sơ cho con, đặt giới hạn thời gian học mỗi ngày, xem con đã học gì và nhận cảnh báo an toàn.")}
+          {t("Liên kết tài khoản nhà trường đã tạo cho con, đặt giới hạn thời gian học mỗi ngày, xem con đã học gì và nhận cảnh báo an toàn.")}
         </p>
       </header>
 
@@ -111,14 +111,25 @@ export default function FamilyPage({ onHandToChild }) {
       {notice && <p className="note note--ok">{notice}</p>}
 
       {editing ? (
-        <ChildForm
-          child={editing === "new" ? null : editing}
-          onCancel={() => setEditing(null)}
-          onSaved={async () => {
-            setEditing(null);
-            await load();
-          }}
-        />
+        editing === "link" ? (
+          <LinkChildForm
+            onCancel={() => setEditing(null)}
+            onLinked={async (child) => {
+              setEditing(null);
+              setNotice(t("Đã liên kết với tài khoản của {name}.", { name: child.name }));
+              await load();
+            }}
+          />
+        ) : (
+          <LimitForm
+            child={editing}
+            onCancel={() => setEditing(null)}
+            onSaved={async () => {
+              setEditing(null);
+              await load();
+            }}
+          />
+        )
       ) : (
         <>
           <div className="fam-grid">
@@ -160,7 +171,16 @@ export default function FamilyPage({ onHandToChild }) {
                     <dt>{t("Sao")}</dt>
                     <dd>⭐ {c.stars}</dd>
                   </div>
+                  <div>
+                    <dt>{t("Chuỗi ngày học")}</dt>
+                    <dd>🔥 {t("{n} ngày", { n: c.streak || 0 })}</dd>
+                  </div>
                 </dl>
+                {c.badges?.length > 0 && (
+                  <p className="fam-badges" title={t("Huy hiệu con đã nhận")}>
+                    {c.badges.join(" · ")}
+                  </p>
+                )}
                 <div className="fam-actions">
                   <button type="button" className="btn btn--primary" onClick={() => handTo(c)}>
                     {t("Cho con học trên máy này")}
@@ -169,17 +189,17 @@ export default function FamilyPage({ onHandToChild }) {
                     {t("Xem báo cáo")}
                   </button>
                   <button type="button" className="btn" onClick={() => setEditing(c)}>
-                    {t("Sửa")}
+                    {t("Giới hạn thời gian")}
                   </button>
                   <button type="button" className="btn btn--danger" onClick={() => setDeleting(c)}>
-                    {t("Xóa")}
+                    {t("Hủy liên kết")}
                   </button>
                 </div>
               </article>
             ))}
-            <button type="button" className="card fam-add" onClick={() => setEditing("new")}>
+            <button type="button" className="card fam-add" onClick={() => { setNotice(null); setEditing("link"); }}>
               <span aria-hidden="true">＋</span>
-              {t("Thêm hồ sơ cho con")}
+              {t("Liên kết tài khoản của con")}
             </button>
           </div>
 
@@ -197,12 +217,12 @@ export default function FamilyPage({ onHandToChild }) {
 
       {deleting && (
         <ConfirmDialog
-          title={t("Xóa hồ sơ của {name}?", { name: deleting.name })}
-          message={t("Toàn bộ lịch sử học, sao và báo cáo của con sẽ bị xóa. Không thể hoàn tác.")}
-          confirmLabel={t("Xóa")}
-          cancelLabel={t("Hủy")}
+          title={t("Hủy liên kết với {name}?", { name: deleting.name })}
+          message={t("Bố mẹ sẽ không xem được báo cáo của con nữa. Tài khoản và kết quả học của con ở trường vẫn được giữ; có thể liên kết lại bằng mã lớp và mã PIN.")}
+          confirmLabel={t("Hủy liên kết")}
+          cancelLabel={t("Không")}
           danger
-          onConfirm={confirmDelete}
+          onConfirm={confirmUnlink}
           onCancel={() => setDeleting(null)}
         />
       )}
@@ -210,40 +230,134 @@ export default function FamilyPage({ onHandToChild }) {
   );
 }
 
-function ChildForm({ child, onCancel, onSaved }) {
+// Link the child's school account: the class code from the teacher, then the child's name, then the child's PIN.
+function LinkChildForm({ onCancel, onLinked }) {
   const t = useT();
-  const [form, setForm] = useState(() =>
-    child ? {
-          name: child.name,
-          grade_level: String(child.grade_level || 1),
-          textbook_series: child.textbook_series || "",
-          avatar: child.avatar || AVATARS[0],
-          pin: "",
-          daily_limit_min: String(child.daily_limit_min || 0),
-        }
-      : EMPTY
+  const [code, setCode] = useState("");
+  const [klass, setKlass] = useState(null); // {class_name, class_code, students}
+  const [student, setStudent] = useState(null);
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const findClass = async (e) => {
+    e.preventDefault();
+    if (code.trim().length < 4) return setError(t("Hãy nhập mã lớp cô giáo đã gửi."));
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await classProfiles(code.trim().toUpperCase());
+      setKlass(res.data);
+      setStudent(null);
+    } catch (err) {
+      setError(getErrorMessage(err, t("Mã lớp chưa đúng.")));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const link = async (e) => {
+    e.preventDefault();
+    if (!student) return setError(t("Hãy chọn tên của con."));
+    if (!/^\d{4}$/.test(pin)) return setError(t("Mã PIN gồm đúng 4 chữ số."));
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await linkChild(klass.class_code, student.id, pin);
+      await onLinked(res.data);
+    } catch (err) {
+      setPin("");
+      setError(getErrorMessage(err, t("Không liên kết được.")));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form className="card card-pad fam-form" onSubmit={klass ? link : findClass}>
+      <h2 className="card-title">{t("Liên kết tài khoản của con")}</h2>
+      <p className="card-sub">
+        {t("Nhà trường đã tạo tài khoản cho con. Bố mẹ nhập mã lớp, chọn tên con và nhập mã PIN con dùng để vào lớp.")}
+      </p>
+
+      <label className="field">
+        <span className="label">{t("Mã lớp")}</span>
+        <input
+          className="input"
+          value={code}
+          onChange={(e) => {
+            setCode(e.target.value.toUpperCase());
+            setKlass(null);
+          }}
+          maxLength={12}
+          autoComplete="off"
+          placeholder={t("Ví dụ: K7M2QX")}
+        />
+      </label>
+
+      {klass && (
+        <>
+          <div className="field">
+            <span className="label">{t("Lớp {name}: chọn tên của con", { name: klass.class_name })}</span>
+            {klass.students.length === 0 ? (
+              <p className="field-hint">{t("Lớp này chưa có học sinh.")}</p>
+            ) : (
+              <div className="fam-avatars" role="radiogroup" aria-label={t("Chọn tên của con")}>
+                {klass.students.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={student?.id === s.id}
+                    className={`fam-avatar-pick fam-student-pick${student?.id === s.id ? " is-on" : ""}`}
+                    onClick={() => setStudent(s)}
+                  >
+                    {s.avatar || "🧒"} {s.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <label className="field">
+            <span className="label">{t("Mã PIN 4 số của con")}</span>
+            <input
+              className="input"
+              value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="••••"
+            />
+            <span className="field-hint">{t("Nếu quên mã PIN, hãy hỏi cô giáo hoặc nhà trường.")}</span>
+          </label>
+        </>
+      )}
+
+      {error && <p className="note note--err">{error}</p>}
+      <div className="fam-actions">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
+          {busy ? t("Đang kiểm tra…") : klass ? t("Liên kết") : t("Tìm lớp")}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          {t("Hủy")}
+        </button>
+      </div>
+    </form>
   );
+}
+
+function LimitForm({ child, onCancel, onSaved }) {
+  const t = useT();
+  const [limit, setLimit] = useState(String(child.daily_limit_min || 0));
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
-  const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
   const save = async (e) => {
     e.preventDefault();
-    if (!form.name.trim()) return setError(t("Hãy nhập tên của con."));
-    if ((!child || form.pin) && !/^\d{4}$/.test(form.pin)) return setError(t("Mã PIN gồm đúng 4 chữ số."));
     setSaving(true);
     setError(null);
-    const body = {
-      name: form.name.trim(),
-      grade_level: Number(form.grade_level),
-      textbook_series: form.textbook_series || null,
-      avatar: form.avatar,
-      daily_limit_min: Number(form.daily_limit_min),
-    };
-    if (form.pin) body.pin = form.pin;
     try {
-      if (child) await updateChild(child.id, body);
-      else await createChild(body);
+      await updateChild(child.id, { daily_limit_min: Number(limit) });
       await onSaved();
     } catch (err) {
       setError(getErrorMessage(err, t("Không lưu được.")));
@@ -254,84 +368,21 @@ function ChildForm({ child, onCancel, onSaved }) {
 
   return (
     <form className="card card-pad fam-form" onSubmit={save}>
-      <h2 className="card-title">{child ? t("Sửa hồ sơ của {name}", { name: child.name }) : t("Thêm hồ sơ cho con")}</h2>
-
-      <div className="field">
-        <span className="label">{t("Hình đại diện")}</span>
-        <div className="fam-avatars" role="radiogroup" aria-label={t("Hình đại diện")}>
-          {AVATARS.map((a) => (
-            <button
-              key={a}
-              type="button"
-              role="radio"
-              aria-checked={form.avatar === a}
-              className={`fam-avatar-pick${form.avatar === a ? " is-on" : ""}`}
-              onClick={() => setForm((f) => ({ ...f, avatar: a }))}
-            >
-              {a}
-            </button>
+      <h2 className="card-title">{t("Giới hạn thời gian của {name}", { name: child.name })}</h2>
+      <label className="field">
+        <span className="label">{t("Thời gian học tối đa mỗi ngày")}</span>
+        <select className="input" value={limit} onChange={(e) => setLimit(e.target.value)}>
+          {LIMITS.map(([v, label]) => (
+            <option key={v} value={v}>
+              {t(label)}
+            </option>
           ))}
-        </div>
-      </div>
-
-      <div className="form-grid">
-        <label className="field">
-          <span className="label">{t("Tên của con")}</span>
-          <input className="input" value={form.name} onChange={set("name")} maxLength={60} placeholder={t("Ví dụ: Bé An")} />
-        </label>
-        <label className="field">
-          <span className="label">{t("Lớp")}</span>
-          <select className="input" value={form.grade_level} onChange={set("grade_level")}>
-            {GRADES.map((g) => (
-              <option key={g} value={g}>
-                {t("Lớp")} {g}
-                {g <= 5 ? t(" (tiểu học)") : g <= 9 ? t(" (THCS)") : t(" (THPT)")}
-              </option>
-            ))}
-          </select>
-          {Number(form.grade_level) > 5 && (
-            <span className="field-hint">{t("Từ lớp 6, con dùng giao diện đầy đủ (vẫn có lọc an toàn và gợi ý từng bước).")}</span>
-          )}
-        </label>
-        <label className="field">
-          <span className="label">{t("Bộ sách ở trường")}</span>
-          <select className="input" value={form.textbook_series} onChange={set("textbook_series")}>
-            <option value="">{t("Không rõ / bộ nào cũng được")}</option>
-            {SCHOOL_SERIES.map(([k, name]) => (
-              <option key={k} value={k}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span className="label">{t("Thời gian học tối đa mỗi ngày")}</span>
-          <select className="input" value={form.daily_limit_min} onChange={set("daily_limit_min")}>
-            {LIMITS.map(([v, label]) => (
-              <option key={v} value={v}>
-                {t(label)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span className="label">{child ? t("Mã PIN mới (để trống nếu giữ nguyên)") : t("Mã PIN 4 số để con đăng nhập")}</span>
-          <input
-            className="input"
-            value={form.pin}
-            onChange={(e) => setForm((f) => ({ ...f, pin: e.target.value.replace(/\D/g, "").slice(0, 4) }))}
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="••••"
-          />
-          <span className="field-hint">{t("Đặt lại mã PIN cũng mở khóa hồ sơ nếu con nhập sai nhiều lần.")}</span>
-        </label>
-      </div>
-
+        </select>
+      </label>
       {error && <p className="note note--err">{error}</p>}
       <div className="fam-actions">
         <button type="submit" className="btn btn--primary" disabled={saving}>
-          {saving ? t("Đang lưu…") : child ? t("Lưu") : t("Tạo hồ sơ")}
+          {saving ? t("Đang lưu…") : t("Lưu")}
         </button>
         <button type="button" className="btn" onClick={onCancel}>
           {t("Hủy")}
