@@ -20,6 +20,7 @@ taught), and a wrong result of a written sum (``3 + 4 = ?``).
 from __future__ import annotations
 
 import io
+import math
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -493,8 +494,16 @@ def _given(item: Mapping[str, Any], value: Any) -> Any:
     return [v if isinstance(v, bool) else None for v in value][: len(item["answer"])]
 
 
+def whole_score(total: float) -> float:
+    """Score of the whole test: no decimals (Thông tư 27/2020), 0.5 and above rounded up (``round`` would give 6.5 → 6)."""
+    return float(math.floor(round(total, 2) + 0.5))
+
+
 def grade(items: Sequence[Mapping[str, Any]], answers: Mapping[str, Any]) -> Dict[str, Any]:
-    """Grade on the server. ``answers``: {"<no>": index | number | [true/false, ...]}."""
+    """Grade on the server. ``answers``: {"<no>": index | number | [true/false, ...] | [number, ...]}.
+
+    Each question keeps its exact points; only the score of the whole test is rounded.
+    """
     per_item: List[Dict[str, Any]] = []
     total = 0.0
     for item in items:
@@ -510,7 +519,7 @@ def grade(items: Sequence[Mapping[str, Any]], answers: Mapping[str, Any]) -> Dic
         total += earned
         per_item.append({"no": item["no"], "given": given, "correct": correct, "earned": round(earned, 2),
                          "points": pts, "level": item["level"], "outcome": item["outcome"]})
-    return {"score": round(total, 2), "per_item": per_item}
+    return {"score": whole_score(total), "per_item": per_item}
 
 
 # --- views -----------------------------------------------------------------------------------------------------------
@@ -631,6 +640,7 @@ def to_docx(*, title: str, class_name: str, subject: str, term: str, duration_mi
             cells = table.add_row().cells
             cells[0].text, cells[1].text, cells[2].text = str(it["no"]), _word_text(answer_text(it)), fmt(it["points"])
             cells[3].text, cells[4].text = _word_text(it.get("guide", "")), it.get("explanation", "")
+        doc.add_paragraph("Điểm toàn bài được làm tròn đến số nguyên: từ 0,5 trở lên làm tròn lên.")
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()

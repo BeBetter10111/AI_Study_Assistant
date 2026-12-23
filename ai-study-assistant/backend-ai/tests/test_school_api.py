@@ -321,6 +321,6 @@ async def test_a_question_with_several_blanks_from_editor_to_score(app_client):
     res = await app_client.post(f"/api/school/exams/{eid}/submit", headers=pupil,
                                 json={"answers": {str(many["no"]): ["2", "4", None, "8", "1"]}})
     seen = next(it for it in res.json()["items"] if it["no"] == many["no"])
-    assert res.json()["score"] == 1.5 and seen["given"] == [2, 4, None, 8, 1] and not seen["correct"]
+    assert res.json()["score"] == 2 and seen["earned"] == 1.5 and seen["given"] == [2, 4, None, 8, 1] and not seen["correct"]
     stats = (await app_client.get(f"/api/teacher/exams/{eid}/stats", headers=teacher)).json()
     assert next(q for q in stats["questions"] if q["no"] == many["no"])["success"] == 60

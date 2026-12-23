@@ -70,9 +70,14 @@ def test_check_catches_each_problem(change, expected):
 def test_grading_on_the_server_with_partial_true_false():
     items = _items()
     result = paper.grade(items, {"1": [False, False], "2": "39", "3": 1, "4": 38})
-    assert result["score"] == pytest.approx(1.0 + 2.5 + 0 + 3.0)
+    assert sum(p["earned"] for p in result["per_item"]) == pytest.approx(6.5) and result["score"] == 7
     assert [p["correct"] for p in result["per_item"]] == [False, True, False, True]
     assert paper.grade(items, {})["score"] == 0
+
+
+def test_the_score_of_a_test_has_no_decimals():
+    rounded = {0: 0, 0.25: 0, 0.5: 1, 6.25: 6, 6.5: 7, 7.5: 8, 8.75: 9, 9.49: 9, 9.5: 10, 10: 10}
+    assert {total: paper.whole_score(total) for total in rounded} == rounded
 
 
 def test_public_items_hide_the_key():
