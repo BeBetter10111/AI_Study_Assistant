@@ -44,6 +44,7 @@ from app.document_index.catalog import dispatch_forever
 from app.practice.authoring import jobs as authoring_jobs
 from app.rag import vector_store as vs
 from app.school import jobs as school_jobs
+from app.school import photo as school_photo
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,13 @@ async def lifespan(_app):
             logger.warning("Reset %d interrupted practice-test AI job(s).", interrupted)
     except Exception:  # noqa: BLE001
         logger.warning("Could not recover practice-test AI jobs", exc_info=True)
+    try:
+        async with coredb.async_session() as session:
+            interrupted = await school_photo.recover_interrupted(session)
+        if interrupted:
+            logger.warning("Reading %d interrupted exam paper(s) again.", interrupted)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not recover exam papers", exc_info=True)
 
     def _warm():
         try:
@@ -182,7 +190,7 @@ async def lifespan(_app):
         except Exception:
             logger.warning("Warmup failed, continuing without it", exc_info=True)
     warmup_task = asyncio.create_task(run_in_threadpool(_warm))
-    tasks = [warmup_task]
+    tasks = [warmup_task, asyncio.create_task(school_photo.purge_forever())]
     if settings.index_jobs_enabled or settings.index_relay_enabled:
         tasks.append(asyncio.create_task(dispatch_forever()))
     try:
@@ -235,6 +243,12 @@ for _speech_path in ("/api/speech/transcribe", "/api/speech/practice"):
         path=_speech_path,
         max_body_bytes=settings.stt_max_audio_mb * 1024 * 1024 + 1024 * 1024,
     )
+# Photos of a practice test done on paper (pupil: …/photos, teacher: …/papers).
+app.add_middleware(
+    UploadSizeLimitMiddleware,
+    pattern=r"/api/(?:school/exams/[^/]+/photos|teacher/exams/[^/]+/papers)",
+    max_body_bytes=school_photo.MAX_BODY_BYTES,
+)
 app.add_middleware(UnhandledErrorMiddleware)
 
 # CORS — explicit allow-list instead of wildcard "*".

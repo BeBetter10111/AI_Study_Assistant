@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     # Primary-school classes (app/school)
     school_class_max_students: int = 45
     school_ai_blueprint_max_tries: int = 3    # AI blueprints per test; after that the teacher writes it
+    # Tests done on paper (app/school/photo.py); the model is the VLM_* one below.
+    school_photo_timeout_s: float = 900.0     # per photo, in the background: a CPU needs minutes
+    school_photo_retention_days: int = 30     # photos are deleted this long after the teacher's decision
 
     # --- Exam-prep mode and lecturer mode ---
     max_exams_per_user: int = 100

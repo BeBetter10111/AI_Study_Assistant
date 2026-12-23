@@ -49,7 +49,7 @@ def test_every_statement_is_rerunnable(statements):
         head = " ".join(stmt.split()).upper()
         if head.startswith("DO "):
             continue  # guarded procedural block (checked separately below)
-        if head.startswith("CREATE TABLE") or head.startswith("CREATE INDEX"):
+        if head.startswith("CREATE TABLE") or head.startswith(("CREATE INDEX", "CREATE UNIQUE INDEX")):
             assert "IF NOT EXISTS" in head, stmt
         elif head.startswith("ALTER TABLE"):
             assert "IF NOT EXISTS" in head or "IF EXISTS" in head, stmt

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getClassExam, kidErrorMessage, listClassExams, submitClassExam } from "../../services/api";
+import KidExamPhotos from "./KidExamPhotos";
 import Figures from "./KidFigure";
 import { figureWords } from "./figures";
 import ListenButton from "./ListenButton";
@@ -28,6 +29,7 @@ export default function KidClassExam({ onStar, readAloud }) {
   const [exams, setExams] = useState(null);
   const [error, setError] = useState(null);
   const [exam, setExam] = useState(null);
+  const [onScreen, setOnScreen] = useState(false); // false: still choosing between screen and paper
   const [result, setResult] = useState(null);
 
   const load = () =>
@@ -45,6 +47,7 @@ export default function KidClassExam({ onStar, readAloud }) {
     try {
       const res = await getClassExam(e.id);
       setExam(res.data);
+      setOnScreen(false);
       setResult(null);
     } catch (err) {
       setError(kidErrorMessage(err, "Chưa mở được bài này."));
@@ -64,12 +67,25 @@ export default function KidClassExam({ onStar, readAloud }) {
       />
     );
   }
+  if (exam && !onScreen) {
+    return (
+      <KidExamPhotos
+        exam={exam}
+        onScreen={() => setOnScreen(true)}
+        onResult={setResult}
+        onCancel={() => {
+          setExam(null);
+          load();
+        }}
+      />
+    );
+  }
   if (exam) {
     return (
       <ExamRunner
         exam={exam}
         readAloud={readAloud}
-        onCancel={() => setExam(null)}
+        onCancel={() => setOnScreen(false)}
         onDone={(r) => {
           // Stars for the first attempt only (the server counts them too): practising again does not farm stars.
           if (r.first) r.items.filter((it) => it.correct).forEach(() => onStar?.());
@@ -90,13 +106,15 @@ export default function KidClassExam({ onStar, readAloud }) {
       )}
       <div className="kid-deck-list">
         {(exams || []).map((e) => (
-          <button key={e.id} type="button" className="kid-deck" onClick={() => open(e)} disabled={!e.open && !e.attempts}>
+          <button key={e.id} type="button" className="kid-deck" onClick={() => open(e)} disabled={!e.open && !e.attempts && !e.photo_status}>
             <span className="kid-deck-title">
               {e.subject === "toan" ? "🔢" : "🔤"} {e.title}
             </span>
             <span className="kid-deck-sub">
               {e.subject_title} · {e.questions} câu{e.duration_min ? ` · ${e.duration_min} phút` : ""}
               {e.best !== null && e.best !== undefined ? ` · Điểm cao nhất: ${fmt(e.best)}` : ""}
+              {["reading", "review"].includes(e.photo_status) ? " · 📨 Chờ thầy cô xem ảnh" : ""}
+              {e.photo_status === "returned" ? " · 📷 Cần chụp lại" : ""}
               {!e.open ? " · Đã đóng" : ""}
             </span>
           </button>

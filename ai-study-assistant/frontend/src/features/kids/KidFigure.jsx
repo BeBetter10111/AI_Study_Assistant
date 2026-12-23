@@ -10,6 +10,8 @@
 import { ANIMALS } from "./figures";
 
 const TOKEN = /(\[\[[a-z_]+(?::[a-z0-9_]+)*\]\])/;
+// Emoji standing together ("🍎🍎🍎"): wrapped, so kids.css can draw them bigger than the words around them.
+const EMOJI = /((?:\p{Extended_Pictographic}(?:\uFE0F|\u200D|\p{Emoji_Modifier})*)+)/u;
 const COLOURS = { do: "#ef5350", xanh: "#42a5f5", vang: "#ffca28", tim: "#ab47bc" };
 const STROKE = { stroke: "#3b3355", strokeWidth: 4, strokeLinejoin: "round" };
 
@@ -156,11 +158,14 @@ function Figure({ token, many }) {
   return null;
 }
 
+function Words({ text }) {
+  return text.split(EMOJI).map((part, i) => (i % 2 ? <span key={i} className="kid-emoji">{part}</span> : part));
+}
+
 // Several pictures in one text (a row of shapes to count) are drawn small, side by side.
 export default function Figures({ text }) {
   const parts = (text || "").split(TOKEN);
   const many = parts.length > 3;
   return parts
-    .map((part, i) => (i % 2 ? <Figure key={i} token={part} many={many} /> : part))
-    .filter((part) => part !== "");
+    .map((part, i) => (i % 2 ? <Figure key={i} token={part} many={many} /> : <Words key={i} text={part} />));
 }

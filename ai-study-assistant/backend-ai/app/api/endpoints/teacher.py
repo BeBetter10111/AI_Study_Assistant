@@ -8,6 +8,9 @@ Every query is limited to the teacher's own class. AI flow of a test:
    (``PUT …/blueprint``, starting from the last proposal).
 3. ``POST …/paper/generate`` writes the questions of the approved blueprint and checks each one against it.
 4. The teacher reviews / edits (``PUT …/paper``) and publishes when every check passes.
+
+A pupil can also do a test on paper: ``…/papers`` lists the photographed sheets, and the teacher confirms the answers
+read from the photos (``app.school.photo``) before they are graded.
 """
 import json
 import secrets
@@ -15,18 +18,33 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, require_teacher
 from app.api.endpoints.school_admin import class_out
+from app.api.exam_papers import receive
+from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.kids import elo, reading, skill_report
-from app.models.models import ClassExam, ClassExamAttempt, SchoolClass, User
+from app.models.models import ClassExam, ClassExamAttempt, ClassExamPaper, SchoolClass, User
 from app.school import blueprint as bp
-from app.school import curriculum, generation, jobs, paper, stats
+from app.school import curriculum, generation, jobs, paper, photo, stats
+from app.school.attempts import record_attempt
 
 router = APIRouter()
 
@@ -278,10 +296,12 @@ async def delete_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher:
     exam = await _exam(db, cls, exam_id)
     if exam.status in BUSY:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="AI đang làm việc với đề này, đợi một chút.")
+    keys = await photo.delete_papers(db, exam_id=exam.id)
     for a in (await db.execute(select(ClassExamAttempt).where(ClassExamAttempt.exam_id == exam.id))).scalars():
         await db.delete(a)
     await db.delete(exam)
     await db.commit()
+    await run_in_threadpool(photo.delete_photos, keys)
 
 
 @router.post("/exams/{exam_id}/blueprint/generate")
@@ -465,6 +485,133 @@ async def export_exam(exam_id: str, answers: bool = Query(default=True), db: Asy
     return Response(content=data,
                     media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": f'attachment; filename="de-{exam.id.hex[:8]}.docx"'})
+
+
+# --- tests done on paper ---------------------------------------------------------------------------------------------
+class ConfirmPaper(BaseModel):
+    # {"<no>": option index | number | [true/false, …] | null}; null = the pupil left it blank. Every question is needed.
+    answers: Dict[str, Any]
+
+
+async def _paper(db: AsyncSession, exam: ClassExam, paper_id: str, *, lock: bool = False) -> ClassExamPaper:
+    missing = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy bài làm.")
+    try:
+        pid = uuid.UUID(paper_id)
+    except ValueError as exc:
+        raise missing from exc
+    query = select(ClassExamPaper).where(ClassExamPaper.id == pid, ClassExamPaper.exam_id == exam.id)
+    row = (await db.execute(query.with_for_update() if lock else query)).scalar_one_or_none()
+    if row is None:
+        raise missing
+    return row
+
+
+def _need_waiting(row: ClassExamPaper) -> None:
+    if row.status not in photo.WAITING:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bài này đã được xử lý rồi.")
+
+
+def paper_out(row: ClassExamPaper, pupil: Optional[User], score: Optional[float] = None) -> Dict[str, Any]:
+    read = _loads(row.read_json, {})
+    return {"id": str(row.id), "student_id": str(row.student_id),
+            "name": (pupil.full_name or pupil.username) if pupil else "", "avatar": pupil.avatar if pupil else None,
+            "status": row.status, "photos": len(photo.keys_of(row)), "job_error": row.job_error, "score": score,
+            "unclear": sum(1 for a in read.values() if a.get("unclear")),
+            "created_at": row.created_at.isoformat() if row.created_at else None}
+
+
+@router.get("/exams/{exam_id}/papers")
+async def list_papers(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
+    cls = await my_class(db, teacher)
+    exam = await _exam(db, cls, exam_id)
+    rows = (await db.execute(select(ClassExamPaper, User, ClassExamAttempt.score)
+                             .join(User, User.id == ClassExamPaper.student_id)
+                             .outerjoin(ClassExamAttempt, ClassExamAttempt.id == ClassExamPaper.attempt_id)
+                             .where(ClassExamPaper.exam_id == exam.id).order_by(ClassExamPaper.created_at))).all()
+    return [paper_out(row, pupil, score) for row, pupil, score in rows]
+
+
+@router.post("/exams/{exam_id}/papers", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("200/hour")
+async def upload_paper(request: Request, exam_id: str, student_id: str = Form(...),
+                       files: List[UploadFile] = File(...), db: AsyncSession = Depends(get_db),
+                       teacher: User = Depends(require_teacher)):
+    """Hand in a pupil's paper for them, also after the test has closed (sheets collected in class)."""
+    cls = await my_class(db, teacher)
+    exam = await _exam(db, cls, exam_id)
+    _need(exam, "published", "closed", what="nộp bài làm trên giấy")
+    try:
+        pupil = await db.get(User, uuid.UUID(student_id))
+    except ValueError:
+        pupil = None
+    if pupil is None or pupil.school_class_id != cls.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy học sinh trong lớp.")
+    return paper_out(await receive(db, exam, pupil, files), pupil)
+
+
+@router.get("/exams/{exam_id}/papers/{paper_id}")
+async def get_paper(exam_id: str, paper_id: str, db: AsyncSession = Depends(get_db),
+                    teacher: User = Depends(require_teacher)):
+    """The answers as read. The key is left out so that it does not steer what the teacher sees in the photo."""
+    cls = await my_class(db, teacher)
+    exam = await _exam(db, cls, exam_id)
+    row = await _paper(db, exam, paper_id)
+    return {**paper_out(row, await db.get(User, row.student_id)), "read": _loads(row.read_json, {}),
+            "items": paper.public_items(photo.items_of(exam))}
+
+
+@router.get("/exams/{exam_id}/papers/{paper_id}/photos/{number}")
+async def get_paper_photo(exam_id: str, paper_id: str, number: int, db: AsyncSession = Depends(get_db),
+                          teacher: User = Depends(require_teacher)):
+    cls = await my_class(db, teacher)
+    row = await _paper(db, await _exam(db, cls, exam_id), paper_id)
+    keys = photo.keys_of(row)
+    if not 1 <= number <= len(keys):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy ảnh.")
+    try:
+        data = await run_in_threadpool(photo.load_photo, keys[number - 1])
+    except Exception as exc:  # noqa: BLE001 - storage down or photo gone
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Chưa tải được ảnh.") from exc
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+
+@router.post("/exams/{exam_id}/papers/{paper_id}/confirm")
+async def confirm_paper(exam_id: str, paper_id: str, payload: ConfirmPaper, db: AsyncSession = Depends(get_db),
+                        teacher: User = Depends(require_teacher)):
+    """Grade the answers the teacher checked. The attempt counts from when the photos were handed in."""
+    cls = await my_class(db, teacher)
+    exam = await _exam(db, cls, exam_id)
+    items = photo.items_of(exam)
+    answers: Dict[str, Any] = {}
+    for item in items:
+        no = str(item["no"])
+        value = payload.answers.get(no)
+        clean = None if value is None else photo.clean_answer(item, value)
+        if no not in payload.answers or (value is not None and clean is None):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail=f"Câu {no} chưa có câu trả lời hợp lệ. Hãy nhập hoặc đánh dấu bỏ trống.")
+        answers[no] = clean
+    row = await _paper(db, exam, paper_id, lock=True)      # a second click waits here, then finds it graded
+    _need_waiting(row)
+    pupil = (await db.execute(select(User).where(User.id == row.student_id).with_for_update())).scalar_one()
+    attempt, graded, _ = await record_attempt(db, exam, pupil, items, answers, started_at=None,
+                                              submitted_at=row.created_at)
+    await db.flush()
+    row.attempt_id, row.status, row.reviewed_at, row.job_error = attempt.id, "graded", _now(), None
+    await db.commit()
+    return paper_out(row, pupil, graded["score"])
+
+
+@router.post("/exams/{exam_id}/papers/{paper_id}/return")
+async def return_paper(exam_id: str, paper_id: str, db: AsyncSession = Depends(get_db),
+                       teacher: User = Depends(require_teacher)):
+    """Ask for new photos (blurred, cut off, wrong sheet)."""
+    cls = await my_class(db, teacher)
+    row = await _paper(db, await _exam(db, cls, exam_id), paper_id, lock=True)
+    _need_waiting(row)
+    row.status, row.reviewed_at = "returned", _now()
+    await db.commit()
+    return paper_out(row, await db.get(User, row.student_id))
 
 
 # --- statistics ------------------------------------------------------------------------------------------------------

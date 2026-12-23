@@ -1,15 +1,16 @@
 """Pupils of a school class: sign in with class code + name + PIN, take the class practice tests.
 
 The answer key, the marking guide and the explanations never leave the server before a pupil submits; grading is
-done here (``app.school.paper.grade``). A pupil may take a published test again; the teacher's statistics use the
+done here (``app.school.paper.grade``). A test done on paper is sent as photos and graded once the teacher has
+confirmed what was read (``app.school.photo``). A pupil may take a published test again; the teacher's statistics use the
 first attempt and the best one.
 """
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,9 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_current_user, get_db
 from app.api.endpoints.auth import _create_access_token
 from app.api.endpoints.family import check_pin
+from app.api.exam_papers import receive
 from app.api.security.rate_limiter import limiter
-from app.models.models import ClassExam, ClassExamAttempt, SchoolClass, User
+from app.models.models import ClassExam, ClassExamAttempt, ClassExamPaper, SchoolClass, User
 from app.school import curriculum, paper
+from app.school.attempts import record_attempt
 
 router = APIRouter()
 VISIBLE = ("published", "closed")
@@ -120,6 +123,9 @@ async def my_exams(db: AsyncSession = Depends(get_db), pupil: User = Depends(req
                                                       ClassExam.status.in_(VISIBLE))
                               .order_by(ClassExam.published_at.desc()))).scalars().all()
     mine = (await db.execute(select(ClassExamAttempt).where(ClassExamAttempt.student_id == pupil.id))).scalars().all()
+    papers = {p.exam_id: p.status for p in (await db.execute(
+        select(ClassExamPaper).where(ClassExamPaper.student_id == pupil.id)
+        .order_by(ClassExamPaper.created_at))).scalars()}
     by_exam: Dict[uuid.UUID, list] = {}
     for a in mine:
         by_exam.setdefault(a.exam_id, []).append(a.score)
@@ -131,7 +137,8 @@ async def my_exams(db: AsyncSession = Depends(get_db), pupil: User = Depends(req
                     "subject_title": subj.title if subj else e.subject,
                     "questions": len(_doc(e).get("items") or []), "duration_min": e.duration_min,
                     "due_at": e.due_at.isoformat() if e.due_at else None, "open": _is_open(e),
-                    "attempts": len(scores), "best": max(scores) if scores else None})
+                    "attempts": len(scores), "best": max(scores) if scores else None,
+                    "photo_status": papers.get(e.id)})
     return out
 
 
@@ -151,18 +158,41 @@ async def submit_exam(exam_id: str, payload: Submission, db: AsyncSession = Depe
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bài này đã đóng rồi em nhé.")
     items = _doc(exam).get("items") or []
     answers = {str(k): v for k, v in list(payload.answers.items())[:len(items) + 5]}
-    graded = paper.grade(items, answers)
-    first = (await db.execute(select(ClassExamAttempt.id).where(ClassExamAttempt.exam_id == exam.id,
-                                                                ClassExamAttempt.student_id == pupil.id)
-                              .limit(1))).first() is None
     started = _aware(payload.started_at)
-    db.add(ClassExamAttempt(exam_id=exam.id, student_id=pupil.id, answers_json=json.dumps(answers, ensure_ascii=False),
-                            score=graded["score"], per_item_json=json.dumps(graded["per_item"], ensure_ascii=False),
-                            started_at=started if started and started <= _now() else None, submitted_at=_now()))
-    if first:
-        pupil.kid_stars = (pupil.kid_stars or 0) + sum(1 for p in graded["per_item"] if p["correct"])
+    _, graded, first = await record_attempt(db, exam, pupil, items, answers, submitted_at=_now(),
+                                            started_at=started if started and started <= _now() else None)
     await db.commit()
     return {"score": graded["score"], "max": 10, "first": first, "items": paper.review_items(items, graded)}
+
+
+@router.post("/exams/{exam_id}/photos", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("20/hour")
+async def submit_photos(request: Request, exam_id: str, files: List[UploadFile] = File(...),
+                        db: AsyncSession = Depends(get_db), pupil: User = Depends(require_pupil)):
+    """Hand in a test done on paper: 1–4 photos."""
+    exam = await _visible_exam(db, pupil, exam_id)
+    if not _is_open(exam):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bài này đã đóng rồi em nhé.")
+    row = await receive(db, exam, pupil, files)
+    return {"status": row.status, "result": None}
+
+
+@router.get("/exams/{exam_id}/photos")
+async def photo_status(exam_id: str, db: AsyncSession = Depends(get_db), pupil: User = Depends(require_pupil)):
+    """The latest paper: waiting, to be photographed again, or graded (with the same review as an on-screen test)."""
+    exam = await _visible_exam(db, pupil, exam_id)
+    row = (await db.execute(select(ClassExamPaper).where(ClassExamPaper.exam_id == exam.id,
+                                                         ClassExamPaper.student_id == pupil.id)
+                            .order_by(ClassExamPaper.created_at.desc()).limit(1))).scalar_one_or_none()
+    if row is None:
+        return {"status": None, "result": None}
+    attempt = await db.get(ClassExamAttempt, row.attempt_id) if row.attempt_id else None
+    result = None
+    if row.status == "graded" and attempt is not None:
+        graded = {"per_item": json.loads(attempt.per_item_json)}
+        result = {"score": attempt.score, "max": 10, "first": False,
+                  "items": paper.review_items(_doc(exam).get("items") or [], graded)}
+    return {"status": row.status, "result": result}
 
 
 @router.get("/exams/{exam_id}/attempts")

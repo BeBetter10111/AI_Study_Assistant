@@ -50,7 +50,8 @@
   z-index: 1;
 }
 
-.kid button {
+/* :where(): a plain reset. As ".kid button" it outranked the one-class rules below and cut every button to 19px. */
+:where(.kid) button {
   font: inherit;
   cursor: pointer;
 }
@@ -2881,4 +2882,182 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Photos of a class test done on paper (KidExamPhotos) */
+.kid-ce-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.kid-ce-photos figure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+.kid-ce-photos img {
+  width: 100%;
+  max-height: 260px;
+  border-radius: 14px;
+  object-fit: contain;
+  background: var(--k-surface);
+}
+
+/* --- Big pictures ------------------------------------------------------------------------------------------------
+   A child must see every picture of an exercise without leaning in to the screen. Scoped under .kid: the teacher's
+   pages and the printed sheet use the same KidFigure and this file, and keep their own sizes. */
+.kid .kid-drill--live {
+  max-width: 760px;
+}
+.kid .kid-emoji {
+  display: inline-block; /* a group of five stays on one line, as on a ten-frame */
+  font-size: 64px;
+  line-height: 1.25;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.kid .kid-figure {
+  width: 240px;
+  height: 240px;
+  max-width: 100%;
+}
+.kid .kid-figure--clock {
+  width: 280px;
+  height: 280px;
+}
+.kid .kid-figure--ruler {
+  width: 520px;
+  height: auto;
+}
+.kid .kid-figure--row,
+.kid .kid-figure--clock.kid-figure--row {
+  width: 110px;
+  height: 110px;
+}
+.kid .kid-ce-option .kid-figure {
+  width: 140px;
+  height: 140px;
+}
+.kid .kid-ce-option .kid-figure--clock {
+  width: 160px;
+  height: 160px;
+}
+.kid .kid-drill-chip .kid-figure,
+.kid .kid-ce-review .kid-figure--row {
+  width: 64px;
+  height: 64px;
+}
+.kid .kid-drill-chip .kid-emoji,
+.kid .kid-ce-review .kid-emoji {
+  font-size: 36px;
+}
+.kid .kid-row-emoji {
+  font-size: 64px;
+}
+.kid .kid-row-cell {
+  min-width: 84px;
+}
+.kid .kid-row-name,
+.kid .kid-row-sides {
+  font-size: 18px;
+}
+.kid .kid-sp-picture {
+  font-size: 128px;
+}
+.kid .kid-sp-option.is-picture,
+.kid .kid-en-picture {
+  font-size: 88px;
+}
+.kid .kid-en-cards {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+.kid .kid-pic-num figcaption,
+.kid .kid-pic-tip {
+  font-size: 1.1rem;
+}
+.kid .kid-pic-sticks {
+  gap: 6px;
+  min-height: 74px;
+  max-width: 100%;
+}
+.kid .kid-pic-bundle {
+  width: 24px;
+  height: 72px;
+}
+.kid .kid-pic-stick {
+  width: 8px;
+  height: 72px;
+  border-radius: 4px;
+}
+.kid .kid-pic-gap {
+  width: 14px;
+}
+.kid .kid-pic-group {
+  gap: 6px;
+  max-width: 156px; /* five dots a row */
+  padding: 8px;
+}
+.kid .kid-pic-dot {
+  width: 22px;
+  height: 22px;
+}
+@media (max-width: 560px) {
+  .kid .kid-emoji {
+    font-size: 40px;
+  }
+  .kid .kid-figure {
+    width: 200px;
+    height: 200px;
+  }
+  .kid .kid-figure--clock {
+    width: 240px;
+    height: 240px;
+  }
+  .kid .kid-figure--ruler {
+    width: 100%;
+    height: auto;
+  }
+  .kid .kid-figure--row,
+  .kid .kid-figure--clock.kid-figure--row {
+    width: 80px;
+    height: 80px;
+  }
+  /* five animals fit across a 360px screen; on a narrower one the row scrolls by itself, not the page */
+  .kid .kid-ce-card {
+    padding: 18px 12px;
+  }
+  .kid .kid-ce-text {
+    max-width: 100%;
+  }
+  .kid .kid-row {
+    padding-inline: 4px;
+  }
+  .kid .kid-row-line {
+    gap: 2px;
+    justify-content: safe center;
+  }
+  .kid .kid-row-emoji {
+    font-size: 40px;
+  }
+  .kid .kid-row-cell {
+    min-width: 56px;
+  }
+  .kid .kid-row-name,
+  .kid .kid-row-sides {
+    font-size: 14px;
+  }
+  .kid .kid-sp-picture {
+    font-size: 104px;
+  }
+  .kid .kid-sp-option.is-picture,
+  .kid .kid-en-picture {
+    font-size: 64px;
+  }
+  .kid .kid-en-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kid .kid-sp-card.has-hear {
+    padding: 68px 12px 18px; /* the 🔊 sits above the picture, so five pictures fit in a row */
+  }
 }

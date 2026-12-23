@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import declarative_base, relationship
@@ -634,3 +635,30 @@ class ClassExamAttempt(Base):
     per_item_json = Column(Text, nullable=False, default="[]")
     started_at    = Column(DateTime(timezone=True), nullable=True)
     submitted_at  = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class ClassExamPaper(Base):
+    """A class practice test done on paper: photos → answers read by the vision model → confirmed by the teacher.
+
+    ``status``: reading | review | graded | returned (photo again). Only ``graded`` has an attempt.
+    """
+
+    __tablename__ = "class_exam_papers"
+    __table_args__ = (
+        Index("idx_class_exam_papers_exam", "exam_id", "student_id"),
+        Index("uq_class_exam_papers_waiting", "exam_id", "student_id", unique=True,
+              postgresql_where=text("status IN ('reading', 'review')"),
+              sqlite_where=text("status IN ('reading', 'review')")),
+    )
+
+    id               = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exam_id          = Column(UUID(as_uuid=True), ForeignKey("class_exams.id", ondelete="CASCADE"), nullable=False)
+    student_id       = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    status           = Column(String(16), nullable=False, default="reading")
+    object_keys_json = Column(Text, nullable=False, default="[]")
+    read_json        = Column(Text, nullable=False, default="{}")
+    job_error        = Column(Text, nullable=True)
+    attempt_id       = Column(UUID(as_uuid=True), ForeignKey("class_exam_attempts.id", ondelete="SET NULL"),
+                              nullable=True)
+    created_at       = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    reviewed_at      = Column(DateTime(timezone=True), nullable=True)

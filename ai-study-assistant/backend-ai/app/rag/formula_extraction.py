@@ -204,16 +204,18 @@ class VLMExtractor:
         self.timeout_s = timeout_s or settings.vlm_timeout_s
         self.dpi = dpi or settings.vlm_dpi
 
-    def _request(self, image_b64: str) -> Tuple[str, dict, dict]:
-        """(url, json payload, headers) for one page — separated for testing."""
+    def _request(self, image_b64: str, prompt: str = VLM_PROMPT, mime: str = "image/png",
+                 schema: Optional[dict] = None) -> Tuple[str, dict, dict]:
+        """(url, json payload, headers) for one image — separated for testing. ``schema``: ask for JSON."""
         if self.provider == "ollama":
             return (
                 f"{self.base_url}/api/chat",
                 {
                     "model": self.model,
-                    "messages": [{"role": "user", "content": VLM_PROMPT, "images": [image_b64]}],
+                    "messages": [{"role": "user", "content": prompt, "images": [image_b64]}],
                     "stream": False,
                     "options": {"temperature": 0, "num_ctx": settings.vlm_num_ctx},
+                    **({"format": schema} if schema else {}),
                 },
                 {},
             )
@@ -226,10 +228,11 @@ class VLMExtractor:
                 "messages": [{
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": VLM_PROMPT},
-                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_b64}"}},
                     ],
                 }],
+                **({"response_format": {"type": "json_object"}} if schema else {}),
             },
             {"Authorization": f"Bearer {self.api_key}"},
         )
@@ -240,7 +243,11 @@ class VLMExtractor:
         return data["choices"][0]["message"]["content"]
 
     def transcribe_png(self, png_bytes: bytes) -> str:
-        url, payload, headers = self._request(base64.b64encode(png_bytes).decode("ascii"))
+        return self.ask(png_bytes, VLM_PROMPT)
+
+    def ask(self, image: bytes, prompt: str, mime: str = "image/png", schema: Optional[dict] = None) -> str:
+        """The model's reply to ``prompt`` about one image."""
+        url, payload, headers = self._request(base64.b64encode(image).decode("ascii"), prompt, mime, schema)
         response = httpx.post(url, json=payload, headers=headers, timeout=self.timeout_s)
         response.raise_for_status()
         return _clean_markdown(self._parse(response.json()))

@@ -5,6 +5,8 @@ import BlueprintView from "./BlueprintView";
 import { ClassMastery, ClassStats, ExamStats } from "./ExamStats";
 import { SUBJECT_NAMES, TERM_NAMES, fmt } from "./labels";
 import PaperEditor from "./PaperEditor";
+import PhotoReview from "./PhotoReview";
+import PrintSheet from "./PrintSheet";
 import "./teacher.css";
 
 import { msg } from "../../i18n/language";
@@ -87,7 +89,7 @@ export default function TeacherPage() {
           )}
           {tab === "exams" &&
             (openId ? (
-              <ExamWorkspace examId={openId} onBack={() => setOpenId(null)} />
+              <ExamWorkspace examId={openId} students={cls.students} onBack={() => setOpenId(null)} />
             ) : (
               <ExamList cls={cls} onOpen={setOpenId} />
             ))}
@@ -298,7 +300,7 @@ function NewExam({ cls, onCancel, onCreated }) {
   );
 }
 
-function ExamWorkspace({ examId, onBack }) {
+function ExamWorkspace({ examId, students, onBack }) {
   const t = useT();
   const [exam, setExam] = useState(null);
   const [version, setVersion] = useState(0); // remounts the editors after each save / AI step
@@ -307,7 +309,9 @@ function ExamWorkspace({ examId, onBack }) {
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showStats, setShowStats] = useState(false);
+  const [view, setView] = useState("paper"); // paper | stats | photos (the last two once the test is published)
+  const [printing, setPrinting] = useState(false);
+  const donePrinting = useCallback(() => setPrinting(false), []);
 
   const apply = (data) => {
     setExam(data);
@@ -382,6 +386,9 @@ function ExamWorkspace({ examId, onBack }) {
         <div className="tc-ws-actions">
           {hasPaper && (
             <>
+              <button type="button" className="btn" onClick={() => setPrinting(true)}>
+                {t("🖨 In đề (có hình)")}
+              </button>
               <button type="button" className="btn" onClick={() => download(false)}>
                 {t("⬇ Word (đề)")}
               </button>
@@ -556,8 +563,11 @@ function ExamWorkspace({ examId, onBack }) {
           )}
           {(s === "published" || s === "closed") && (
             <div className="actions tc-actions-left">
-              <button type="button" className="btn btn--primary" onClick={() => setShowStats(!showStats)}>
-                📊 {showStats ? t("Xem đề") : t("Thống kê điểm")}
+              <button type="button" className="btn btn--primary" onClick={() => setView(view === "stats" ? "paper" : "stats")}>
+                📊 {view === "stats" ? t("Xem đề") : t("Thống kê điểm")}
+              </button>
+              <button type="button" className="btn" onClick={() => setView(view === "photos" ? "paper" : "photos")}>
+                📷 {view === "photos" ? t("Xem đề") : t("Bài làm trên giấy")}
               </button>
               {s === "published" ? (
                 <button type="button" className="btn" disabled={busy} onClick={() => act(() => teacherApi.close(exam.id))}>
@@ -570,13 +580,16 @@ function ExamWorkspace({ examId, onBack }) {
               )}
             </div>
           )}
-          {showStats && (s === "published" || s === "closed") ? (
+          {view === "stats" && (s === "published" || s === "closed") ? (
             <ExamStats examId={exam.id} />
+          ) : view === "photos" && (s === "published" || s === "closed") ? (
+            <PhotoReview examId={exam.id} students={students} />
           ) : (
             <PaperEditor key={version} exam={exam} readOnly={s !== "paper_ready"} onSaved={apply} />
           )}
         </>
       )}
+      {printing && exam.items && <PrintSheet exam={exam} onDone={donePrinting} />}
       {hasPaper && exam.items && (
         <p className="tc-muted">
           {t("Tổng điểm: {points} · {n} câu", {

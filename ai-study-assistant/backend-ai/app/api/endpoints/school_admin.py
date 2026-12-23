@@ -24,7 +24,7 @@ from app.api.endpoints.family import _PIN_RE, _clean_name
 from app.config import settings
 from app.kids import family
 from app.models.models import ClassExam, ClassExamAttempt, SchoolClass, User
-from app.school import stats
+from app.school import photo, stats
 
 router = APIRouter()
 
@@ -355,10 +355,13 @@ async def delete_class(class_id: str, db: AsyncSession = Depends(get_db), _admin
     if await _class_size(db, cls.id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="Lớp còn học sinh: hãy chuyển hoặc xóa học sinh trước.")
-    for exam in (await db.execute(select(ClassExam).where(ClassExam.class_id == cls.id))).scalars():
+    keys = []
+    for exam in (await db.execute(select(ClassExam).where(ClassExam.class_id == cls.id))).scalars().all():
+        keys += await photo.delete_papers(db, exam_id=exam.id)
         await db.delete(exam)
     await db.delete(cls)
     await db.commit()
+    await run_in_threadpool(photo.delete_photos, keys)
 
 
 # --- pupils ----------------------------------------------------------------------------------------------------------
@@ -411,5 +414,8 @@ async def unlink_parent(student_id: str, db: AsyncSession = Depends(get_db), _ad
 
 @router.delete("/students/{student_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_student(student_id: str, db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
-    await db.delete(await _get_student(db, student_id))
+    pupil = await _get_student(db, student_id)
+    keys = await photo.delete_papers(db, student_id=pupil.id)
+    await db.delete(pupil)
     await db.commit()
+    await run_in_threadpool(photo.delete_photos, keys)

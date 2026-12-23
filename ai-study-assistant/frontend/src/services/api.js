@@ -376,6 +376,12 @@ export const schoolAdmin = {
   rankings: (params) => api.get("/admin/school/rankings", { params }),
 };
 
+const photoForm = (files) => {
+  const form = new FormData();
+  files.forEach((file) => form.append("files", file));
+  return form;
+};
+
 export const teacherApi = {
   myClass: () => api.get("/teacher/class"),
   curriculum: (subject, term) => api.get("/teacher/curriculum", { params: { subject, term } }),
@@ -395,6 +401,17 @@ export const teacherApi = {
   exportDocx: (id, answers = true) =>
     api.get(`/teacher/exams/${id}/export`, { params: { answers }, responseType: "blob" }),
   examStats: (id) => api.get(`/teacher/exams/${id}/stats`),
+  // Tests done on paper: photos read by the AI, confirmed by the teacher.
+  listPapers: (id) => api.get(`/teacher/exams/${id}/papers`),
+  uploadPaper: (id, studentId, files) => {
+    const form = photoForm(files);
+    form.append("student_id", studentId);
+    return api.post(`/teacher/exams/${id}/papers`, form);
+  },
+  getPaper: (id, paperId) => api.get(`/teacher/exams/${id}/papers/${paperId}`),
+  paperPhoto: (id, paperId, n) => api.get(`/teacher/exams/${id}/papers/${paperId}/photos/${n}`, { responseType: "blob" }),
+  confirmPaper: (id, paperId, answers) => api.post(`/teacher/exams/${id}/papers/${paperId}/confirm`, { answers }),
+  returnPaper: (id, paperId) => api.post(`/teacher/exams/${id}/papers/${paperId}/return`),
   classStats: (semester) => api.get("/teacher/stats/students", { params: semester ? { semester } : {} }),
   classMastery: () => api.get("/teacher/stats/mastery"),
 };
@@ -406,6 +423,8 @@ export const listClassExams = () => api.get("/school/exams");
 export const getClassExam = (id) => api.get(`/school/exams/${id}`);
 export const submitClassExam = (id, answers, startedAt) =>
   api.post(`/school/exams/${id}/submit`, { answers, started_at: startedAt });
+export const submitClassExamPhotos = (id, files) => api.post(`/school/exams/${id}/photos`, photoForm(files));
+export const getClassExamPhotoStatus = (id) => api.get(`/school/exams/${id}/photos`);
 
 // A school device remembers the class code so pupils only pick their name and type their PIN.
 const CLASS_KEY = "school_class_code";

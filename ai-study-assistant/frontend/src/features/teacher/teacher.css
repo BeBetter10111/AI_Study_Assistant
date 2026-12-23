@@ -528,3 +528,141 @@ td .tc-bar-row {
     flex-wrap: wrap;
   }
 }
+
+/* tests done on paper: photo next to the answers read from it */
+.tc-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  margin: 12px 0;
+}
+.tc-review-photos {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tc-review-photos img {
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+.tc-review-item {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+}
+.tc-review-item.is-unclear {
+  border-color: #e0a800;
+  background: rgba(255, 202, 40, 0.18);
+}
+.tc-review-item .kid-figure {
+  display: inline-block;
+  width: 48px;
+  height: 48px;
+  vertical-align: middle;
+}
+.tc-review-answer,
+.tc-review-tf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tc-review-answer {
+  margin-top: 8px;
+}
+.tc-review-answer .btn[aria-pressed="true"] {
+  border-color: #2e7d32;
+  background: #2e7d32;
+  color: #fff;
+}
+@media (max-width: 860px) {
+  .tc-review {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* the paper sheet: hidden on screen, alone on the printed page */
+.tc-sheet {
+  display: none;
+}
+@media print {
+  body.tc-printing > *:not(.tc-sheet) {
+    display: none !important;
+  }
+  body.tc-printing,
+  html:has(body.tc-printing) {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  body.tc-printing .tc-sheet,
+  body.tc-printing .tc-sheet * {
+    visibility: visible;
+  }
+  body.tc-printing .tc-sheet {
+    display: block;
+    color: #000;
+    font-size: 16pt;
+    line-height: 1.5;
+    print-color-adjust: exact;
+  }
+  .tc-sheet h1 {
+    font-size: 20pt;
+    text-align: center;
+  }
+  .tc-sheet h2 {
+    font-size: 17pt;
+  }
+  .tc-sheet-name {
+    display: flex;
+    gap: 8px;
+  }
+  .tc-sheet-name span {
+    flex: 3;
+    border-bottom: 1px dotted #000;
+  }
+  .tc-sheet-name .is-short {
+    flex: 1;
+  }
+  .tc-sheet-item {
+    margin: 14pt 0;
+    break-inside: avoid;
+  }
+  .tc-sheet-options {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10pt;
+    margin-top: 8pt;
+  }
+  .tc-sheet-options > div {
+    display: flex;
+    align-items: center;
+    gap: 10pt;
+  }
+  .tc-sheet-options .kid-figure {
+    width: 80px;
+    height: 80px;
+    margin: 0;
+  }
+  .tc-sheet-mark {
+    padding: 4pt 10pt;
+    font-size: 18pt;
+  }
+  .tc-sheet-tf {
+    display: flex;
+    align-items: center;
+    gap: 14pt;
+    margin-top: 6pt;
+  }
+  .tc-sheet-tf > span {
+    flex: 1;
+  }
+  .tc-sheet-box {
+    width: 110pt;
+    height: 48pt;
+    margin-top: 8pt;
+    border: 2px solid #000;
+  }
+}
