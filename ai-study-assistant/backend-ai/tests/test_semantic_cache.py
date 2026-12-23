@@ -3,6 +3,7 @@
 Runs on fakeredis. To run on real Redis: ``TEST_REDIS_URL=redis://localhost:6379/15 pytest ...``.
 """
 import os
+import unicodedata
 
 import numpy as np
 import pytest
@@ -26,6 +27,10 @@ VECTORS = {
     "x là gì": [0.0, 1.0, 0.0, 0.0],
     "x không phải là gì": [0.0, 1.0, 0.0, 0.0],         # IDENTICAL embedding; only the negation differs
     "x nghĩa là gì": [0.0, 0.97, 0.243, 0.0],           # paraphrase of "x là gì", cosine ≈ 0.970
+    "đèn đỏ báo hiệu điều gì": [0.0, 0.0, 1.0, 0.0],
+    "đèn xanh báo hiệu điều gì": [0.0, 0.0, 1.0, 0.0],  # IDENTICAL embedding; only the colour differs
+    "đèn đỏ có nghĩa là gì": [0.0, 0.0, 0.97, 0.243],   # paraphrase, cosine ≈ 0.970
+    "den do bao hieu dieu gi": [0.0, 0.0, 1.0, 0.0],
     "x1": [0.0, 0.0, 0.7, 0.7],
     "x2": [0.0, 0.7, 0.7, 0.0],
     "x3": [0.7, 0.0, 0.0, 0.7],
@@ -137,6 +142,28 @@ def test_negation_signature():
     assert sc._negations("X Không Phải là gì") == frozenset({"không phải"})
     assert sc._negations("It isn't X, and not Y; no way") == frozenset({"n't", "not", "no"})
     assert sc._negations("nothing, note, cannot") == frozenset({"cannot"})  # word boundaries only
+
+
+async def test_questions_with_opposite_words_never_match(cache):
+    await _store(cache, "đèn đỏ báo hiệu điều gì", answer="Dừng lại")
+    assert await _lookup(cache, "đèn xanh báo hiệu điều gì") is None
+    for same in ("đèn đỏ báo hiệu điều gì", "đèn đỏ có nghĩa là gì", "den do bao hieu dieu gi"):
+        hit = await _lookup(cache, same)
+        assert hit is not None and hit.payload["answer"] == "Dừng lại"
+
+
+def test_contrast_signature():
+    assert sc._contrasts("Đèn ĐỎ là gì") == frozenset({"do"})
+    assert sc._contrasts(unicodedata.normalize("NFD", "đèn đỏ")) == frozenset({"do"})
+    assert sc._contrasts("den do") == sc._contrasts("đèn đỏ")
+    assert sc._contrasts("den do") != sc._contrasts("den xanh")
+    assert sc._contrasts("tôi là ai") == frozenset()          # "tôi" is not "tối"
+    assert sc._contrasts("buổi tối") == frozenset({"toi"})
+    assert sc._contrasts("bên trái") != sc._contrasts("bên phải")
+    assert sc._contrasts("số lớn nhất") != sc._contrasts("số bé nhất")
+    assert sc._contrasts("what is it to do") == frozenset()   # English words, not "ít", "to", "đỏ"
+    assert sc._contrasts("is it hot") != sc._contrasts("is it cold")
+    assert sc._contrasts("hotel, address") == frozenset()     # word boundaries only
 
 
 async def test_other_user_never_sees_my_answers(cache):
