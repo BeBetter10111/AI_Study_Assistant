@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getErrorMessage, teacherApi } from "../../services/api";
+import FillLines from "../kids/FillLines";
 import Figures from "../kids/KidFigure";
+import { blanksIn } from "../kids/figures";
 import { fmt } from "./labels";
 
 import { msg } from "../../i18n/language";
@@ -136,9 +138,15 @@ export default function PhotoReview({ examId, students }) {
   );
 }
 
-const emptyAnswer = (item) => (item.type === "dung_sai" ? item.statements.map(() => null) : item.type === "dien_so" ? "" : null);
+// "Điền nhiều ô": one text per blank, "" = still to be entered, null = the pupil left this blank empty.
+const emptyAnswer = (item) => {
+  if (item.type === "dung_sai") return item.statements.map(() => null);
+  if (item.type === "dien_nhieu") return Array(blanksIn(item.statements)).fill("");
+  return item.type === "dien_so" ? "" : null;
+};
+const fromRead = (item, read) => (item.type === "dien_so" ? String(read) : item.type === "dien_nhieu" ? read.map(String) : read);
 const complete = (item, v) =>
-  item.type === "dung_sai" ? v.every((x) => x !== null) : item.type === "dien_so" ? /^\d{1,6}$/.test(v) : v !== null;
+  item.type === "dien_nhieu" ? v.every((x) => x === null || /^\d{1,6}$/.test(x)) : item.type === "dung_sai" ? v.every((x) => x !== null) : item.type === "dien_so" ? /^\d{1,6}$/.test(v) : v !== null;
 
 function PaperCheck({ examId, paperId, onBack }) {
   const t = useT();
@@ -159,7 +167,7 @@ function PaperCheck({ examId, paperId, onBack }) {
         const start = {};
         data.items.forEach((it) => {
           const read = data.read[it.no]?.value ?? null;
-          start[it.no] = read === null ? emptyAnswer(it) : it.type === "dien_so" ? String(read) : read;
+          start[it.no] = read === null ? emptyAnswer(it) : fromRead(it, read);
         });
         setAnswers(start);
         setPaper(data);
@@ -258,6 +266,38 @@ function PaperCheck({ examId, paperId, onBack }) {
                       disabled={isBlank}
                       aria-label={t("Câu {n}.", { n: it.no })}
                       onChange={(e) => set(e.target.value.replace(/\D/g, ""))}
+                    />
+                  )}
+                  {it.type === "dien_nhieu" && (
+                    <FillLines
+                      lines={it.statements}
+                      blank={(n) => {
+                        const put = (text) => set(value.map((v, k) => (k === n ? text : v)));
+                        return (
+                          <span className="tc-review-blank">
+                            <input
+                              className="input input--num"
+                              inputMode="numeric"
+                              maxLength={6}
+                              value={isBlank ? "" : (value[n] ?? "")}
+                              disabled={isBlank || value[n] === null}
+                              aria-label={t("Câu {n}, ô {k}", { n: it.no, k: n + 1 })}
+                              onChange={(e) => put(e.target.value.replace(/\D/g, ""))}
+                            />
+                            <button
+                              type="button"
+                              className="btn"
+                              aria-pressed={!isBlank && value[n] === null}
+                              disabled={isBlank}
+                              title={t("Học sinh bỏ trống ô này")}
+                              aria-label={t("Học sinh bỏ trống ô này")}
+                              onClick={() => put(value[n] === null ? "" : null)}
+                            >
+                              ∅
+                            </button>
+                          </span>
+                        );
+                      }}
                     />
                   )}
                   {it.type === "dung_sai" &&

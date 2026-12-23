@@ -177,14 +177,22 @@ def make_blueprint(llm: LLM, *, grade: int, subject_title: str, term: str, scope
 
 # --- questions -------------------------------------------------------------------------------------------------------
 def assign_types(rows: Sequence[Mapping[str, Any]]) -> Dict[int, str]:
-    """Question type of every question number: the outcome's types in turn, Đúng/Sai only when its points split."""
+    """Question type of every question number: the outcome's types in turn, those with parts only if its points split.
+
+    The first question of an outcome is "điền nhiều ô" where it can be, the usual form of a lớp 1 term test.
+    """
     numbers = bp.question_numbers(rows)
     out: Dict[int, str] = {}
+    several: set = set()               # outcomes that already have a question with several blanks
     for ri, r in enumerate(rows):
         types = OUTCOMES[r["outcome"]].types
         for j, no in enumerate(numbers[r["id"]]):
             pts = r["item_points"][j]
-            choices = [t for t in types if t != "dung_sai" or paper.dung_sai_parts(pts)]
+            if "dien_nhieu" in types and r["outcome"] not in several and paper.multi_parts(pts):
+                several.add(r["outcome"])
+                out[no] = "dien_nhieu"
+                continue
+            choices = [t for t in types if t != "dien_nhieu" and (t != "dung_sai" or paper.dung_sai_parts(pts))]
             out[no] = choices[(ri + j) % len(choices)] if choices else "mcq"
     return out
 
@@ -200,7 +208,8 @@ def slots(rows: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
             pts = r["item_points"][j]
             out.append({"no": no, "row": r["id"], "outcome": o.id, "requirement": o.text, "topic": o.topic,
                         "level": r["level"], "points": pts, "type": types[no], "types": list(o.types),
-                        "statements": paper.dung_sai_parts(pts) if types[no] == "dung_sai" else None})
+                        "statements": paper.dung_sai_parts(pts) if "dung_sai" in o.types else None,
+                        "blanks": paper.multi_parts(pts) if "dien_nhieu" in o.types else []})
     return out
 
 
@@ -372,15 +381,19 @@ def _from_template(slot: Mapping[str, Any], rng: random.Random, used: set) -> Op
     if not templates.covers(slot["outcome"]):
         return None
     for t in [slot["type"], *(x for x in slot["types"] if x != slot["type"])]:
-        k = paper.dung_sai_parts(slot["points"]) if t == "dung_sai" else None
-        if t == "dung_sai" and not k:
-            continue
-        raw = templates.make(slot["outcome"], slot["level"], t, rng, used, k)
-        if raw is None:
-            continue
-        item, problems = _place(raw, slot, t)
-        if not problems:
-            return {**item, "source": "template", "warnings": []}
+        if t == "dung_sai":
+            parts = [paper.dung_sai_parts(slot["points"])]
+        else:
+            parts = paper.multi_parts(slot["points"]) if t == "dien_nhieu" else [None]
+        for k in parts:
+            if t == "dung_sai" and not k:
+                continue
+            raw = templates.make(slot["outcome"], slot["level"], t, rng, used, k)
+            if raw is None:
+                continue
+            item, problems = _place(raw, slot, t)
+            if not problems:
+                return {**item, "source": "template", "warnings": []}
     return None
 
 
@@ -471,6 +484,8 @@ def make_paper(llm: LLM, *, grade: int, subject_title: str, rows: Sequence[Mappi
         if item is not None:
             items[s["no"]] = item
         else:
+            if s["type"] == "dien_nhieu":          # written by code only: the AI gets another type of the outcome
+                s["type"] = next(t for t in s["types"] if t in ("mcq", "dien_so"))
             ai_slots.append(s)
 
     def tell():

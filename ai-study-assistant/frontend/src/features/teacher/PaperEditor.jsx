@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { getErrorMessage, teacherApi } from "../../services/api";
 import Figures from "../kids/KidFigure";
+import { blanksIn } from "../kids/figures";
 import { LEVEL_NAMES, TYPE_NAMES, fmt } from "./labels";
 
 import { msg } from "../../i18n/language";
@@ -30,8 +31,8 @@ const blank = (slot) => ({
   type: slot.type,
   question: "",
   options: ["", "", "", ""],
-  statements: Array.from({ length: slot.statements || 2 }, () => ""),
-  answer: slot.type === "dung_sai" ? Array.from({ length: slot.statements || 2 }, () => true) : slot.type === "mcq" ? 0 : "",
+  statements: Array.from({ length: (slot.type === "dien_nhieu" ? slot.blanks?.[0] : slot.statements) || 2 }, () => ""),
+  answer: slot.type === "dien_nhieu" ? [] : slot.type === "dung_sai" ? Array.from({ length: slot.statements || 2 }, () => true) : slot.type === "mcq" ? 0 : "",
   explanation: "",
 });
 
@@ -39,7 +40,7 @@ const fromItem = (it, slot) => ({
   ...blank(slot),
   ...it,
   options: it.type === "mcq" ? [...(it.options || []), "", "", "", ""].slice(0, 4) : ["", "", "", ""],
-  statements: it.type === "dung_sai" ? [...(it.statements || [])] : blank(slot).statements,
+  statements: ["dung_sai", "dien_nhieu"].includes(it.type) ? [...(it.statements || [])] : blank(slot).statements,
   answer: it.answer ?? blank(slot).answer,
 });
 
@@ -49,9 +50,81 @@ const toPayload = (d) => {
     const options = d.options.map((o) => o.trim()).filter(Boolean);
     return { ...base, options, answer: Number(d.answer) };
   }
+  if (d.type === "dien_nhieu") {
+    return { ...base, statements: d.statements, answer: d.answer.map((a) => (a === "" ? null : Number(a))) };
+  }
   if (d.type === "dung_sai") return { ...base, statements: d.statements, answer: d.answer };
   return { ...base, answer: d.answer === "" ? null : Number(d.answer) };
 };
+
+// "Điền nhiều ô": the answers are one list over all lines, so changing the "?" of a line moves those after it.
+const withLine = (d, i, lines) => {
+  const start = blanksIn(d.statements.slice(0, i));
+  const old = d.answer.slice(start, start + blanksIn(d.statements.slice(i, i + 1)));
+  const count = blanksIn(lines);
+  const kept = Array.from({ length: count }, (_, k) => old[k] ?? "");
+  return {
+    statements: [...d.statements.slice(0, i), ...lines, ...d.statements.slice(i + 1)],
+    answer: [...d.answer.slice(0, start), ...kept, ...d.answer.slice(start + old.length)],
+  };
+};
+
+function LinesEditor({ d, slot, readOnly, onChange }) {
+  const t = useT();
+  return (
+    <div className="tc-options">
+      {d.statements.map((line, i) => {
+        const start = blanksIn(d.statements.slice(0, i));
+        return (
+          <div key={i} className="tc-option">
+            <b>{i + 1}.</b>
+            <input
+              className="input"
+              value={line}
+              readOnly={readOnly}
+              placeholder="1 + 4 = ?"
+              aria-label={t("Dòng {n}", { n: i + 1 })}
+              onChange={(e) => onChange(withLine(d, i, [e.target.value]))}
+            />
+            {Array.from({ length: blanksIn([line]) }, (_, k) => (
+              <input
+                key={k}
+                className="input input--num tc-blank-key"
+                inputMode="numeric"
+                value={d.answer[start + k] ?? ""}
+                readOnly={readOnly}
+                aria-label={t("Đáp án ô {n}", { n: start + k + 1 })}
+                onChange={(e) =>
+                  onChange({ answer: d.answer.map((a, j) => (j === start + k ? e.target.value.replace(/\D/g, "").slice(0, 4) : a)) })
+                }
+              />
+            ))}
+          </div>
+        );
+      })}
+      {!readOnly && (
+        <p className="tc-muted">
+          {slot.blanks?.length
+            ? t("Ghi mỗi ô trống bằng dấu ?. Với {points} điểm, câu này cần {n} ô trống.", {
+                points: fmt(slot.points),
+                n: [...slot.blanks].reverse().join(" / "),
+              })
+            : t("Số điểm của câu này không chia đều được cho các ô: nên chọn dạng khác.")}
+          {d.statements.length < 6 && (
+            <button type="button" className="btn tc-small" onClick={() => onChange({ statements: [...d.statements, ""] })}>
+              {t("+ dòng")}
+            </button>
+          )}
+          {d.statements.length > 1 && (
+            <button type="button" className="btn tc-small" onClick={() => onChange(withLine(d, d.statements.length - 1, []))}>
+              {t("− dòng")}
+            </button>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export default function PaperEditor({ exam, readOnly, onSaved }) {
   const t = useT();
@@ -250,6 +323,10 @@ export default function PaperEditor({ exam, readOnly, onSaved }) {
                   </p>
                 )}
               </div>
+            )}
+
+            {d.type === "dien_nhieu" && (
+              <LinesEditor d={d} slot={slot} readOnly={readOnly} onChange={(patch) => update(slot.no, patch)} />
             )}
 
             {d.type === "dien_so" && (

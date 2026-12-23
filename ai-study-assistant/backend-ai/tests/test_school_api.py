@@ -292,3 +292,35 @@ async def test_teacher_sees_practice_mastery_per_topic(app_client):
 
     pupil, _ = await _pupil(app_client, cls, 0)
     assert (await app_client.get("/api/teacher/stats/mastery", headers=pupil)).status_code == 403
+
+
+async def test_a_question_with_several_blanks_from_editor_to_score(app_client):
+    _, teacher, cls, _ = await _school(app_client)
+    exam = await _exam(app_client, teacher)
+    eid = exam["id"]
+    rows = [{"outcome": o, "level": lv, "count": 1, "item_points": [2.5]} for o, lv in
+            (("T1.SO.02", "M2"), ("T1.SO.04", "M1"), ("T1.SO.06", "M3"), ("T1.SO.06", "M2"))]
+    res = await app_client.put(f"/api/teacher/exams/{eid}/blueprint", headers=teacher, json={"rows": rows})
+    assert res.status_code == 200, res.text
+    await app_client.post(f"/api/teacher/exams/{eid}/blueprint/approve", headers=teacher)
+    await app_client.post(f"/api/teacher/exams/{eid}/paper/generate", headers=teacher)
+    await jobs.drain()
+    exam = (await app_client.get(f"/api/teacher/exams/{eid}", headers=teacher)).json()
+    many = next(it for it in exam["items"] if it["outcome"] == "T1.SO.04")
+    assert many["type"] == "dien_nhieu" and len(many["answer"]) == 5            # 2.5 points: five blanks of 0.5
+
+    many.update(statements=["1 + 1 = ?", "2 + 2 = ?", "3 + 3 = ?", "4 + 4 = ?", "5 + 5 = ?"], answer=[2, 4, 6, 8, 9])
+    res = await app_client.put(f"/api/teacher/exams/{eid}/paper", headers=teacher, json={"items": exam["items"]})
+    assert not res.json()["check"]["ok"] and "5 + 5 = 9 không đúng" in res.text
+    many["answer"][4] = 10
+    res = await app_client.put(f"/api/teacher/exams/{eid}/paper", headers=teacher, json={"items": exam["items"]})
+    assert res.json()["check"]["ok"], res.json()["check"]
+    assert (await app_client.post(f"/api/teacher/exams/{eid}/publish", headers=teacher)).status_code == 200
+
+    pupil, _ = await _pupil(app_client, cls)
+    res = await app_client.post(f"/api/school/exams/{eid}/submit", headers=pupil,
+                                json={"answers": {str(many["no"]): ["2", "4", None, "8", "1"]}})
+    seen = next(it for it in res.json()["items"] if it["no"] == many["no"])
+    assert res.json()["score"] == 1.5 and seen["given"] == [2, 4, None, 8, 1] and not seen["correct"]
+    stats = (await app_client.get(f"/api/teacher/exams/{eid}/stats", headers=teacher)).json()
+    assert next(q for q in stats["questions"] if q["no"] == many["no"])["success"] == 60

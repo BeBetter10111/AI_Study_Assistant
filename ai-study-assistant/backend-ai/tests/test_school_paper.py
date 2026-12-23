@@ -1,7 +1,9 @@
 """Paper of a class practice test: checks against the blueprint, key checks, grading, AI generation with a fake."""
+import io
 import re
 
 import pytest
+from docx import Document
 
 from app.school import blueprint as bp
 from app.school import curriculum, generation, paper
@@ -149,3 +151,66 @@ def test_ai_paper_follows_the_blueprint_and_rewrites_wrong_keys():
         assert (it["row"], it["level"], it["points"]) == (slot["row"], slot["level"], slot["points"])
     report = paper.check(items, rows)
     assert report["ok"], report
+
+
+def _many(**change):
+    raw = {"question": "Tính nhẩm:", "statements": ["1 + 4 = ?", "9 - ? = 4", "2 + 5 = ?", "8 - 2 = ?"],
+           "answer": [5, 5, 7, 6], **change}
+    return paper.finish_item(raw, no=1, row={"id": "r1", "outcome": "T1.SO.04", "level": "M1"},
+                             points=change.get("points", 1.0), qtype="dien_nhieu")
+
+
+def test_several_blanks_are_graded_one_by_one():
+    item, problems = _many()
+    assert not problems and not paper.item_problems(item)
+    assert "Mỗi ô đúng được 0,25 điểm (đáp án theo thứ tự: 5; 5; 7; 6)" in item["guide"]
+
+    def graded(value):
+        p = paper.grade([item], {"1": value})["per_item"][0]
+        return p["earned"], p["correct"], p["given"]
+    assert graded([5, "5", 7, 6]) == (1.0, True, [5, 5, 7, 6])
+    assert graded([5, None, "", 6]) == (0.5, False, [5, None, None, 6])
+    assert graded([5]) == (0.25, False, [5, None, None, None])
+    assert graded([True, 5.0, "x", -6, 5]) == (0, False, [None] * 4)
+    assert graded(None) == (0, False, None) and graded("5,5,7,6") == (0, False, None)
+    assert "answer" not in paper.public_items([item])[0] and paper.public_items([item])[0]["statements"]
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({"answer": [5, 5, 7]}, "một số tự nhiên cho mỗi ô"),
+    ({"answer": [5, 5, 7, "sáu"]}, "một số tự nhiên cho mỗi ô"),
+    ({"answer": None}, "một số tự nhiên cho mỗi ô"),
+    ({"statements": ["1 + 4 = ?"], "answer": [5]}, "từ 2 đến 6 ô"),
+    ({"statements": ["?, ?, ?, ?, ?, ?, ?"], "answer": [1] * 7}, "từ 2 đến 6 ô"),
+    ({"statements": ["1 + 4 = ?", "2 + 2 = 4", "2 + 1 = ?"], "answer": [5, 3]}, "ít nhất một ô trống"),
+    ({"statements": ["1 + 4 = ?", "1 + 4 = ?"], "answer": [5, 5]}, "hai dòng giống nhau"),
+    ({"answer": [5, 6, 7, 6]}, "9 - 6 = 4 không đúng"),
+    ({"answer": [5, 5, 7, 11]}, "vượt phạm vi 10"),
+    ({"statements": ["? + ? = 5", "9 - ? = 4", "8 - 2 = ?"], "answer": [1, 4, 5, 6]}, "nhiều cách điền"),
+    ({"statements": ["? < 5", "9 - ? = 4"], "answer": [1, 5]}, "nhiều cách điền"),
+    ({"points": 0.75}, "cần đúng 3 ô trống"),
+    ({"points": 1.75}, "dạng khác"),
+])
+def test_bad_questions_with_several_blanks_are_caught(change, expected):
+    item, problems = _many(**change)
+    assert expected in " ".join(problems or paper.item_problems(item))
+
+
+def test_blanks_an_item_can_have_keep_quarter_points():
+    assert paper.multi_parts(1.0) == [4, 2] and paper.multi_parts(1.5) == [6, 3, 2] and paper.multi_parts(1.25) == [5]
+    assert paper.multi_parts(1.75) == [] and paper.multi_parts(0.25) == []
+
+
+def test_word_file_has_blanks_and_no_picture_codes():
+    many, _ = _many()
+    scene, _ = _many(question="Hình dưới đây có bao nhiêu hình mỗi loại? [[tau:3:4]]",
+                     statements=["Hình tròn: ?", "Hình vuông: ?"], answer=[4, 4])
+    shapes, _ = paper.finish_item({"question": "Hình nào là hình tròn?", "answer": 1,
+                                   "options": ["[[shape:vuong:do:to]]", "[[shape:tron:do:to]]"]},
+                                  no=3, row={"id": "r1", "outcome": "T1.HH.02", "level": "M1"}, points=1.0, qtype="mcq")
+    data = paper.to_docx(title="Đề", class_name="1A", subject="Toán", term="Cuối HK1", duration_min=None,
+                         views=bp.views(ROWS), items=[many, scene, shapes], passage=None)
+    doc = Document(io.BytesIO(data))
+    text = "\n".join([p.text for p in doc.paragraphs] + [c.text for t in doc.tables for r in t.rows for c in r.cells])
+    assert "[[" not in text and "9 - ...... = 4" in text and "B. (Hình: xem bản in)" in text
+    assert "mỗi loại? (Hình: xem bản in)" in text and "5; 5; 7; 6" in text

@@ -13,7 +13,7 @@ CELLS = [(o.id, lv, t) for o in OUTCOMES.values() if templates.covers(o.id) for 
 
 
 def _parts(t):
-    return (2, 3, 4) if t == "dung_sai" else (None,)
+    return {"dung_sai": (2, 3, 4), "dien_nhieu": (3, 4)}.get(t, (None,))
 
 
 @pytest.mark.parametrize("outcome,level,qtype", CELLS)
@@ -30,7 +30,9 @@ def test_every_frame_gives_valid_questions_and_no_repeats(outcome, level, qtype)
                                                points=0.25 * (k or 4), qtype=qtype)
             assert not problems and not paper.item_problems(item), (raw, problems, paper.item_problems(item))
             assert item["key"] == raw["key"]
-            if k:
+            if qtype == "dien_nhieu":
+                assert len(item["answer"]) == paper.blanks(item["statements"]) == k
+            elif k:
                 assert len(item["statements"]) == k and True in item["answer"] and False in item["answer"]
             assert not any(paper.duplicate(prev, item) for prev in seen), raw
             seen.append(item)
@@ -205,3 +207,108 @@ def test_positions_use_a_row_picture_and_the_right_neighbour():
     assert paper.token_problems("[[hang:cho:khi:bo]]") == []
     assert paper.token_problems("[[hang:cho]]") and paper.token_problems("[[hang:cho:rong]]")
     assert paper.token_problems("[[hang:cho:cho]]")
+
+
+def _filled(raw):
+    left = iter(raw["answer"])
+    return [re.sub(r"\?", lambda _: str(next(left)), s) for s in raw["statements"]]
+
+
+def _several(outcome, level, k, n=60):
+    """Questions with ``k`` blanks from ``n`` different draws (at least half of them must work)."""
+    made = [templates.make(outcome, level, "dien_nhieu", random.Random(seed), set(), k) for seed in range(n)]
+    made = [raw for raw in made if raw]
+    assert len(made) > n / 2, (outcome, level, k)
+    return made
+
+
+@pytest.mark.parametrize("k", [2, 3, 4, 5, 6])
+def test_several_blanks_have_the_right_keys(k):
+    """Every line is worked out again from its text, not from the generator."""
+    for raw in _several("T1.SO.01", "M1", k):                                    # đếm nhiều nhóm
+        assert raw["answer"] == [s.count(s[0]) for s in raw["statements"]]
+    for raw in _several("T1.SO.01", "M2", k):                                    # dãy số
+        run = [int(n) for n in _filled(raw)[0].split(", ")]
+        assert {b - a for a, b in zip(run, run[1:])} in ({1}, {-1}) and 0 <= min(run) and max(run) <= 10
+        assert not raw["statements"][0].startswith("?")
+    for level in ("M1", "M2"):                                                   # tách, gộp
+        for raw in _several("T1.SO.03", level, k):
+            for line in _filled(raw):
+                whole, a, b = map(int, re.fullmatch(r"(\d+) gồm (\d+) và (\d+)", line).groups())
+                assert whole == a + b <= 10
+    for level in ("M1", "M2"):                                                   # tính nhẩm, bộ ba số
+        for raw in _several("T1.SO.04", level, k):
+            sets = [set(map(int, m)) for m in re.findall(r"(\d+), (\d+), (\d+)", raw["question"])]
+            for line in _filled(raw):
+                a, op, b, r = re.fullmatch(r"(\d+) ([+-]) (\d+) = (\d+)", line).groups()
+                assert int(r) == (int(a) + int(b) if op == "+" else int(a) - int(b)) >= 0
+                assert level == "M1" or {int(a), int(b), int(r)} in sets
+            assert level == "M1" or any(not s.endswith("?") for s in raw["statements"])
+
+
+@pytest.mark.parametrize("k", [3, 4, 5, 6])
+def test_ordering_asks_for_the_whole_row(k):
+    for level in ("M1", "M2", "M3"):
+        for raw in _several("T1.SO.02", level, k):
+            q = raw["question"]
+            if m := re.match(r"Tính (\d+) ([+-]) (\d+), rồi xếp kết quả cùng các số (.+) theo", q):
+                a, op, b, rest = m.groups()
+                shown = [int(a) + int(b) if op == "+" else int(a) - int(b)] + [int(n) for n in rest.split(", ")]
+            else:
+                shown = [int(n) for n in re.search(r"các số (.+) theo", q).group(1).split(", ")]
+            assert ("Tính" in q) == (level == "M3") and len(set(shown)) == k
+            assert raw["answer"] == sorted(shown, reverse="từ lớn đến bé" in q)
+
+
+def test_shapes_of_a_row_a_train_and_a_house_are_counted_right():
+    for w in range(2, 5):
+        for n in range(2, 6):
+            assert paper.picture_counts(f"[[tau:{w}:{n}]]") == {"tron": n, "vuong": w + 1, "chunhat": 2, "tamgiac": 2}
+    assert paper.picture_counts("[[nha:3]]") == {"tron": 1, "vuong": 3, "chunhat": 2, "tamgiac": 1}
+    kinds = {v: k for k, v in templates._SHAPES.items()}
+    for level in ("M1", "M2", "M3"):
+        for k in (2, 3, 4):
+            for raw in _several("T1.HH.02", level, k):
+                tokens = re.findall(r"\[\[[^\]]+\]\]", raw["question"])
+                counts = ({x: sum(f"shape:{x}:" in t for t in tokens) for x in kinds.values()} if level == "M1"
+                          else paper.picture_counts(tokens[0]))
+                for line, got in zip(raw["statements"], raw["answer"]):
+                    if m := re.fullmatch(r"Số (.+) nhiều hơn số (.+) là: \?", line):
+                        assert got == counts[kinds[m.group(1)]] - counts[kinds[m.group(2)]] > 0 and level == "M3"
+                    else:
+                        assert got == counts[kinds[line.split(":")[0].lower()]]
+    assert paper.token_problems("[[tau:4:5]] [[nha:1]]") == []
+    for bad in ("[[tau:5:2]]", "[[tau:3]]", "[[nha:0]]", "[[nha:2:2]]", "[[nha:x]]"):
+        assert paper.token_problems(bad), bad
+
+
+def test_a_first_term_paper_has_the_forms_of_a_school_test_without_the_ai():
+    scope = curriculum.scope(1, "toan", "cuoi_hk1")
+    cells = [("T1.SO.01", "M1"), ("T1.SO.02", "M2"), ("T1.SO.03", "M1"), ("T1.SO.04", "M2"), ("T1.HH.02", "M3")]
+    rows = bp.finalize([{"outcome": o, "level": lv, "count": 2} for o, lv in cells], scope,
+                       item_points=[[1.0, 1.0]] * 5)
+    llm = fake_llm()
+    for seed in range(10):
+        items = generation.make_paper(llm, grade=1, subject_title="Toán", rows=rows, seed=seed)
+        assert paper.check(items, rows)["ok"], paper.check(items, rows)
+        assert {it["outcome"] for it in items if it["type"] == "dien_nhieu"} == {o for o, _ in cells}
+        assert sum(it["type"] == "dien_nhieu" for it in items) == 5          # one per outcome, not every question
+    assert llm.calls["n"] == 0
+
+
+def test_sums_of_one_question_are_not_asked_again():
+    for seed in range(40):
+        used, rng = set(), random.Random(seed)
+        many = templates.make("T1.SO.04", "M1", "dien_nhieu", rng, used, 6)
+        asked = {tuple(sorted(s[:-4].split(" + "))) if "+" in s else s for s in many["statements"]}
+        for _ in range(5):
+            q = templates.make("T1.SO.04", "M1", "dien_so", rng, used)["question"]
+            assert (tuple(sorted(q[:-4].split(" + "))) if "+" in q else q) not in asked
+
+
+def test_without_a_frame_the_ai_writes_another_type(monkeypatch):
+    monkeypatch.delitem(templates._GENERATORS, "T1.SO.04")
+    rows = bp.finalize([{"outcome": "T1.SO.04", "level": "M1", "count": 1}], SCOPE, item_points=[[1.0]])
+    assert generation.slots(rows)[0]["type"] == "dien_nhieu"
+    items = generation.make_paper(fake_llm(), grade=1, subject_title="Toán", rows=rows, seed=1)
+    assert items[0]["type"] == "mcq" and items[0]["question"]

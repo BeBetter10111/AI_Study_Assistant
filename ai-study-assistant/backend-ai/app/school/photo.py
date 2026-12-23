@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import app.core.database as coredb
 from app.config import settings
 from app.models.models import ClassExam, ClassExamPaper
-from app.school.paper import LETTERS
+from app.school.paper import LETTERS, _whole, blanks
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +136,10 @@ async def delete_papers(db: AsyncSession, *, exam_id: Optional[uuid.UUID] = None
 
 # --- answers ---------------------------------------------------------------------------------------------------------
 def clean_answer(item: Mapping[str, Any], value: Any) -> Any:
-    """An answer in the form ``paper.grade`` takes, or None when it is not a complete valid one."""
+    """An answer in the form ``paper.grade`` takes, or None when it is not a complete valid one.
+
+    Several blanks: the model's text needs every number, the teacher's list may have None where the pupil left a blank.
+    """
     t = item["type"]
     if t == "mcq":
         if isinstance(value, str):
@@ -147,6 +150,13 @@ def clean_answer(item: Mapping[str, Any], value: Any) -> Any:
     if t == "dien_so":
         text = str(value).strip() if isinstance(value, (int, str)) and not isinstance(value, bool) else ""
         return int(text) if text.isascii() and text.isdigit() and len(text) <= 6 else None
+    if t == "dien_nhieu":
+        typed = isinstance(value, list)
+        values = value if typed else str(value or "").split(",")
+        numbers = [_whole(v) for v in values]
+        empty = [typed and v is None for v in values]
+        ok = len(numbers) == blanks(item["statements"]) and all(n is not None or e for n, e in zip(numbers, empty))
+        return numbers if ok else None
     if isinstance(value, str):
         value = value.replace(",", " ").split()
     if not isinstance(value, list) or len(value) != len(item["statements"]):
@@ -165,6 +175,10 @@ def build_prompt(items: Sequence[Mapping[str, Any]]) -> str:
                          "value = chữ được khoanh.")
         elif it["type"] == "dien_so":
             lines.append(f"- Câu {it['no']}: viết một số vào ô trả lời. value = số đó, chép đúng từng chữ số.")
+        elif it["type"] == "dien_nhieu":
+            lines.append(f"- Câu {it['no']}: {blanks(it['statements'])} ô trống, mỗi ô một số. value = các số theo "
+                         "thứ tự từ trái sang phải, từ trên xuống dưới, cách nhau bằng dấu phẩy; có ô trống hoặc "
+                         "không đọc được thì unclear là true.")
         else:
             lines.append(f"- Câu {it['no']}: {len(it['statements'])} ý, mỗi ý khoanh Đ hoặc S. "
                          "value = các chữ theo thứ tự, cách nhau bằng dấu phẩy, ví dụ “Đ,S”.")

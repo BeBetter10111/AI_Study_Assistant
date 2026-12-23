@@ -115,10 +115,10 @@ class BlueprintIn(BaseModel):
 
 class ItemIn(BaseModel):
     no: int = Field(ge=1, le=bp.MAX_QUESTIONS)
-    type: Literal["mcq", "dien_so", "dung_sai"]
+    type: Literal["mcq", "dien_so", "dung_sai", "dien_nhieu"]
     question: str = Field(default="", max_length=paper.MAX_TEXT)
     options: Optional[List[str]] = Field(default=None, max_length=4)
-    statements: Optional[List[str]] = Field(default=None, max_length=4)
+    statements: Optional[List[str]] = Field(default=None, max_length=paper.MAX_BLANKS)
     answer: Any = None
     explanation: str = Field(default="", max_length=paper.MAX_TEXT)
 
@@ -489,7 +489,7 @@ async def export_exam(exam_id: str, answers: bool = Query(default=True), db: Asy
 
 # --- tests done on paper ---------------------------------------------------------------------------------------------
 class ConfirmPaper(BaseModel):
-    # {"<no>": option index | number | [true/false, …] | null}; null = the pupil left it blank. Every question is needed.
+    # {"<no>": option index | number | [true/false, …] | [number | null, …] | null}; null = the pupil left it blank. Every question is needed.
     answers: Dict[str, Any]
 
 

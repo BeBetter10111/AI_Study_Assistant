@@ -241,6 +241,17 @@ const en = {
   "Trắc nghiệm": "Multiple choice",
   "Đúng/Sai": "True/False",
   "Điền số": "Number answer",
+  "Điền nhiều ô": "Several blanks",
+  "Dòng {n}": "Line {n}",
+  "Đáp án ô {n}": "Answer of blank {n}",
+  "Ghi mỗi ô trống bằng dấu ?. Với {points} điểm, câu này cần {n} ô trống.":
+    "Write each blank as ?. For {points} points, this question needs {n} blanks.",
+  "Số điểm của câu này không chia đều được cho các ô: nên chọn dạng khác.":
+    "The points of this question cannot be split evenly between blanks: choose another type.",
+  "+ dòng": "+ line",
+  "− dòng": "− line",
+  "Câu {n}, ô {k}": "Question {n}, blank {k}",
+  "Học sinh bỏ trống ô này": "The pupil left this blank empty",
   "Giữa học kì I": "Mid-semester I",
   "Cuối học kì I": "End of semester I",
   "Giữa học kì II": "Mid-semester II",

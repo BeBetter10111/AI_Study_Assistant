@@ -5,6 +5,7 @@
 // phải" stays true on a narrow screen), each with its name under it.
 // "[[khoi:<kind>:<colour>:<variant>]]" draws a solid (kind: lapphuong, hop) and "[[thuoc:<cm>:<colour>]]" a bar lying
 // on a ruler from 0 to <cm> (lengths in xăng-ti-mét, Toán 1).
+// "[[tau:<windows>:<wheels>]]" draws a train and "[[nha:<windows>]]" a house made of shapes, to count the shapes.
 // `Figures` renders a text with any such tokens in it; an unknown token is left out rather than shown raw.
 
 import { ANIMALS } from "./figures";
@@ -94,6 +95,53 @@ function Ruler({ cm, colour }) {
   );
 }
 
+// Pictures made of shapes. The shapes drawn must be those of `picture_counts` in app/school/paper.py: every square has
+// equal sides, every rectangle is clearly longer one way, and no two parts side by side make one more rectangle.
+function Scene({ label, children }) {
+  return (
+    <svg className="kid-figure kid-figure--scene" viewBox="0 0 400 260" role="img" aria-label={label}>
+      <g {...STROKE}>{children}</g>
+    </svg>
+  );
+}
+
+const upTo = (n) => Array.from({ length: Math.min(6, Number(n) || 0) }, (_, i) => i);
+
+function Train({ windows, wheels }) {
+  const gap = (250 - windows * 44) / (Number(windows) + 1);
+  return (
+    <Scene label="đoàn tàu">
+      <polygon points="54,12 84,54 24,54" fill={COLOURS.do} />
+      <rect x="36" y="54" width="36" height="36" fill={COLOURS.vang} />
+      <rect x="20" y="90" width="250" height="110" fill={COLOURS.xanh} />
+      <rect x="270" y="112" width="52" height="88" fill={COLOURS.tim} />
+      <polygon points="322,116 322,196 366,156" fill={COLOURS.do} />
+      {upTo(windows).map((i) => (
+        <rect key={i} x={20 + gap + i * (44 + gap)} y="110" width="44" height="44" fill="#fffdf5" />
+      ))}
+      {upTo(wheels).map((i) => (
+        <circle key={i} cx={20 + (302 / wheels) * (i + 0.5)} cy="222" r="22" fill={COLOURS.vang} />
+      ))}
+    </Scene>
+  );
+}
+
+const WINDOW_X = { 1: [79], 2: [79, 241], 3: [53, 106, 241], 4: [53, 106, 214, 267] }; // beside the door
+
+function House({ windows }) {
+  return (
+    <Scene label="ngôi nhà">
+      <circle cx="366" cy="36" r="26" fill={COLOURS.vang} />
+      <polygon points="180,14 344,112 16,112" fill={COLOURS.do} />
+      <rect x="40" y="112" width="280" height="132" fill={COLOURS.xanh} />
+      <rect x="158" y="156" width="44" height="88" fill={COLOURS.tim} />
+      {(WINDOW_X[windows] || []).map((x) => (
+        <rect key={x} x={x} y="146" width="40" height="40" fill="#fffdf5" />
+      ))}
+    </Scene>
+  );
+}
+
 function Row({ animals }) {
   const list = animals.filter((a) => ANIMALS[a]);
   return (
@@ -154,6 +202,8 @@ function Figure({ token, many }) {
   if (name === "clock") return <Clock hour={args[0]} many={many} />;
   if (name === "khoi") return <Block kind={args[0]} colour={args[1]} variant={args[2]} many={many} />;
   if (name === "hang") return <Row animals={args} />;
+  if (name === "tau") return <Train windows={args[0]} wheels={args[1]} />;
+  if (name === "nha") return <House windows={args[0]} />;
   if (name === "thuoc") return <Ruler cm={args[0]} colour={args[1]} />;
   return null;
 }

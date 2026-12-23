@@ -18,8 +18,9 @@ from typing import Dict, List, Optional, Tuple
 
 LEVELS = ("M1", "M2", "M3")
 LEVEL_NAMES = {"M1": "Mức 1 – Nhận biết", "M2": "Mức 2 – Kết nối", "M3": "Mức 3 – Vận dụng"}
-QTYPES = ("mcq", "dung_sai", "dien_so")
-QTYPE_NAMES = {"mcq": "Trắc nghiệm", "dung_sai": "Đúng/Sai", "dien_so": "Điền số"}
+QTYPES = ("mcq", "dung_sai", "dien_so", "dien_nhieu")
+QTYPE_NAMES = {"mcq": "Trắc nghiệm", "dung_sai": "Đúng/Sai", "dien_so": "Điền số",
+               "dien_nhieu": "Điền nhiều ô"}
 SUBJECTS = ("toan", "tieng_viet")
 TERMS = {"giua_hk1": 1, "cuoi_hk1": 2, "giua_hk2": 3, "cuoi_hk2": 4}
 TERM_NAMES = {"giua_hk1": "Giữa học kì I", "cuoi_hk1": "Cuối học kì I",

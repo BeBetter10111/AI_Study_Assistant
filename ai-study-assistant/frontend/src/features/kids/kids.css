@@ -3061,3 +3061,91 @@
     padding: 68px 12px 18px; /* the 🔊 sits above the picture, so five pictures fit in a row */
   }
 }
+
+/* --- "Điền nhiều ô" (FillLines): used by the pupil's test, the print sheet and the teacher's paper check ---------- */
+.fill-line {
+  line-height: 1.6;
+}
+.kid-figure--scene {
+  width: 340px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 400 / 260;
+}
+.kid .kid-figure--scene {
+  width: 440px;
+  height: auto;
+}
+.kid-ce-fill {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.kid-ce-fill .fill-lines {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px 24px;
+}
+.kid-ce-fill .fill-line {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.kid-ce-blank {
+  min-width: 56px;
+  height: 52px;
+  margin: 3px 4px;
+  padding: 0 8px;
+  scroll-margin: 90px 0 170px;
+  border: var(--k-outline);
+  border-radius: 14px;
+  background: var(--k-surface);
+  color: var(--k-ink);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+.kid-ce-blank.is-current {
+  background: var(--k-yellow-bg);
+  outline: 4px solid var(--k-blue);
+}
+.kid .fill-line .kid-emoji {
+  font-size: 34px;
+}
+.kid-ce-keys {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 64px));
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 0;
+  background: var(--k-surface);
+}
+.kid-ce-key-btn {
+  height: 56px;
+  border: var(--k-outline);
+  border-radius: 14px;
+  background: var(--k-blue-bg);
+  color: var(--k-ink);
+  font: inherit;
+  font-size: 1.5rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.kid-ce-key-btn.is-soft {
+  background: var(--k-pink-bg);
+}
+.kid-ce-key-btn.is-next {
+  background: var(--k-green-bg);
+}
+.kid-ce-filled {
+  margin: 0 4px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--k-surface);
+  font-weight: 800;
+  color: var(--k-green);
+}
+.kid-ce-filled s {
+  color: var(--k-pink);
+}

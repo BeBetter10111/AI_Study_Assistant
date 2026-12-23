@@ -158,6 +158,25 @@ def test_reading_keeps_only_valid_certain_and_consistent_answers():
             photo.parse_reply(ITEMS, text)
 
 
+MANY = [{"no": 1, "type": "dien_nhieu", "question": "Tính nhẩm:", "statements": ["31 + 4 = ?", "?, 8, ?"],
+         "answer": [35, 7, 9], "points": 0.75, "level": "M1", "outcome": "T1.SO.04"}]
+
+
+def test_reading_several_blanks_needs_every_number():
+    prompt = photo.build_prompt(MANY)
+    assert "3 ô trống" in prompt and "35" not in prompt and "31" not in prompt
+
+    def read(*values):
+        return photo.merge(MANY, [photo.parse_reply(MANY, reply((1, v, False))) for v in values])["1"]
+    assert read("35, 7,9") == {"value": [35, 7, 9], "unclear": False}
+    for bad in (["35,7"], ["35,,9"], ["35 7 9"], ["35,7,x"], [""], ["35,7,9", "35,1,9"]):
+        assert read(*bad) == {"value": None, "unclear": True}, bad
+    # The teacher may leave single blanks empty, but not type something else.
+    assert photo.clean_answer(MANY[0], ["35", None, 9]) == [35, None, 9]
+    for bad in ([35, "", 9], [35, 7], [35, "x", 9], [35, True, 9]):
+        assert photo.clean_answer(MANY[0], bad) is None, bad
+
+
 def test_vlm_request_with_and_without_schema():
     ollama = VLMExtractor(provider="ollama")
     _, body, _ = ollama._request("aGk=", "đọc", "image/jpeg", photo.ANSWER_SCHEMA)

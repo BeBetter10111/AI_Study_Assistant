@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+import FillLines from "../kids/FillLines";
 import Figures from "../kids/KidFigure";
 import "../kids/kids.css";
 import { fmt } from "./labels";
@@ -20,7 +21,7 @@ export default function PrintSheet({ exam, onDone }) {
     };
   }, [onDone]);
 
-  const labels = { name: "Họ và tên:", cls: "Lớp:", how: "Khoanh tròn chữ em chọn. Với câu điền số, viết số vào ô trống." };
+  const labels = { name: "Họ và tên:", cls: "Lớp:", how: "Khoanh tròn chữ em chọn. Với câu điền số, viết số vào từng ô trống." };
   return createPortal(
     <div className="tc-sheet" lang="vi">
       <h1>{exam.title}</h1>
@@ -59,6 +60,7 @@ export default function PrintSheet({ exam, onDone }) {
               </div>
             ))}
           {it.type === "dien_so" && <div className="tc-sheet-box" />}
+          {it.type === "dien_nhieu" && <FillLines lines={it.statements} blank={() => <span className="tc-sheet-blank" />} />}
         </section>
       ))}
     </div>,

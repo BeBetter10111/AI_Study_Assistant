@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getClassExam, kidErrorMessage, listClassExams, submitClassExam } from "../../services/api";
 import KidExamPhotos from "./KidExamPhotos";
+import FillLines from "./FillLines";
 import Figures from "./KidFigure";
-import { figureWords } from "./figures";
+import { blanksIn, figureWords } from "./figures";
 import ListenButton from "./ListenButton";
 import { speakVietnamese, stopSpeaking, useSpeakOnShow } from "./speech";
 
@@ -14,12 +15,18 @@ const fmt = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
 const spoken = (item) => {
   const parts = [noPictures(item.question)];
   (item.options || []).forEach((o, i) => parts.push(`${LETTERS[i]}: ${noPictures(o)}.`));
-  (item.statements || []).forEach((s, i) => parts.push(`Ý ${String.fromCharCode(97 + i)}: ${noPictures(s)}.`));
+  if (item.type === "dien_nhieu") {
+    // a line of blanks only (xếp thứ tự) has nothing to read
+    item.statements.filter((s) => /[^?,\s]/.test(s)).forEach((s) => parts.push(`${noPictures(s)}.`));
+  } else {
+    (item.statements || []).forEach((s, i) => parts.push(`Ý ${String.fromCharCode(97 + i)}: ${noPictures(s)}.`));
+  }
   return parts.join(" ");
 };
 
 const answered = (item, value) => {
   if (item.type === "dung_sai") return Array.isArray(value) && value.length === item.statements.length && value.every((v) => v !== null && v !== undefined);
+  if (item.type === "dien_nhieu") return Array.isArray(value) && value.every((v) => v !== "");
   if (item.type === "dien_so") return value !== undefined && value !== "";
   return value !== undefined && value !== null;
 };
@@ -149,7 +156,7 @@ function ExamRunner({ exam, readAloud, onCancel, onDone }) {
       for (const it of items) {
         const v = answers[it.no];
         if (v === undefined) continue;
-        payload[it.no] = it.type === "dien_so" ? String(v) : v;
+        payload[it.no] = it.type === "dien_so" ? String(v) : it.type === "dien_nhieu" ? v.map((x) => x || null) : v;
       }
       const res = await submitClassExam(exam.id, payload, startedAt.current);
       onDone(res.data);
@@ -253,6 +260,7 @@ function ExamRunner({ exam, readAloud, onCancel, onDone }) {
         )}
 
         {item.type === "dien_so" && <NumberPad value={value ?? ""} onChange={set} />}
+        {item.type === "dien_nhieu" && <FillIn key={item.no} lines={item.statements} value={value} onChange={set} />}
       </div>
 
       {error && <p className="kid-error" role="alert">{error}</p>}
@@ -273,7 +281,7 @@ function ExamRunner({ exam, readAloud, onCancel, onDone }) {
       {confirming && (
         <div className="kid-gate-scrim" onClick={() => setConfirming(false)}>
           <div className="kid-gate" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <h2>Em còn {missing} câu chưa làm</h2>
+            <h2>Em còn {missing} câu chưa làm xong</h2>
             <p>Em muốn làm tiếp hay nộp bài luôn?</p>
             <div className="kid-gate-actions">
               <button type="button" className="kid-btn kid-btn--ghost" onClick={() => setConfirming(false)}>
@@ -330,6 +338,70 @@ function NumberPad({ value, onChange }) {
   );
 }
 
+// Several blanks: tap one, then type its number on the keys, which stay at the bottom of a small screen.
+function FillIn({ lines, value, onChange }) {
+  const total = blanksIn(lines);
+  const values = Array.isArray(value) ? value : Array(total).fill("");
+  const [at, setAt] = useState(0);
+  const box = useRef(null);
+  const next = () => {
+    const to = (at + 1) % total;
+    setAt(to);
+    // it may be under the keys or off the screen (scroll-margin in kids.css leaves room for the keys)
+    box.current?.querySelectorAll(".kid-ce-blank")[to]?.scrollIntoView({ block: "nearest" });
+  };
+  const write = (text) => onChange(values.map((v, i) => (i === at ? text : v)));
+  return (
+    <div className="kid-ce-fill" ref={box}>
+      <FillLines
+        lines={lines}
+        blank={(n) => (
+          <button
+            type="button"
+            className={`kid-ce-blank${n === at ? " is-current" : ""}`}
+            aria-pressed={n === at}
+            aria-label={`Ô ${n + 1}: ${values[n] || "chưa điền"}`}
+            onClick={() => setAt(n)}
+          >
+            {values[n] || "?"}
+          </button>
+        )}
+      />
+      <div className="kid-ce-keys">
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map((d) => (
+          <button key={d} type="button" className="kid-ce-key-btn" onClick={() => values[at].length < 4 && write(values[at] + d)}>
+            {d}
+          </button>
+        ))}
+        <button type="button" className="kid-ce-key-btn is-soft" onClick={() => write(values[at].slice(0, -1))} aria-label="Xóa một số">
+          ⌫
+        </button>
+        <button type="button" className="kid-ce-key-btn is-next" onClick={next} aria-label="Ô tiếp theo">
+          ➡
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// After the test: what the pupil wrote in each blank, and the right number where it differs.
+function FilledLines({ item }) {
+  return (
+    <FillLines
+      lines={item.statements}
+      blank={(n) => {
+        const given = item.given?.[n] ?? null;
+        const right = given === item.answer[n];
+        return (
+          <span className={`kid-ce-filled ${right ? "is-right" : "is-wrong"}`}>
+            {right ? given : <><s>{given ?? "–"}</s> {item.answer[n]}</>}
+          </span>
+        );
+      }}
+    />
+  );
+}
+
 function ExamResult({ result, readAloud, onBack }) {
   const right = result.items.filter((it) => it.correct).length;
   const message = useMemo(() => {
@@ -355,7 +427,8 @@ function ExamResult({ result, readAloud, onBack }) {
             <div>
               <b>{it.correct ? "✅" : "❌"} Câu {it.no}.</b> <Figures text={it.question} />
             </div>
-            {!it.correct && <div className="kid-ce-key">Đáp án: {keyText(it)}</div>}
+            {it.type === "dien_nhieu" && <FilledLines item={it} />}
+            {!it.correct && it.type !== "dien_nhieu" && <div className="kid-ce-key">Đáp án: {keyText(it)}</div>}
             {!it.correct && it.explanation && <div className="kid-muted">💡 {it.explanation}</div>}
           </li>
         ))}
