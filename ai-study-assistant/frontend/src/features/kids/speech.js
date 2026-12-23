@@ -37,8 +37,12 @@ export const pickVoice = (lang = "vi") => {
 };
 export const pickVietnameseVoice = () => pickVoice("vi");
 
+// Reading speed (1 = the voice's normal speed): slow for young listeners, English slower still.
+// `label`: a short name said by itself ("Toán", "Học vần"), which sounds rushed at the speed of a sentence.
+export const SPEECH_RATE = { vi: 0.7, en: 0.65, label: 0.5 };
+
 // Speak several parts one after another, each in its own language: [{text, lang: "vi" | "en"}] (a plain string is
-// Vietnamese). A little slower for young listeners, English slower still. False, and silent, when this device lacks
+// Vietnamese), at SPEECH_RATE or the part's own `rate`. False, and silent, when this device lacks
 // a voice for one of the languages.
 export const speakParts = (parts, onEnd) => {
   const list = (Array.isArray(parts) ? parts : [parts])
@@ -54,7 +58,7 @@ export const speakParts = (parts, onEnd) => {
     const utter = new SpeechSynthesisUtterance(p.text);
     utter.voice = voices[i];
     utter.lang = voices[i].lang;
-    utter.rate = p.lang === "en" ? 0.8 : 0.9;
+    utter.rate = p.rate || SPEECH_RATE[p.lang || "vi"];
     if (i === list.length - 1) {
       utter.onend = () => onEnd?.();
       utter.onerror = () => onEnd?.();
@@ -66,6 +70,9 @@ export const speakParts = (parts, onEnd) => {
 
 // Speak `text` in Vietnamese. False when this device has no Vietnamese voice.
 export const speakVietnamese = (text, onEnd) => speakParts([{ text, lang: "vi" }], onEnd);
+
+// Say a short name (a tile's title), extra slowly.
+export const speakLabel = (text) => speakParts([{ text, lang: "vi", rate: SPEECH_RATE.label }]);
 
 export const stopSpeaking = () => {
   if (canSpeak) window.speechSynthesis.cancel();

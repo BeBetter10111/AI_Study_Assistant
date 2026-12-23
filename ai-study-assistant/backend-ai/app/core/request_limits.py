@@ -7,6 +7,9 @@ it counts bytes as they arrive and cuts off past the limit.
 """
 from __future__ import annotations
 
+import re
+from typing import Optional
+
 from starlette.responses import JSONResponse
 
 
@@ -15,16 +18,18 @@ class _TooLarge(Exception):
 
 
 class UploadSizeLimitMiddleware:
-    def __init__(self, app, path: str, max_body_bytes: int):
+    def __init__(self, app, path: str = "", max_body_bytes: int = 0, pattern: Optional[str] = None):
+        """Limit one ``path``, or every path that fully matches the regular expression ``pattern``."""
         self.app = app
-        self.path = path.rstrip("/")
+        self.pattern = re.compile(pattern or re.escape(path.rstrip("/")))
         self.max_body_bytes = max_body_bytes
 
     def _detail(self) -> str:
         return f"Request body exceeds the maximum upload size of {self.max_body_bytes // (1024 * 1024)}MB."
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path", "").rstrip("/") != self.path:
+        if scope["type"] != "http" or scope.get("method") != "POST" or \
+                not self.pattern.fullmatch(scope.get("path", "").rstrip("/")):
             await self.app(scope, receive, send)
             return
 

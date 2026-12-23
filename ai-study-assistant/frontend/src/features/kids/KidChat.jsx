@@ -7,7 +7,7 @@ import { pictureFor } from "./visual";
 import useVoiceInput from "./useVoiceInput";
 import { KidMascot } from "./KidScenery";
 import ListenButton from "./ListenButton";
-import { canSpeak, pickVietnameseVoice, speakable } from "./speech";
+import { canSpeak, pickVietnameseVoice, speakable, SPEECH_RATE } from "./speech";
 
 // Example questions a child can tap instead of typing, per screen and grade band.
 const EXAMPLES = {
@@ -152,7 +152,7 @@ export default function KidChat({ mode, grade, documentId = null, onStar, onTime
     const utter = new SpeechSynthesisUtterance(speakable(text));
     utter.voice = voice;
     utter.lang = voice.lang;
-    utter.rate = 0.9; // a little slower for young listeners
+    utter.rate = SPEECH_RATE.vi;
     utter.onend = () => setSpeakingIndex(null);
     utter.onerror = () => setSpeakingIndex(null);
     setSpeakingIndex(index);

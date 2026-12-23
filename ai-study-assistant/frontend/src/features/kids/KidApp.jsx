@@ -9,7 +9,7 @@ import KidTvPractice from "./KidTvPractice";
 import KidReview from "./KidReview";
 import KidScenery, { KidMascot } from "./KidScenery";
 import ListenButton from "./ListenButton";
-import { speakVietnamese } from "./speech";
+import { speakLabel, speakVietnamese } from "./speech";
 import { BADGES } from "./stars";
 import { celebrate } from "../practice/celebrate";
 import { kidErrorMessage, getKidRewards, getKidStatus, getTodayCards, kidHeartbeat, parentUnlock } from "../../services/api";
@@ -248,7 +248,7 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
                   className={`kid-tile kid-tile--${t.tone}${t.wide || (list.length % 2 && i === list.length - 1) ? " kid-tile--wide" : ""}`}
                   style={{ "--i": i }}
                   onClick={() => {
-                    if (firstGrade) speakVietnamese(t.title); // a child who cannot read hears where they are going
+                    if (firstGrade) speakLabel(t.title); // a child who cannot read hears where they are going
                     if (DIRECT_VIEWS.has(t.view)) setView(t.view);
                     else open(t.view);
                   }}

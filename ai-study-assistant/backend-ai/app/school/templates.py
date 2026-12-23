@@ -6,7 +6,11 @@ computed, so it is right by construction, and picture tokens are written only he
 draws (``[[shape:<kind>:<colour>:<variant>]]``, ``[[clock:<hour>]]``). Bài toán có lời văn (T1.SO.06, T1.SO.10) are
 told from fixed stories (gộp, thêm, bớt; "lúc đầu có bao nhiêu" at Mức 3) with the numbers drawn here. Requirements
 that need real sentences (đọc hiểu, từ ngữ) are left to the AI (``generation``). Solids and a bar on a ruler are
-drawn with ``[[khoi:<kind>:<colour>:<variant>]]`` and ``[[thuoc:<cm>:<colour>]]``.
+drawn with ``[[khoi:<kind>:<colour>:<variant>]]`` and ``[[thuoc:<cm>:<colour>]]``, a train or a house made of shapes with
+``[[tau:<windows>:<wheels>]]`` and ``[[nha:<windows>]]``.
+
+A question with several blanks (``dien_nhieu``) has ``statements`` blanks; its frames follow the usual lớp 1 term test
+(đếm nhiều nhóm, tính nhẩm nhiều phép, bộ ba số, dãy số, xếp thứ tự, đếm hình trong hình ghép).
 
 ``make(outcome, level, qtype, rng, used, statements)`` returns one raw item (question, options / statements, answer,
 explanation, ``key``) or None when there is no frame for that cell. ``key`` names what the question asks (e.g.
@@ -20,7 +24,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 from app.kids import phonics, spelling
 from app.kids.math1 import DAYS, read_number
 from app.kids.tv_practice import GAP, marked_word, plain
-from app.school.paper import ROW_ANIMALS
+from app.school.paper import ROW_ANIMALS, SCENES, picture_counts
 
 Raw = Dict[str, Any]
 Built = Optional[Tuple[str, Raw]]
@@ -53,6 +57,11 @@ def _mcq(question: str, right: str, wrong: Sequence[str], rng: random.Random, ex
 
 def _num(question: str, answer: int, explanation: str = "") -> Raw:
     return {"question": question, "answer": answer, "explanation": explanation}
+
+
+def _multi(question: str, lines: Sequence[str], answers: Sequence[int], explanation: str = "") -> Raw:
+    """Several blanks: each "?" of ``lines`` takes the next number of ``answers``."""
+    return {"question": question, "statements": list(lines), "answer": list(answers), "explanation": explanation}
 
 
 def _ds(pool: Sequence[Tuple[str, bool]], k: int, rng: random.Random, question: str = DS_QUESTION,
@@ -99,6 +108,8 @@ def _shape_token(kind: str, rng: random.Random) -> str:
 # --- Toán: numbers ---------------------------------------------------------------------------------------------------
 def _count(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Built:
     """T1.SO.01 / T1.SO.07: đếm, đọc, viết số; chục và đơn vị; số liền trước, liền sau."""
+    if qtype == "dien_nhieu":
+        return _count_groups(rng, k) if level == "M1" else _sequence(rng, k)
     if high <= 10:
         if level == "M1":
             n = rng.randint(2, 10)
@@ -155,10 +166,60 @@ def _count(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Bui
     return f"truoc|{n}", _num(f"Số liền trước của {n} là: ?", n - 1, f"Bớt 1 từ {n} được {n - 1}.")
 
 
+def _count_groups(rng: random.Random, k: int) -> Built:
+    """Đếm nhiều nhóm đồ vật: one group per line, all of different sizes."""
+    counts = rng.sample(range(2, 11), k)
+    things = rng.sample(_THINGS, k)
+    return f"dem_nhom|{counts}", _multi(
+        "Đếm rồi điền số thích hợp:", [f"{_picture(n, emoji)} Có ? {name}" for n, (emoji, name) in zip(counts, things)],
+        counts, "Chạm vào từng hình và đếm: " + ", ".join(f"{n} {name}" for n, (_, name) in zip(counts, things)) + ".")
+
+
+def _sequence(rng: random.Random, k: int) -> Built:
+    """Dãy số liên tiếp trong phạm vi 10, tăng hoặc giảm, có ô khuyết (the first number is always given)."""
+    size = k + 4
+    start = rng.randint(0, 11 - size)
+    run = list(range(start, start + size))
+    down = rng.random() < 0.5
+    if down:
+        run.reverse()
+    gaps = set(rng.sample(range(1, size), k))
+    line = ", ".join("?" if i in gaps else str(n) for i, n in enumerate(run))
+    return f"day|{line}", _multi("Điền số thích hợp vào dãy số:", [line], [run[i] for i in sorted(gaps)],
+                                 f"Đếm {'lùi' if down else 'thêm'} 1 mỗi lần: {', '.join(map(str, run))}.")
+
+
+def _order(level: str, rng: random.Random, k: int) -> Built:
+    """Xếp thứ tự k số; at Mức 3 one of them is the result of a sum."""
+    if k < 3:
+        return None
+    nums = rng.sample(range(0, 11), k)
+    if nums in (sorted(nums), sorted(nums, reverse=True)):
+        return None                                      # already in order
+    down = level != "M1" and rng.random() < 0.5
+    right = sorted(nums, reverse=down)
+    way = "từ lớn đến bé" if down else "từ bé đến lớn"
+    row = ", ".join(map(str, right))
+    if level == "M3":
+        a, b = _no_carry_pair(rng, 10, op := rng.choice("+-"))
+        r = a + b if op == "+" else a - b
+        if r not in nums:
+            return None
+        rest = ", ".join(str(n) for n in nums if n != r)
+        q = f"Tính {a} {op} {b}, rồi xếp kết quả cùng các số {rest} theo thứ tự {way}:"
+        why = f"{a} {op} {b} = {r}. Thứ tự {way}: {row}."
+    else:
+        q = f"Xếp các số {', '.join(map(str, nums))} theo thứ tự {way}:"
+        why = f"Thứ tự {way}: {row}."
+    return f"xep_het|{sorted(nums)}", _multi(q, [", ".join("?" * k)], right, why)
+
+
 def _compare(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Built:
     """T1.SO.02 / T1.SO.08: so sánh, sắp xếp."""
     low = 0 if high <= 10 else 10
     span = (low, high if high <= 10 else 99)
+    if qtype == "dien_nhieu":
+        return _order(level, rng, k)
     if qtype == "dung_sai":
         pool = []
         for _ in range(6):
@@ -214,6 +275,8 @@ def _compare(level: str, qtype: str, rng: random.Random, k: int, high: int) -> B
 
 def _parts(level: str, qtype: str, rng: random.Random, k: int) -> Built:
     """T1.SO.03: tách, gộp số trong phạm vi 10."""
+    if qtype == "dien_nhieu":
+        return _splits(level, rng, k)
     whole = rng.randint(3, 10)
     part = rng.randint(1, whole - 1)
     rest = whole - part
@@ -231,6 +294,26 @@ def _parts(level: str, qtype: str, rng: random.Random, k: int) -> Built:
     if qtype == "dien_so":
         return key, _num(q, a, why)
     return None
+
+
+def _splits(level: str, rng: random.Random, k: int) -> Built:
+    """Tách một số theo nhiều cách (Mức 1); nhiều số, ô khuyết ở số bị tách hoặc ở một phần (Mức 2)."""
+    if level == "M1":
+        whole = rng.randint(max(4, k + 1), 10)
+        parts = rng.sample(range(1, whole), k)
+        return f"tach_nhieu|{whole}", _multi(
+            f"Tách số {whole} theo nhiều cách:", [f"{whole} gồm {p} và ?" for p in parts], [whole - p for p in parts],
+            "; ".join(f"{p} và {whole - p}" for p in parts) + f" gộp lại đều được {whole}.")
+    wholes = rng.sample(range(3, 11), k)
+    lines, answers, facts = [], [], []
+    for i, whole in enumerate(wholes):
+        p = rng.randint(1, whole - 1)
+        q = whole - p
+        text, a = ((f"? gồm {p} và {q}", whole), (f"{whole} gồm ? và {q}", p))[i % 2]
+        lines.append(text)
+        answers.append(a)
+        facts.append(f"{whole} gồm {p} và {q}")
+    return f"tach_gop|{sorted(facts)}", _multi("Điền số thích hợp vào ô trống:", lines, answers, "; ".join(facts) + ".")
 
 
 def _no_carry_pair(rng: random.Random, high: int, op: str) -> Tuple[int, int]:
@@ -253,6 +336,8 @@ def _no_carry_pair(rng: random.Random, high: int, op: str) -> Tuple[int, int]:
 
 def _sums(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Built:
     """T1.SO.04 / T1.SO.09: cộng, trừ (không nhớ)."""
+    if qtype == "dien_nhieu":
+        return _many_sums(rng, k, high) if level == "M1" else _families(rng, k)
     op = rng.choice("+-")
     a, b = _no_carry_pair(rng, high, op)
     r = a + b if op == "+" else a - b
@@ -284,6 +369,38 @@ def _sums(level: str, qtype: str, rng: random.Random, k: int, high: int) -> Buil
     if qtype == "mcq":
         return key, _mcq(q, str(ans), _near(ans, 0, high, rng, spread), rng, why)
     return key, _num(q, ans, why)
+
+
+def _many_sums(rng: random.Random, k: int, high: int) -> Built:
+    """Tính nhẩm: additions and subtractions in turn, none asked twice on the paper (``asks``)."""
+    lines: Dict[str, Tuple[str, int]] = {}
+    while len(lines) < k:
+        op = "+-"[len(lines) % 2]
+        a, b = _no_carry_pair(rng, high, op)
+        lines.setdefault(f"phep|{op}|{min(a, b) if op == '+' else a}|{max(a, b) if op == '+' else b}",
+                         (f"{a} {op} {b}", a + b if op == "+" else a - b))
+    sums = list(lines.values())
+    raw = _multi("Tính nhẩm:", [f"{s} = ?" for s, _ in sums], [r for _, r in sums],
+                 "; ".join(f"{s} = {r}" for s, r in sums) + ".")
+    return f"tinhnham|{sorted(lines)}", {**raw, "asks": list(lines)}
+
+
+def _families(rng: random.Random, k: int) -> Built:
+    """Từ ba số viết phép cộng, phép trừ (2, 7, 9: 2 + 7 = 9, 9 - 7 = 2…): one blank per sum, up to 4 sums a set."""
+    triples = [(a, b, a + b) for a in range(1, 5) for b in range(a + 1, 11 - a)]
+    sets = rng.sample(triples, 1 if k <= 4 else 2)
+    lines, answers, facts = [], [], []
+    for i, (a, b, c) in enumerate(sets):
+        sums = [(a, "+", b, c), (b, "+", a, c), (c, "-", a, b), (c, "-", b, a)]
+        for j, (x, op, y, r) in enumerate(rng.sample(sums, k // len(sets) + (i < k % len(sets)))):
+            hole = 1 if j == 0 else rng.randrange(3)      # at least one missing number inside a sum (Mức 2)
+            shown = ["?" if n == hole else str(v) for n, v in enumerate((x, y, r))]
+            lines.append(f"{shown[0]} {op} {shown[1]} = {shown[2]}")
+            answers.append((x, y, r)[hole])
+            facts.append(f"{x} {op} {y} = {r}")
+    which = " và ".join(f"{a}, {b}, {c}" for a, b, c in sets)
+    q = f"Viết phép tính từ {'ba số' if len(sets) == 1 else 'các bộ ba số'} {which}:"
+    return f"baso|{sorted(sets)}", _multi(q, lines, answers, "; ".join(facts) + ".")
 
 
 def _two_ops(level: str, qtype: str, rng: random.Random, k: int) -> Built:
@@ -420,6 +537,8 @@ def _positions(level: str, qtype: str, rng: random.Random, k: int) -> Built:
 
 def _shapes(level: str, qtype: str, rng: random.Random, k: int) -> Built:
     """T1.HH.02: hình vuông, tròn, tam giác, chữ nhật."""
+    if qtype == "dien_nhieu":
+        return _count_shapes(level, rng, k)
     kinds = list(_SHAPES)
     target = rng.choice(kinds)
     if level == "M1" and qtype == "mcq":
@@ -463,6 +582,35 @@ def _shapes(level: str, qtype: str, rng: random.Random, k: int) -> Built:
     if qtype == "dien_so":
         return key, _num(q, ans, why)
     return None
+
+
+def _count_shapes(level: str, rng: random.Random, k: int) -> Built:
+    """Đếm từng loại hình: in a row (Mức 1), in a train or a house (Mức 2), then compare two counts (Mức 3)."""
+    ask = k - 1 if level == "M3" else k
+    if not 1 <= ask <= len(_SHAPES):
+        return None
+    kinds = rng.sample(list(_SHAPES), ask)
+    if level == "M1":
+        seq = kinds + [rng.choice(kinds) for _ in range(rng.randint(2, 4))]
+        rng.shuffle(seq)
+        counts = {x: seq.count(x) for x in kinds}
+        picture, key = " ".join(_shape_token(x, rng) for x in seq), f"demcac|{sorted(counts.items())}"
+    else:
+        name = "tau" if level == "M3" else rng.choice(list(SCENES))
+        low = 3 if level == "M3" else 0
+        args = [rng.randint(max(lo, low), hi) for lo, hi in SCENES[name]]
+        picture = key = f"[[{':'.join([name, *map(str, args)])}]]"
+        counts = picture_counts(picture)
+    lines = [f"{_SHAPES[x].capitalize()}: ?" for x in kinds]
+    answers = [counts[x] for x in kinds]
+    why = "Đếm lần lượt từng loại hình: " + ", ".join(f"{counts[x]} {_SHAPES[x]}" for x in kinds) + "."
+    if level == "M3":
+        pairs = [(x, y) for x in counts for y in counts if counts[x] > counts[y]]
+        x, y = rng.choice(pairs)
+        lines.append(f"Số {_SHAPES[x]} nhiều hơn số {_SHAPES[y]} là: ?")
+        answers.append(counts[x] - counts[y])
+        why += f" Có {counts[x]} {_SHAPES[x]} và {counts[y]} {_SHAPES[y]}: {counts[x]} - {counts[y]} = {answers[-1]}."
+    return key, _multi(f"Hình dưới đây có bao nhiêu hình mỗi loại? {picture}", lines, answers, why)
 
 
 _RULES = {
@@ -834,11 +982,12 @@ def make(outcome: str, level: str, qtype: str, rng: random.Random, used: Set[str
         if built is None:          # no frame for this cell, or this draw did not fit: draw again
             continue
         key, raw = built
-        if key in used:
+        asks = raw.pop("asks", [])          # what the parts of a question ask, not to be asked again either
+        if key in used or used.intersection(asks):
             continue
         if _story_used(key, used) and attempt < TRIES // 2:     # word problems: vary the story first
             continue
-        used.add(key)
+        used.update([key, *asks])
         return {**raw, "key": key}
     return None
 

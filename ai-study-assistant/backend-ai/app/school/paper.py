@@ -5,8 +5,10 @@ An item (one question) is stored as::
     {"no", "row", "outcome", "level", "type", "question", "options" | "statements", "answer", "points",
      "explanation", "guide"}
 
-``type`` is ``mcq`` (``answer`` = index of the right option), ``dien_so`` (``answer`` = the whole number) or
-``dung_sai`` (``answer`` = one boolean per statement, each statement worth ``points / len``). The points come from
+``type`` is ``mcq`` (``answer`` = index of the right option), ``dien_so`` (``answer`` = the whole number),
+``dung_sai`` (``answer`` = one boolean per statement, each statement worth ``points / len``) or ``dien_nhieu``
+(``statements`` = lines in which every "?" is a blank, ``answer`` = one whole number per blank in reading order, each
+blank worth ``points / len``). The points come from
 the blueprint row and the marking guide (``guide``) is written here from the answer, so neither can disagree
 with the blueprint or the key.
 
@@ -18,6 +20,7 @@ taught), and a wrong result of a written sum (``3 + 4 = ?``).
 from __future__ import annotations
 
 import io
+import math
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -27,12 +30,15 @@ from app.school.curriculum import LEVEL_NAMES, OUTCOMES, QTYPE_NAMES, QTYPES
 LETTERS = "ABCD"
 MAX_TEXT = 400
 MAX_OPTION = 120
+MAX_BLANKS = 6                 # dien_nhieu: blanks (and so lines) of one question
 DUPLICATE_SIMILARITY = 0.8
 
 SHAPE_KINDS = {"tron", "vuong", "tamgiac", "chunhat", "thoi", "bauduc"}
 SHAPE_COLOURS = {"do", "xanh", "vang", "tim"}
 SHAPE_VARIANTS = {"tron": {"to", "nho", "vua"}, "bauduc": {"ngang", "dung"}, "vuong": {"to", "nho", "vua"},
                   "chunhat": {"ngang", "dung", "dai"}, "thoi": {"dung", "ngang"}, "tamgiac": {"deu", "vuong", "bet"}}
+# Pictures put together from shapes: [[tau:<windows>:<wheels>]] (a train), [[nha:<windows>]] (a house).
+SCENES = {"tau": ((2, 4), (2, 5)), "nha": ((1, 4),)}
 BLOCK_VARIANTS = {"lapphuong": {"to", "nho"}, "hop": {"ngang", "dung"}}   # [[khoi:<kind>:<colour>:<variant>]]
 RULER_MAX = 15                                                             # [[thuoc:<cm>:<colour>]]
 # [[hang:<animal>:<animal>…]]: animals in a row, from left to right (drawn on one line, never wrapped).
@@ -63,6 +69,31 @@ def dung_sai_parts(points: float) -> Optional[int]:
     return None
 
 
+def multi_parts(points: float) -> List[int]:
+    """How many blanks (2..6, most first) an item of ``points`` can have, each worth a multiple of 0.25."""
+    q = _quarters(points) or 0
+    return [k for k in range(MAX_BLANKS, 1, -1) if q and q % k == 0]
+
+
+def blanks(statements: Optional[Sequence[str]]) -> int:
+    """Blanks ("?") in the lines of a ``dien_nhieu`` item."""
+    return sum(_strip_tokens(s).count("?") for s in statements or [])
+
+
+def picture_counts(token: str) -> Dict[str, int]:
+    """Shapes a pupil counts in a train or a house: must match what KidFigure.jsx (Train, House) draws.
+
+    As in Toán 1, a square is not also counted as a rectangle.
+    """
+    name, *args = token.strip("[]").split(":")
+    windows = int(args[0])
+    if name == "tau":        # wheels; windows and chimney; body and cab; chimney top and nose
+        return {"tron": int(args[1]), "vuong": windows + 1, "chunhat": 2, "tamgiac": 2}
+    if name == "nha":        # sun; windows; wall and door; roof
+        return {"tron": 1, "vuong": windows, "chunhat": 2, "tamgiac": 1}
+    raise ValueError(token)
+
+
 def guide_for(item: Mapping[str, Any]) -> str:
     """Hướng dẫn chấm, written from the key and the points (never by the AI)."""
     pts = fmt(float(item["points"]))
@@ -75,6 +106,9 @@ def guide_for(item: Mapping[str, Any]) -> str:
         return f"Điền đúng {item['answer']}: {pts} điểm. Điền sai hoặc để trống: 0 điểm."
     answers = item["answer"]
     each = fmt(float(item["points"]) / len(answers))
+    if t == "dien_nhieu":
+        return (f"Mỗi ô đúng được {each} điểm (đáp án theo thứ tự: {'; '.join(map(str, answers))}). "
+                f"Tối đa {pts} điểm.")
     keys = "; ".join(f"{chr(97 + i)}) {'Đ' if a else 'S'}" for i, a in enumerate(answers))
     return f"Mỗi ý đúng được {each} điểm ({keys}). Tối đa {pts} điểm."
 
@@ -93,6 +127,14 @@ def _repair_tokens(text: str) -> str:
 
 def _text(v: Any, limit: int) -> str:
     return _repair_tokens(re.sub(r"\s+", " ", str(v or "")).strip()[:limit])
+
+
+def _whole(value: Any) -> Optional[int]:
+    """A whole number written as a number or as digits; None for anything else."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if value >= 0 else None
+    text = value.strip() if isinstance(value, str) else ""
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 6 else None
 
 
 def clean_item(raw: Mapping[str, Any], *, qtype: str) -> Tuple[Optional[Dict[str, Any]], List[str]]:
@@ -137,6 +179,22 @@ def clean_item(raw: Mapping[str, Any], *, qtype: str) -> Tuple[Optional[Dict[str
             answers = None
         if len({s.lower() for s in statements}) != len(statements):
             problems.append("Có hai ý giống nhau.")
+        item.update(statements=statements, answer=answers)
+    elif qtype == "dien_nhieu":
+        statements = [_text(s, MAX_OPTION) for s in (raw.get("statements") or [])]
+        statements = [s for s in statements if s]
+        n = blanks(statements)
+        if not 2 <= n <= MAX_BLANKS or len(statements) > MAX_BLANKS:
+            problems.append(f"Câu điền nhiều ô cần từ 2 đến {MAX_BLANKS} ô trống (ghi mỗi ô bằng dấu ?).")
+        if any(not _strip_tokens(s).count("?") for s in statements):
+            problems.append("Mỗi dòng cần ít nhất một ô trống (dấu ?).")
+        given = raw.get("answer")
+        answers = [_whole(a) for a in given] if isinstance(given, list) else []
+        if len(answers) != n or any(a is None or a > 1000 for a in answers):
+            problems.append("Câu điền nhiều ô cần đúng một số tự nhiên cho mỗi ô trống.")
+            answers = None
+        if len({s.lower() for s in statements}) != len(statements):
+            problems.append("Có hai dòng giống nhau.")
         item.update(statements=statements, answer=answers)
     else:
         problems.append(f"Dạng câu “{qtype}” không chấm tự động được.")
@@ -185,6 +243,9 @@ def token_problems(text: str) -> List[str]:
         if parts[0] == "hang" and 3 <= len(parts) <= 7 and all(a in ROW_ANIMALS for a in parts[1:]) \
                 and len(set(parts[1:])) == len(parts) - 1:
             continue
+        if parts[0] in SCENES and len(parts) == len(SCENES[parts[0]]) + 1 \
+                and all(p.isdigit() and lo <= int(p) <= hi for p, (lo, hi) in zip(parts[1:], SCENES[parts[0]])):
+            continue
         if parts[0] == "thuoc" and len(parts) == 3 and parts[1].isdigit() and 1 <= int(parts[1]) <= RULER_MAX \
                 and parts[2] in SHAPE_COLOURS:
             continue
@@ -225,6 +286,30 @@ def arithmetic_problems(item: Mapping[str, Any]) -> List[str]:
                 truth = {"<": x < y, ">": x > y, "=": x == y}[op]
             if truth != a:
                 out.append(f"Ý {chr(97 + i)}) “{s}” phải là {'Đ' if truth else 'S'}.")
+    if t == "dien_nhieu" and item.get("answer"):
+        out += _line_problems(item)
+    return out
+
+
+def _line_problems(item: Mapping[str, Any]) -> List[str]:
+    """Lines that are sums or comparisons: true once the key is written in, and with no other number that fits."""
+    out: List[str] = []
+    left = iter(item["answer"])
+    for s in item.get("statements") or []:
+        line = _strip_tokens(s)
+        filled = re.sub(r"\?", lambda _: str(next(left, "")), line)
+        m, c = _FULL_EXPR_RE.match(filled), _COMPARE_RE.match(filled)
+        if m:
+            truth, unique = _eval(m) == int(m.group(6)), line.count("?") == 1
+        elif c:
+            x, op, y = int(c.group(1)), c.group(2), int(c.group(3))
+            truth, unique = {"<": x < y, ">": x > y, "=": x == y}[op], op == "=" and line.count("?") == 1
+        else:
+            continue
+        if not truth:
+            out.append(f"Đáp án sai ở dòng “{s}”: {filled.strip()} không đúng.")
+        elif not unique:
+            out.append(f"Dòng “{s}” có nhiều cách điền đúng, không chấm tự động được.")
     return out
 
 
@@ -235,6 +320,8 @@ def range_problems(item: Mapping[str, Any]) -> List[str]:
     numbers = [int(n) for text in _all_text(item) for n in _NUMBER_RE.findall(_strip_tokens(text))]
     if item.get("type") == "dien_so" and isinstance(item.get("answer"), int):
         numbers.append(item["answer"])
+    if item.get("type") == "dien_nhieu":
+        numbers += item.get("answer") or []
     big = [n for n in numbers if n > o.max_number]
     if big:
         return [f"Dùng số {max(big)}, vượt phạm vi {o.max_number} của yêu cầu {o.id}."]
@@ -306,6 +393,12 @@ def item_problems(item: Mapping[str, Any]) -> List[str]:
             out.append(f"Câu {fmt(float(item.get('points', 0)))} điểm cần "
                        + (f"đúng {parts} ý Đúng/Sai" if parts else "dạng khác (không chia đều được cho các ý)")
                        + " để mỗi ý là bội của 0,25 điểm.")
+    if item.get("type") == "dien_nhieu" and len(item["answer"]) not in multi_parts(float(item.get("points", 0))):
+        parts = multi_parts(float(item.get("points", 0)))
+        out.append(f"Câu {fmt(float(item.get('points', 0)))} điểm cần "
+                   + (f"đúng {' hoặc '.join(map(str, sorted(parts)))} ô trống" if parts
+                      else "dạng khác (không chia đều được cho các ô)")
+                   + " để mỗi ô là bội của 0,25 điểm.")
     if item.get("level") == "M3" and not (item.get("explanation") or "").strip():
         out.append("Câu Mức 3 cần có giải thích ngắn.")
     return out
@@ -395,17 +488,28 @@ def _given(item: Mapping[str, Any], value: Any) -> Any:
         return int(text) if text.isdigit() and len(text) <= 6 else None
     if not isinstance(value, list):
         return None
+    if t == "dien_nhieu":
+        n = len(item["answer"])
+        return ([_whole(v) for v in value[:n]] + [None] * n)[:n]
     return [v if isinstance(v, bool) else None for v in value][: len(item["answer"])]
 
 
+def whole_score(total: float) -> float:
+    """Score of the whole test: no decimals (Thông tư 27/2020), 0.5 and above rounded up (``round`` would give 6.5 → 6)."""
+    return float(math.floor(round(total, 2) + 0.5))
+
+
 def grade(items: Sequence[Mapping[str, Any]], answers: Mapping[str, Any]) -> Dict[str, Any]:
-    """Grade on the server. ``answers``: {"<no>": index | number | [true/false, ...]}."""
+    """Grade on the server. ``answers``: {"<no>": index | number | [true/false, ...] | [number, ...]}.
+
+    Each question keeps its exact points; only the score of the whole test is rounded.
+    """
     per_item: List[Dict[str, Any]] = []
     total = 0.0
     for item in items:
         given = _given(item, answers.get(str(item["no"])))
         pts = float(item["points"])
-        if item["type"] == "dung_sai":
+        if item["type"] in ("dung_sai", "dien_nhieu"):
             right = sum(1 for g, a in zip(given or [], item["answer"]) if g is not None and g == a)
             earned = pts / len(item["answer"]) * right
             correct = right == len(item["answer"])
@@ -415,7 +519,7 @@ def grade(items: Sequence[Mapping[str, Any]], answers: Mapping[str, Any]) -> Dic
         total += earned
         per_item.append({"no": item["no"], "given": given, "correct": correct, "earned": round(earned, 2),
                          "points": pts, "level": item["level"], "outcome": item["outcome"]})
-    return {"score": round(total, 2), "per_item": per_item}
+    return {"score": whole_score(total), "per_item": per_item}
 
 
 # --- views -----------------------------------------------------------------------------------------------------------
@@ -441,7 +545,15 @@ def answer_text(item: Mapping[str, Any]) -> str:
         return f"{LETTERS[item['answer']]}. {item['options'][item['answer']]}"
     if item["type"] == "dien_so":
         return str(item["answer"])
+    if item["type"] == "dien_nhieu":
+        return "; ".join(map(str, item["answer"]))
     return "; ".join(f"{chr(97 + i)}) {'Đ' if a else 'S'}" for i, a in enumerate(item["answer"]))
+
+
+def _word_text(text: str) -> str:
+    """Text for the Word file, which has no pictures: rows of animals in words, a note where a picture is missing."""
+    text = re.sub(r"(?:\[\[[^\]]*\]\]\s*)+", " (Hình: xem bản in) ", _row_words(text))
+    return re.sub(r" {2,}", " ", text).strip()
 
 
 # --- Word export -----------------------------------------------------------------------------------------------------
@@ -506,11 +618,14 @@ def to_docx(*, title: str, class_name: str, subject: str, term: str, duration_mi
     for it in items:
         p = doc.add_paragraph()
         p.add_run(f"Câu {it['no']} ({fmt(it['points'])} điểm). ").bold = True
-        p.add_run(_strip_tokens(_row_words(it["question"])).strip() or it["question"])
+        p.add_run(_word_text(it["question"]))
         for i, opt in enumerate(it.get("options") or []):
-            doc.add_paragraph(f"{LETTERS[i]}. {opt}")
+            doc.add_paragraph(f"{LETTERS[i]}. {_word_text(opt)}")
         for i, st in enumerate(it.get("statements") or []):
-            doc.add_paragraph(f"{chr(97 + i)}) {st}   ☐ Đ   ☐ S")
+            if it["type"] == "dien_nhieu":
+                doc.add_paragraph(_word_text(st).replace("?", "......"))
+            else:
+                doc.add_paragraph(f"{chr(97 + i)}) {_word_text(st)}   ☐ Đ   ☐ S")
         if it["type"] == "dien_so":
             doc.add_paragraph("Trả lời: ..........")
 
@@ -523,12 +638,13 @@ def to_docx(*, title: str, class_name: str, subject: str, term: str, duration_mi
             cell.text = text
         for it in items:
             cells = table.add_row().cells
-            cells[0].text, cells[1].text, cells[2].text = str(it["no"]), answer_text(it), fmt(it["points"])
-            cells[3].text, cells[4].text = it.get("guide", ""), it.get("explanation", "")
+            cells[0].text, cells[1].text, cells[2].text = str(it["no"]), _word_text(answer_text(it)), fmt(it["points"])
+            cells[3].text, cells[4].text = _word_text(it.get("guide", "")), it.get("explanation", "")
+        doc.add_paragraph("Điểm toàn bài được làm tròn đến số nguyên: từ 0,5 trở lên làm tròn lên.")
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
 
 
 __all__ = ["QTYPES", "QTYPE_NAMES", "check", "clean_item", "duplicate", "dung_sai_parts", "finish_item", "grade", "guide_for",
-           "public_items", "review_items", "to_docx"]
+           "multi_parts", "picture_counts", "public_items", "review_items", "to_docx"]

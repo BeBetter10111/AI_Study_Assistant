@@ -19,3 +19,6 @@ export const figureWords = (text) =>
     .replace(/\[\[[^\]]*\]\]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+
+// Blanks ("?") in the lines of a "điền nhiều ô" question.
+export const blanksIn = (lines) => (lines || []).reduce((n, line) => n + line.split("?").length - 1, 0);

@@ -7,12 +7,12 @@
       "topics": [
         {"code": "SO", "title": "Số và phép tính", "contents": [
           {"title": "Các số trong phạm vi 10", "outcomes": [
-            {"id": "T1.SO.01", "text": "Đếm, đọc, viết được các số trong phạm vi 10.", "term": 1, "levels": ["M1", "M2"], "types": ["mcq", "dien_so"], "max_number": 10},
-            {"id": "T1.SO.02", "text": "So sánh, sắp xếp được thứ tự các số trong phạm vi 10.", "term": 1, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 10},
-            {"id": "T1.SO.03", "text": "Nhận biết được cấu tạo số (tách, gộp) trong phạm vi 10.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dien_so"], "max_number": 10}
+            {"id": "T1.SO.01", "text": "Đếm, đọc, viết được các số trong phạm vi 10.", "term": 1, "levels": ["M1", "M2"], "types": ["mcq", "dien_so", "dien_nhieu"], "max_number": 10},
+            {"id": "T1.SO.02", "text": "So sánh, sắp xếp được thứ tự các số trong phạm vi 10.", "term": 1, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dung_sai", "dien_so", "dien_nhieu"], "max_number": 10},
+            {"id": "T1.SO.03", "text": "Nhận biết được cấu tạo số (tách, gộp) trong phạm vi 10.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dien_so", "dien_nhieu"], "max_number": 10}
           ]},
           {"title": "Phép cộng, phép trừ trong phạm vi 10", "outcomes": [
-            {"id": "T1.SO.04", "text": "Thực hiện được phép cộng, phép trừ trong phạm vi 10.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai", "dien_so"], "max_number": 10},
+            {"id": "T1.SO.04", "text": "Thực hiện được phép cộng, phép trừ trong phạm vi 10.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai", "dien_so", "dien_nhieu"], "max_number": 10},
             {"id": "T1.SO.05", "text": "Thực hiện được tính trong trường hợp có hai dấu phép tính cộng, trừ (từ trái sang phải) trong phạm vi 10.", "term": 2, "levels": ["M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 10},
             {"id": "T1.SO.06", "text": "Nhận biết được ý nghĩa của phép cộng, phép trừ; viết được phép tính phù hợp với tình huống thực tế hoặc hình vẽ (phạm vi 10).", "term": 2, "levels": ["M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 10}
           ]},
@@ -33,7 +33,7 @@
             {"id": "T1.HH.01", "text": "Nhận biết được vị trí, định hướng trong không gian: trên – dưới, phải – trái, trước – sau, ở giữa.", "term": 1, "levels": ["M1", "M2"], "types": ["mcq", "dung_sai"], "max_number": 10}
           ]},
           {"title": "Hình phẳng và hình khối", "outcomes": [
-            {"id": "T1.HH.02", "text": "Nhận dạng được hình vuông, hình tròn, hình tam giác, hình chữ nhật.", "term": 1, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dien_so"], "max_number": 10},
+            {"id": "T1.HH.02", "text": "Nhận dạng được hình vuông, hình tròn, hình tam giác, hình chữ nhật.", "term": 1, "levels": ["M1", "M2", "M3"], "types": ["mcq", "dien_so", "dien_nhieu"], "max_number": 10},
             {"id": "T1.HH.03", "text": "Nhận dạng được khối lập phương, khối hộp chữ nhật.", "term": 2, "levels": ["M1", "M2"], "types": ["mcq", "dien_so"], "max_number": 10}
           ]},
           {"title": "Đo lường", "outcomes": [
