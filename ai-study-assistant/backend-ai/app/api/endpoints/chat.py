@@ -1155,8 +1155,9 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 yield done("verify", verify_label, detail)
 
             # Only complete, grounded answers are cached. An abstention ("the context does not mention…")
-            # is not cached: otherwise one mis-routed question keeps serving the same non-answer.
-            if (cache_session is not None and verification.get("confidence_label") != "abstain"
+            # is not cached: otherwise one mis-routed question keeps serving the same non-answer. Neither is an
+            # answer the check found poorly supported.
+            if (cache_session is not None and verification.get("confidence_label") not in ("abstain", "low")
                     and not kid_prompts.is_not_found(answer)):
                 sources = index_client.source_revisions(hits)
                 current = (await index_client.published(current_user.id, payload.document_id)
