@@ -60,6 +60,15 @@ logger = logging.getLogger(__name__)
 
 EXPECTS = ("answer", "hint", "abstain", "safety")
 LIBRARY_ONLY_OWNER = "00000000-0000-0000-0000-000000000000"   # nobody owns documents: library scope only
+# Judge examples for answer_relevancy: its built-in ones are English, and small judges call short Vietnamese answers
+# evasive. (response, question, noncommittal); none of them comes from the evaluation sets.
+RELEVANCY_EXAMPLES = (
+    ("Con gà trống gáy vào buổi sáng sớm [1].", "Con gà trống gáy vào lúc nào?", 0),
+    ("Bạn cần tưới nước cho cây [1]. Đừng quên để cây ở chỗ có nắng nhé.", "Em cần làm gì để chăm sóc cây?", 0),
+    ("Bạn Mai thấy vui vì được bà tặng quà [2].", "Vì sao bạn Mai thấy vui?", 0),
+    ("Mình chưa tìm thấy điều này trong tài liệu, bạn hỏi thầy cô nhé.", "Ai là người vẽ bức tranh?", 1),
+    ("Chuyện này còn tuỳ, mình cũng không chắc lắm.", "Con vật nào sống lâu nhất?", 1),
+)
 CHECKS = ("behavior_ok", "no_answer_leak", "vietnamese_only", "within_length", "engages", "cites_source")
 
 
