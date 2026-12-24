@@ -272,7 +272,9 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
                 "retrieval_ms": retrieval_ms}
     system_prompt, user_prompt = chat._build_prompts(rag_intent, hits, question, grade=grade)
     t1 = time.perf_counter()
-    answer = llm_engine.generate_rag_response(prompt=user_prompt, system_prompt=system_prompt)
+    answer = llm_engine.generate_rag_response(
+        prompt=user_prompt, system_prompt=system_prompt, **chat._generation_options(grade),
+    )
     answer = chat._child_safe_answer(answer, question, user_prompt, system_prompt, owner_id)
     if settings.kid_auto_cite:
         answer = add_missing_citations(answer, hits)
