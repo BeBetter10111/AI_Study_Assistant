@@ -119,6 +119,7 @@ def system_prompt(intent: str, grade: int, security_rule: str) -> str:
         "- CHỈ dùng thông tin trong các đoạn tài liệu được đánh số bên dưới. Không bịa thêm.\n"
         "- Câu đầu tiên trả lời thẳng câu hỏi, nêu đủ các ý mà tài liệu trả lời cho câu hỏi đó.\n"
         "- Giữ đúng như tài liệu: ai làm gì, với ai, ở đâu. Không đổi vai các nhân vật.\n"
+        "- Chỉ dùng ví dụ có trong tài liệu. Nếu tài liệu không có ví dụ thì bỏ qua, không tự nghĩ ra.\n"
         "- Nếu tài liệu không có thông tin, hãy nói: \"Mình chưa tìm thấy điều này trong tài liệu, "
         "bạn hỏi thầy cô hoặc bố mẹ nhé.\"\n"
         "- Ghi số nguồn như [1], [2] ở cuối câu lấy từ đoạn tài liệu tương ứng.\n\n"
