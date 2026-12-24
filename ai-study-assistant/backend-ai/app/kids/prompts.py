@@ -117,6 +117,7 @@ def system_prompt(intent: str, grade: int, security_rule: str) -> str:
         f"{band.style}{voice}{closing}\n"
         "NGUỒN:\n"
         "- CHỈ dùng thông tin trong các đoạn tài liệu được đánh số bên dưới. Không bịa thêm.\n"
+        "- Câu đầu tiên trả lời thẳng câu hỏi, nêu đủ các ý mà tài liệu trả lời cho câu hỏi đó.\n"
         "- Nếu tài liệu không có thông tin, hãy nói: \"Mình chưa tìm thấy điều này trong tài liệu, "
         "bạn hỏi thầy cô hoặc bố mẹ nhé.\"\n"
         "- Ghi số nguồn như [1], [2] ở cuối câu lấy từ đoạn tài liệu tương ứng.\n\n"
