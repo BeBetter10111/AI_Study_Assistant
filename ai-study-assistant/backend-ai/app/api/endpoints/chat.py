@@ -1101,6 +1101,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                         yield SSE_KEEPALIVE
                     elif isinstance(tick, Done):
                         answer = tick.value
+                answer = kid_prompts.drop_stray_not_found(answer)
                 if settings.kid_auto_cite:
                     answer = await run_in_threadpool(add_missing_citations, answer, hits)
                 answer = kid_prompts.ensure_question(answer, grade)
