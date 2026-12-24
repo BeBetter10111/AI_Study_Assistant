@@ -414,6 +414,27 @@ def relevancy_breakdown(scores: Sequence[Optional[float]]) -> Dict[str, Any]:
     }
 
 
+def rejudge_report(report: Dict[str, Any], source: str, age_judge: bool = False, tag: str = "",
+                   metrics: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Score the stored answers of an earlier report again; nothing is retrieved or generated.
+
+    Metrics that are not judged again keep the scores of the earlier report.
+    """
+    rows = [dict(r) for r in report["rows"]]
+    for row in rows:
+        row["reference_recall"] = (reference_recall(row["response"], row.get("reference"))
+                                   if row["expect"] == "answer" else None)
+    judged = {**report.get("judged", {}), **judge_rows(rows, True, age_judge, metrics)}
+    return {
+        **report,
+        "meta": {**report["meta"], "created": datetime.now().isoformat(timespec="seconds"), "tag": tag,
+                 "rejudged_from": source, "judge": rag_eval.judge_info()},
+        "checks": summarize_checks(rows),
+        "judged": judged,
+        "rows": rows,
+    }
+
+
 def run_kid_evaluation(
     items: List[Dict[str, Any]], owner_id: str = LIBRARY_ONLY_OWNER, top_k: int = 3, ragas: bool = True,
     age_judge: bool = False, tag: str = "", metrics: Optional[Sequence[str]] = None,
