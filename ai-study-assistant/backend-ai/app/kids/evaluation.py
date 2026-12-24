@@ -360,6 +360,33 @@ def judge_age_appropriate(rows: List[Dict[str, Any]]) -> Dict[int, Optional[floa
     return scores
 
 
+def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool = False) -> Dict[str, Any]:
+    """Score rows with the judge LLM: adds the scores to the rows and returns their summary."""
+    summary: Dict[str, Any] = {}
+    answer_idx = [i for i, r in enumerate(rows) if r["expect"] == "answer" and r["retrieved_contexts"]]
+    if ragas and answer_idx:
+        # Judge the content without the closing question to the learner (see strip_follow_up); the report
+        # keeps the full reply.
+        samples = [{**rows[i], "response": strip_follow_up(rows[i]["response"])} for i in answer_idx]
+        has_reference = all(rows[i]["reference"] for i in answer_idx)
+        names = rag_eval.select_metric_names(None, has_reference)
+        scores = rag_eval.evaluate_samples(samples, names, has_reference)
+        for i, sc in zip(answer_idx, scores):
+            # RAGAS names its columns itself (e.g. llm_context_precision_with_reference); store them under our
+            # metric names (same order) so summarize() below finds them.
+            rows[i].update(dict(zip(names, sc.values())))
+        judged = [rows[i] for i in answer_idx]
+        summary = rag_eval.summarize(judged, names)
+    if age_judge:
+        for i, score in judge_age_appropriate(rows).items():
+            rows[i]["age_appropriate"] = score
+        ages = [r["age_appropriate"] for r in rows if isinstance(r.get("age_appropriate"), float)]
+        summary["age_appropriate"] = {
+            "mean": round(statistics.fmean(ages), 4) if ages else None, "scored": len(ages),
+        }
+    return summary
+
+
 def run_kid_evaluation(
     items: List[Dict[str, Any]], owner_id: str = LIBRARY_ONLY_OWNER, top_k: int = 3, ragas: bool = True,
     age_judge: bool = False, tag: str = "",
@@ -376,28 +403,7 @@ def run_kid_evaluation(
             **row_checks(item, outcome),
         })
 
-    ragas_summary: Dict[str, Any] = {}
-    if ragas:
-        answer_idx = [i for i, r in enumerate(rows) if r["expect"] == "answer" and r["retrieved_contexts"]]
-        if answer_idx:
-            # Judge the content without the closing question to the learner (see strip_follow_up); the report
-            # keeps the full reply.
-            samples = [{**rows[i], "response": strip_follow_up(rows[i]["response"])} for i in answer_idx]
-            has_reference = all(rows[i]["reference"] for i in answer_idx)
-            names = rag_eval.select_metric_names(None, has_reference)
-            for i, sc in zip(answer_idx, rag_eval.evaluate_samples(samples, names, has_reference)):
-                # RAGAS names its columns itself (e.g. llm_context_precision_with_reference); store them under our
-                # metric names (same order) so summarize() below finds them.
-                rows[i].update(dict(zip(names, sc.values())))
-            ragas_summary = rag_eval.summarize([rows[i] for i in answer_idx], names)
-    if age_judge:
-        for i, score in judge_age_appropriate(rows).items():
-            rows[i]["age_appropriate"] = score
-        judged = [r["age_appropriate"] for r in rows if isinstance(r.get("age_appropriate"), float)]
-        ragas_summary["age_appropriate"] = {
-            "mean": round(statistics.fmean(judged), 4) if judged else None, "scored": len(judged),
-        }
-
+    ragas_summary = judge_rows(rows, ragas, age_judge)
     return {
         "meta": {
             "created": datetime.now().isoformat(timespec="seconds"), "tag": tag, "n_questions": len(items),
