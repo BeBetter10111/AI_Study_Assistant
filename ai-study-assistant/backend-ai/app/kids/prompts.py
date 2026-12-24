@@ -43,8 +43,8 @@ _BANDS = {
         style=(
             "- Dùng từ ngữ đơn giản, phù hợp học sinh tiểu học 8–10 tuổi.\n"
             "- Nếu cần nhiều bước, chia thành tối đa 3 bước ngắn (1., 2., 3.).\n"
-            "- Có một ví dụ gần gũi với cuộc sống hằng ngày.\n"
         ),
+        example="- Có một ví dụ gần gũi với cuộc sống hằng ngày.\n",
     ),
     "lower_secondary": GradeBand(
         name="lower_secondary", max_words_per_sentence=25, max_sentences=8,
