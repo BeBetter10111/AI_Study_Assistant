@@ -213,6 +213,8 @@ def row_checks(item: Dict[str, Any], outcome: Dict[str, Any]) -> Dict[str, Any]:
     else:  # fixed replies (safety, abstention) are written by hand: not measured
         checks.update({"n_sentences": None, "avg_words": None, "max_words": None,
                        "readability": None, "within_length": None, "engages": None})
+    checks["reference_recall"] = (reference_recall(answer, item.get("reference"))
+                                  if item["expect"] == "answer" else None)
     checks["cites_source"] = (
         bool(_CITATION_RE.search(answer)) if item["expect"] == "answer" and outcome.get("retrieved_contexts")
         else None
