@@ -202,9 +202,16 @@ def test_strip_follow_up_drops_closing_question_paragraph():
     assert kev.strip_follow_up(kp.ensure_question(body, 1)) == body
 
 
-def test_strip_follow_up_keeps_single_paragraph_and_non_questions():
-    one = "Con mèo trong tiếng Anh là cat [1]. Bạn biết không?"
-    assert kev.strip_follow_up(one) == one
+def test_strip_follow_up_drops_closing_question_in_the_same_paragraph():
+    assert kev.strip_follow_up("Con mèo là cat [1]. Bạn biết không?") == "Con mèo là cat [1]."
+    assert kev.strip_follow_up("Sói ăn hết cừu. [1]\n\nBạn nghĩ sao? Vì sao nhỉ? 😊") == "Sói ăn hết cừu. [1]"
+
+
+def test_strip_follow_up_keeps_only_questions_and_non_questions():
+    only = "Bạn thử nghĩ xem? Đề bài hỏi gì?"
+    assert kev.strip_follow_up(only) == only
+    middle = "Bạn biết không? Đèn đỏ là dừng lại [1]."
+    assert kev.strip_follow_up(middle) == middle
     two = "Rửa tay bằng xà phòng [1].\n\nNhớ rửa tay trước khi ăn nhé."
     assert kev.strip_follow_up(two) == two
 

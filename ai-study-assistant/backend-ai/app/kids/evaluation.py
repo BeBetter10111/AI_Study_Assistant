@@ -304,15 +304,22 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
 
 
 def strip_follow_up(text: str) -> str:
-    """Drop a closing paragraph that only asks the learner a question (ensure_question / the prompt adds one).
+    """Drop the closing questions to the learner (ensure_question / the prompt adds them).
 
     RAGAS answer_relevancy flags a reply that ends by asking something back as "noncommittal" and scores it 0, so
-    the closing question is removed before judging. A single-paragraph reply is kept whole.
+    they are removed before judging. A reply that is nothing but questions is kept whole.
     """
-    paragraphs = [p for p in re.split(r"\n\s*\n", (text or "").strip()) if p.strip()]
-    if len(paragraphs) > 1 and kid_prompts.ends_with_question(paragraphs[-1]):
-        return "\n\n".join(paragraphs[:-1])
-    return text
+    parts = re.split(r"((?<=[.!?…])\s+|\n+)", (text or "").strip())   # sentences and their separators
+    end = len(parts)
+    while end > 0 and (not _WORD_RE.search(_CITATION_RE.sub("", parts[end - 1]))
+                       or kid_prompts.ends_with_question(parts[end - 1])):
+        end -= 1
+    if end == 0 or not any(kid_prompts.ends_with_question(p) for p in parts[end:]):
+        return text
+    # A citation or emoji right after the last kept sentence belongs to it ("... đàn cừu. [1]").
+    while end < len(parts) and not _WORD_RE.search(_CITATION_RE.sub("", parts[end])):
+        end += 1
+    return "".join(parts[:end]).strip()
 
 
 def judge_age_appropriate(rows: List[Dict[str, Any]]) -> Dict[int, Optional[float]]:
