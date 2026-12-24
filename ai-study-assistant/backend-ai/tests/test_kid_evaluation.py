@@ -211,7 +211,7 @@ def test_strip_follow_up_keeps_single_paragraph_and_non_questions():
 
 def test_ragas_scores_are_summarised_under_metric_names(fake_backends, monkeypatch):
     # RAGAS names the context-precision column itself; the report must still summarise it as "context_precision".
-    def fake_evaluate(samples, names, has_reference):
+    def fake_evaluate(samples, names, has_reference, **_):
         return [{"faithfulness": 1.0, "answer_relevancy": 0.5, "llm_context_precision_with_reference": 0.8,
                  "context_recall": 1.0} for _ in samples]
 
