@@ -473,7 +473,8 @@ def run_kid_evaluation(
 # ----------------------------------------------------------------- CLI
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Evaluate child mode (cấp 1): behaviour, safety, readability, RAGAS.")
-    ap.add_argument("dataset", help="Path to .jsonl / .json evaluation set")
+    ap.add_argument("dataset", nargs="?", help="Path to .jsonl / .json evaluation set")
+    ap.add_argument("--rejudge", metavar="REPORT", help="Score the answers of an earlier .json report again instead")
     ap.add_argument("--grade", type=int, help="Default grade for rows without one")
     ap.add_argument("--series", help="Default textbook series (ket_noi | chan_troi | canh_dieu)")
     ap.add_argument("--owner-id", default=LIBRARY_ONLY_OWNER,
@@ -486,11 +487,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--tag", default="", help="Label for the report file name")
     ap.add_argument("--out-dir", default=settings.ragas_output_dir)
     args = ap.parse_args(argv)
+    if bool(args.dataset) == bool(args.rejudge):
+        ap.error("give either a dataset or --rejudge REPORT")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    items = load_kid_dataset(args.dataset, args.grade, args.series)[: args.limit]
-    report = run_kid_evaluation(items, args.owner_id, args.top_k, not args.no_ragas, args.age_judge, args.tag,
-                                args.metrics)
+    if args.rejudge:
+        source = Path(args.rejudge)
+        stored = json.loads(source.read_text(encoding="utf-8"))
+        stored["rows"] = stored["rows"][: args.limit]
+        report = rejudge_report(stored, source.name, args.age_judge, args.tag, args.metrics)
+    else:
+        items = load_kid_dataset(args.dataset, args.grade, args.series)[: args.limit]
+        report = run_kid_evaluation(items, args.owner_id, args.top_k, not args.no_ragas, args.age_judge, args.tag,
+                                    args.metrics)
     path = rag_eval.write_report(report, args.out_dir, f"cap1-{args.tag}" if args.tag else "cap1")
 
     print(f"\nChild-mode report ({report['meta']['n_questions']} questions) -> {path}")
