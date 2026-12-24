@@ -5,6 +5,7 @@ Usage (from backend-ai/, backend + Qdrant + Ollama running, textbooks loaded in 
     python -m app.kids.evaluation eval/eval_set_cap1.example.jsonl --tag baseline
     python -m app.kids.evaluation eval/eval_set_cap1.jsonl --grade 2 --series ket_noi --no-ragas
     python -m app.kids.evaluation eval/eval_set_cap1.jsonl --age-judge --tag with-judge
+    python -m app.kids.evaluation --rejudge eval_results/<report>.json --tag rejudged   # same answers, new scores
 
 Every row runs the REAL child-mode pipeline (input screening -> homework coach or grade-aware RAG over the
 learner's library scope -> output checks), then is scored on:
