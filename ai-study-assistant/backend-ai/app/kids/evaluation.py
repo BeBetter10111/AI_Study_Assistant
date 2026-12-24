@@ -436,6 +436,7 @@ def run_kid_evaluation(
             "created": datetime.now().isoformat(timespec="seconds"), "tag": tag, "n_questions": len(items),
             "mode": "child", "owner_id": owner_id, "top_k": top_k,
             "answer_model": settings.ollama_model_name if settings.llm_backend == "ollama" else settings.llm_model_name,
+            "judge": rag_eval.judge_info() if ragas or age_judge else None,
             "homework_coach": settings.kid_homework_enabled, "homework_hints": settings.kid_homework_hints,
         },
         "checks": summarize_checks(rows),
