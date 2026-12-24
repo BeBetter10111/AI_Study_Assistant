@@ -437,7 +437,7 @@ async def test_grade6_cache_does_not_follow_learner_to_another_series(app_client
     monkeypatch.setattr(settings, "semantic_cache_enabled", True)
     monkeypatch.setattr(chat_module, "semantic_cache", cache)
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response",
-                        lambda *args: iter([{"token": MATH_ANSWER}, {"done": True}]))
+                        lambda *args, **kwargs: iter([{"token": MATH_ANSWER}, {"done": True}]))
 
     async def ask():
         return _chat_result(await app_client.post("/api/chat/query/stream", headers=learner, json={
