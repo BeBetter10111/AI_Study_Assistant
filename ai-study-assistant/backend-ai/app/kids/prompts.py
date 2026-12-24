@@ -34,9 +34,9 @@ _BANDS = {
         name="early_primary", max_words_per_sentence=12, max_sentences=4,
         style=(
             "- Chỉ giải thích MỘT ý chính. Dùng từ ngữ thật đơn giản, quen thuộc với trẻ 6–7 tuổi.\n"
-            "- Lấy ví dụ từ đồ vật, con vật, đồ ăn quen thuộc (quả táo, cái kẹo, con mèo...).\n"
             "- Tránh từ Hán-Việt khó; nếu buộc phải dùng thuật ngữ trong sách thì giải thích ngay bằng lời dễ hiểu.\n"
         ),
+        example="- Lấy ví dụ từ đồ vật, con vật, đồ ăn quen thuộc (quả táo, cái kẹo, con mèo...).\n",
     ),
     "late_primary": GradeBand(
         name="late_primary", max_words_per_sentence=18, max_sentences=6,
