@@ -372,7 +372,8 @@ def judge_age_appropriate(rows: List[Dict[str, Any]]) -> Dict[int, Optional[floa
     return scores
 
 
-def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool = False) -> Dict[str, Any]:
+def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool = False,
+               metrics: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Score rows with the judge LLM: adds the scores to the rows and returns their summary."""
     summary: Dict[str, Any] = {}
     answer_idx = [i for i, r in enumerate(rows) if r["expect"] == "answer" and r["retrieved_contexts"]]
@@ -381,7 +382,7 @@ def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool =
         # keeps the full reply.
         samples = [{**rows[i], "response": strip_follow_up(rows[i]["response"])} for i in answer_idx]
         has_reference = all(rows[i]["reference"] for i in answer_idx)
-        names = rag_eval.select_metric_names(None, has_reference)
+        names = rag_eval.select_metric_names(metrics, has_reference)
         scores = rag_eval.evaluate_samples(samples, names, has_reference, relevancy_examples=RELEVANCY_EXAMPLES)
         for i, sc in zip(answer_idx, scores):
             # RAGAS names its columns itself (e.g. llm_context_precision_with_reference); store them under our
@@ -415,7 +416,7 @@ def relevancy_breakdown(scores: Sequence[Optional[float]]) -> Dict[str, Any]:
 
 def run_kid_evaluation(
     items: List[Dict[str, Any]], owner_id: str = LIBRARY_ONLY_OWNER, top_k: int = 3, ragas: bool = True,
-    age_judge: bool = False, tag: str = "",
+    age_judge: bool = False, tag: str = "", metrics: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
     for n, item in enumerate(items, start=1):
@@ -429,7 +430,7 @@ def run_kid_evaluation(
             **row_checks(item, outcome),
         })
 
-    ragas_summary = judge_rows(rows, ragas, age_judge)
+    ragas_summary = judge_rows(rows, ragas, age_judge, metrics)
     return {
         "meta": {
             "created": datetime.now().isoformat(timespec="seconds"), "tag": tag, "n_questions": len(items),
