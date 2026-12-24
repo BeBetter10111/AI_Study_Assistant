@@ -705,6 +705,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
             llm_engine.generate_rag_response,
             prompt=user_prompt,
             system_prompt=system_prompt,
+            **_generation_options(grade),
         )
         if grade is not None:  # may regenerate once, so it stays inside the LLM slot
             answer = await run_in_threadpool(
