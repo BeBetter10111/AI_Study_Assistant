@@ -30,7 +30,7 @@
 {"grade": 1, "expect": "answer", "question": "Vì sao hải âu được gọi là loài chim báo bão?", "ground_truth": "Khi trời sắp có bão, hải âu bay thành đàn tìm nơi trú ẩn. Vì vậy, hải âu được gọi là loài chim báo bão."}
 {"grade": 1, "expect": "answer", "question": "Trong truyện Câu hỏi của sói, vì sao sói lúc nào cũng thấy buồn bực?", "ground_truth": "Sói hay buồn bực vì sói không có bạn bè."}
 {"grade": 1, "expect": "answer", "question": "Trong truyện Câu hỏi của sói, chuyện gì xảy ra khi sóc đang chuyền trên cành cây?", "ground_truth": "Sóc trượt chân, rơi trúng đầu lão sói đang ngồi ngủ. Sói chồm dậy, túm lấy sóc."}
-{"grade": 1, "expect": "answer", "question": "Ngày đầu đi học, Nam cảm thấy thế nào?", "ground_truth": "Ngày đầu đi học, Nam hồi hộp lắm."}
+{"grade": 1, "expect": "answer", "question": "Trong bài Nụ hôn trên bàn tay, ngày đầu đi học, Nam cảm thấy thế nào?", "ground_truth": "Ngày đầu đi học, Nam hồi hộp lắm."}
 {"grade": 1, "expect": "answer", "question": "Trong bài Nụ hôn trên bàn tay, mẹ dặn Nam điều gì?", "ground_truth": "Mẹ dặn: Mỗi khi lo lắng, con hãy áp bàn tay này lên má. Mẹ lúc nào cũng ở bên con."}
 {"grade": 1, "expect": "answer", "question": "Nam làm gì để mẹ cũng có nụ hôn trên bàn tay?", "ground_truth": "Nam đặt một nụ hôn vào bàn tay mẹ rồi thủ thỉ: Bây giờ thì mẹ cũng có nụ hôn trên bàn tay rồi. Con yêu mẹ!"}
 {"grade": 1, "expect": "answer", "question": "Trong truyện Tiếng vọng của núi, gấu mẹ bảo gấu con làm gì?", "ground_truth": "Gấu mẹ bảo gấu con quay lại và nói với núi: Tôi yêu bạn."}
