@@ -1071,7 +1071,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             first_token_ms: Optional[float] = None
             backend_stats: Dict[str, Any] = {}
             async with aclosing(aiter_blocking(
-                llm_engine.stream_rag_response(user_prompt, system_prompt), heartbeat_s
+                llm_engine.stream_rag_response(user_prompt, system_prompt, **_generation_options(grade)),
+                heartbeat_s,
             )) as stream:
                 async for ev in stream:
                     if ev is HEARTBEAT:
