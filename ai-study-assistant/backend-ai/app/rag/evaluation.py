@@ -190,17 +190,37 @@ def build_embeddings():
     return LangchainEmbeddingsWrapper(_AppEmbeddings())
 
 
+def _relevancy_metric(examples: Sequence[tuple]) -> Any:
+    """answer_relevancy, with extra (response, question, noncommittal) examples for the judge."""
+    from ragas import metrics as m
+
+    if not examples:
+        return m.ResponseRelevancy()
+    from ragas.metrics._answer_relevance import (
+        ResponseRelevanceInput,
+        ResponseRelevanceOutput,
+        ResponseRelevancePrompt,
+    )
+
+    prompt = ResponseRelevancePrompt()
+    prompt.examples = [*prompt.examples, *(
+        (ResponseRelevanceInput(response=response), ResponseRelevanceOutput(question=question, noncommittal=flag))
+        for response, question, flag in examples
+    )]
+    return m.ResponseRelevancy(question_generation=prompt)
+
+
 def judge_info() -> Dict[str, str]:
     return {"provider": settings.ragas_judge_provider,
             "model": settings.ragas_judge_model or settings.ollama_model_name}
 
 
-def build_metrics(names: Sequence[str], has_reference: bool) -> List[Any]:
+def build_metrics(names: Sequence[str], has_reference: bool, relevancy_examples: Sequence[tuple] = ()) -> List[Any]:
     from ragas import metrics as m
 
     factories = {
         "faithfulness": m.Faithfulness,
-        "answer_relevancy": m.ResponseRelevancy,
+        "answer_relevancy": lambda: _relevancy_metric(relevancy_examples),
         "context_precision": (m.LLMContextPrecisionWithReference if has_reference
                               else m.LLMContextPrecisionWithoutReference),
         "context_recall": m.LLMContextRecall,
