@@ -371,6 +371,11 @@ def _build_prompts(
 
 
 # Child mode helpers (users.grade_level is set; see app/kids)
+def _generation_options(grade: Optional[int]) -> Dict[str, Any]:
+    """Grounded answers for children follow the passages as closely as possible: no sampling."""
+    return {"temperature": 0.0} if grade is not None else {}
+
+
 def _log_safety_event(category: str, owner_id: str, where: str) -> None:
     """Category only — the child's words are never logged. Hook for parent/teacher alerts (next step)."""
     logger.warning("Child-safety event: %s (%s) user=%s", category, where, owner_id)
