@@ -397,7 +397,7 @@ async def test_grade6_chat_scope_source_and_safety(app_client, grade6_library, m
         prompts.append((prompt, system_prompt))
         return answer
 
-    def generate_stream(prompt, system_prompt):
+    def generate_stream(prompt, system_prompt, **kwargs):
         yield {"token": generate(prompt, system_prompt)}
         yield {"done": True}
 
