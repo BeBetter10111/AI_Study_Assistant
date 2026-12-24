@@ -276,6 +276,7 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
         prompt=user_prompt, system_prompt=system_prompt, **chat._generation_options(grade),
     )
     answer = chat._child_safe_answer(answer, question, user_prompt, system_prompt, owner_id)
+    answer = kid_prompts.drop_stray_not_found(answer)
     if settings.kid_auto_cite:
         answer = add_missing_citations(answer, hits)
     answer = kid_prompts.ensure_question(answer, grade)
