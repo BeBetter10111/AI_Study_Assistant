@@ -379,7 +379,7 @@ def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool =
         samples = [{**rows[i], "response": strip_follow_up(rows[i]["response"])} for i in answer_idx]
         has_reference = all(rows[i]["reference"] for i in answer_idx)
         names = rag_eval.select_metric_names(None, has_reference)
-        scores = rag_eval.evaluate_samples(samples, names, has_reference)
+        scores = rag_eval.evaluate_samples(samples, names, has_reference, relevancy_examples=RELEVANCY_EXAMPLES)
         for i, sc in zip(answer_idx, scores):
             # RAGAS names its columns itself (e.g. llm_context_precision_with_reference); store them under our
             # metric names (same order) so summarize() below finds them.
