@@ -23,7 +23,10 @@ Deterministic checks (no judge model; fast and stable between runs — the main 
 
 Judge-based (optional, need a judge LLM — see app/rag/evaluation.py for its settings):
     RAGAS faithfulness / answer_relevancy / context_precision / context_recall on "answer" rows (scored
-                      without the closing question to the learner, which answer_relevancy reads as evasive)
+                      without the closing question to the learner, which answer_relevancy reads as evasive).
+                      answer_relevancy is 0 whenever the judge calls a reply evasive, so the report also gives the
+                      share of such replies (noncommittal_rate) and the mean of the others
+                      (answer_relevancy_committal)
     age_appropriate   (--age-judge) binary RAGAS AspectCritic: suitable for a learner of that grade?
 
 Dataset: JSON-lines (or a JSON list). One object per question:
@@ -386,6 +389,8 @@ def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool =
             rows[i].update(dict(zip(names, sc.values())))
         judged = [rows[i] for i in answer_idx]
         summary = rag_eval.summarize(judged, names)
+        if "answer_relevancy" in names:
+            summary.update(relevancy_breakdown([r.get("answer_relevancy") for r in judged]))
     if age_judge:
         for i, score in judge_age_appropriate(rows).items():
             rows[i]["age_appropriate"] = score
