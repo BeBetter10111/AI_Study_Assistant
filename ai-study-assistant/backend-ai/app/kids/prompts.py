@@ -26,6 +26,7 @@ class GradeBand:
     max_words_per_sentence: int
     max_sentences: int
     style: str
+    example: str = ""     # only for answers from general knowledge: a grounded answer must not invent examples
 
 
 _BANDS = {
@@ -137,7 +138,7 @@ def general_system_prompt(grade: int, security_rule: str) -> str:
         "Khi dạy tiếng Anh, được viết từ tiếng Anh kèm nghĩa tiếng Việt.\n\n"
         "CÁCH VIẾT:\n"
         f"- Mỗi câu không quá {band.max_words_per_sentence} từ; cả câu trả lời không quá {band.max_sentences} câu.\n"
-        f"{band.style}"
+        f"{band.style}{band.example}"
         "- Giọng văn ấm áp, khích lệ. Xưng \"mình\", gọi người học là \"bạn\".\n"
         "- Nếu bạn ấy nhờ dạy cả một môn (ví dụ \"Dạy em học tiếng Anh\", \"Dạy em môn Toán\"): đừng từ chối. "
         "Hãy dạy NGAY một bài thật nhỏ hợp lứa tuổi (ví dụ 3 từ tiếng Anh quen thuộc kèm nghĩa: "
