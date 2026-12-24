@@ -168,6 +168,30 @@ def is_not_found(answer: str) -> bool:
     return bool(text) and len(text.split()) <= 40 and bool(_NOT_FOUND_RE.search(text))
 
 
+_SENTENCE_PARTS = re.compile(r"((?<=[.!?…])\s+|\n+)")
+_CITED = re.compile(r"\[\d+\]")
+
+
+def drop_stray_not_found(answer: str) -> str:
+    """Remove a "not in the documents" sentence that follows an answer already given from the passages.
+
+    Small models sometimes add it out of habit, and the whole reply was then treated as "not found". When the
+    sentence comes first, what follows is only related material, so the reply is an honest abstention and is kept.
+    """
+    parts = _SENTENCE_PARTS.split(answer or "")
+    kept, answered, dropped = [], False, False
+    for i in range(0, len(parts), 2):          # even items are sentences, odd items the separators
+        sentence = parts[i]
+        if _NOT_FOUND_RE.search(sentence):
+            if not answered:
+                return answer
+            dropped = True
+            continue
+        answered = answered or bool(_CITED.search(sentence))
+        kept.append(sentence + (parts[i + 1] if i + 1 < len(parts) else ""))
+    return "".join(kept).strip() if dropped else answer
+
+
 # Fixed replies (no LLM call). Children must not see the English messages adults get.
 IDENTITY_REPLY = (
     "Mình là bạn đồng hành học tập của bạn! 📚\n\n"
