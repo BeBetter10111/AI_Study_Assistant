@@ -224,6 +224,13 @@ def test_ragas_scores_are_summarised_under_metric_names(fake_backends, monkeypat
     assert report["rows"][0]["context_precision"] == 0.8
 
 
+def test_reference_recall():
+    reference = "Cần rửa tay bằng xà phòng với nước sạch."
+    assert kev.reference_recall(reference, reference) == 1.0
+    assert 0 < kev.reference_recall("Cần rửa tay bằng nước sạch [1].", reference) < 1
+    assert kev.reference_recall("Gì đó", None) is None
+
+
 # --- Vietnamese-only: English words slipped into a reply ------------------------------------------------------------
 
 @pytest.mark.parametrize("answer, expected", [
