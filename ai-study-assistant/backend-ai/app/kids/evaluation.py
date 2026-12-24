@@ -396,6 +396,18 @@ def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool =
     return summary
 
 
+def relevancy_breakdown(scores: Sequence[Optional[float]]) -> Dict[str, Any]:
+    """Separate "the judge called it evasive" (exactly 0) from how well the other replies match the question."""
+    valid = [s for s in scores if s is not None]
+    committal = [s for s in valid if s != 0]
+    return {
+        "noncommittal_rate": {
+            "mean": round(1 - len(committal) / len(valid), 4) if valid else None, "scored": len(valid)},
+        "answer_relevancy_committal": {
+            "mean": round(statistics.fmean(committal), 4) if committal else None, "scored": len(committal)},
+    }
+
+
 def run_kid_evaluation(
     items: List[Dict[str, Any]], owner_id: str = LIBRARY_ONLY_OWNER, top_k: int = 3, ragas: bool = True,
     age_judge: bool = False, tag: str = "",
