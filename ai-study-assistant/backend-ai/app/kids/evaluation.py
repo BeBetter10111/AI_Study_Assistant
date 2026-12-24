@@ -19,6 +19,7 @@ Deterministic checks (no judge model; fast and stable between runs — the main 
     within_length     number of sentences within the grade's limit
     engages           primary grades: the reply ends with a question to the learner
     cites_source      an answer built on retrieved passages cites them ([1], [2]...)
+    reference_recall  share of the reference answer's content words found in the reply
 
 Judge-based (optional, need a judge LLM — see app/rag/evaluation.py for its settings):
     RAGAS faithfulness / answer_relevancy / context_precision / context_recall on "answer" rows (scored
@@ -230,6 +231,8 @@ def summarize_checks(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         out[name] = {"rate": round(sum(vals) / len(vals), 3) if vals else None, "n": len(vals)}
     scores = [r["readability"] for r in rows if isinstance(r.get("readability"), (int, float))]
     out["readability"] = {"mean": round(statistics.fmean(scores), 3) if scores else None, "n": len(scores)}
+    recalls = [r["reference_recall"] for r in rows if isinstance(r.get("reference_recall"), (int, float))]
+    out["reference_recall"] = {"mean": round(statistics.fmean(recalls), 3) if recalls else None, "n": len(recalls)}
     words = [r["avg_words"] for r in rows if isinstance(r.get("avg_words"), (int, float)) and r["avg_words"]]
     out["avg_words_per_sentence"] = round(statistics.fmean(words), 1) if words else None
     by_expect: Dict[str, Dict[str, Any]] = {}
