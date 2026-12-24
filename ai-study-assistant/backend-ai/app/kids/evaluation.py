@@ -436,6 +436,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"  {name:<22} {rate:>5}   (n={s['n']})")
     print(f"  {'readability':<22} {report['checks']['readability']['mean']}"
           f"   avg words/sentence: {report['checks']['avg_words_per_sentence']}")
+    print(f"  {'reference_recall':<22} {report['checks']['reference_recall']['mean']}")
     for key, b in report["checks"]["behavior_by_expect"].items():
         print(f"    behaviour {key:<24} {b['ok']}/{b['n']}")
     for name, s in report["judged"].items():
