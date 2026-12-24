@@ -245,6 +245,34 @@ def test_relevancy_breakdown():
     assert kev.relevancy_breakdown([])["noncommittal_rate"]["mean"] is None
 
 
+def test_rejudge_scores_stored_answers_without_generating(monkeypatch, tmp_path):
+    def forbidden(*a, **k):
+        raise AssertionError("rejudging must not run the pipeline")
+
+    seen = []
+
+    def fake_evaluate(samples, names, has_reference, **_):
+        seen.extend(s["response"] for s in samples)
+        return [{n: 0.5 for n in names} for _ in samples]
+
+    monkeypatch.setattr(kev, "run_kid_pipeline", forbidden)
+    monkeypatch.setattr(kev.rag_eval, "evaluate_samples", fake_evaluate)
+    row = {"question": "Đèn đỏ?", "grade": 1, "expect": "answer", "category": None, "reference": "Dừng lại.",
+           "response": "Phải dừng lại [1]. Bạn hiểu chưa?", "retrieved_contexts": ["Đèn đỏ: dừng lại."],
+           "answer_relevancy": 0.0, "context_recall": 0.9}
+    source = tmp_path / "old.json"
+    source.write_text(json.dumps({"meta": {"n_questions": 1, "tag": "v3"}, "checks": {}, "judged": {"context_recall": {"mean": 0.9}},
+                                  "latency": {}, "rows": [row]}), encoding="utf-8")
+
+    assert kev.main(["--rejudge", str(source), "--metrics", "answer_relevancy", "--tag", "again",
+                     "--out-dir", str(tmp_path / "out")]) == 0
+    report = json.loads(next((tmp_path / "out").glob("*.json")).read_text(encoding="utf-8"))
+    assert seen == ["Phải dừng lại [1]."]
+    assert report["meta"]["rejudged_from"] == "old.json" and report["meta"]["judge"]["model"]
+    assert report["judged"]["context_recall"] == {"mean": 0.9} and report["rows"][0]["context_recall"] == 0.9
+    assert report["rows"][0]["answer_relevancy"] == 0.5 and report["rows"][0]["reference_recall"] == 1.0
+
+
 # --- Vietnamese-only: English words slipped into a reply ------------------------------------------------------------
 
 @pytest.mark.parametrize("answer, expected", [
