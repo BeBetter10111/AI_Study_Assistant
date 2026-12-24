@@ -260,12 +260,12 @@ def run_pipeline(item: Dict[str, Any], top_k: int, alpha: Optional[float]) -> Di
 
 def evaluate_samples(
     samples: List[Dict[str, Any]], metric_names: Sequence[str], has_reference: bool,
-    llm: Any = None, embeddings: Any = None,
+    llm: Any = None, embeddings: Any = None, relevancy_examples: Sequence[tuple] = (),
 ) -> List[Dict[str, Any]]:
     """Score samples with RAGAS; returns one dict of metric scores per sample."""
     from ragas import EvaluationDataset, RunConfig, evaluate
 
-    metrics = build_metrics(metric_names, has_reference)
+    metrics = build_metrics(metric_names, has_reference, relevancy_examples)
     data = []
     for s in samples:
         row = {"user_input": s["question"], "response": s["response"],
