@@ -705,6 +705,7 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
             answer = await run_in_threadpool(
                 _child_safe_answer, answer, question, user_prompt, system_prompt, owner_id,
             )
+            answer = kid_prompts.drop_stray_not_found(answer)
         if grade is not None and not payload.document_id and kid_prompts.is_not_found(answer):
             # The passages found were unrelated ("Dạy em học tiếng Anh"): answer simply instead of sending the child away.
             answer = await run_in_threadpool(_kid_general_answer, question, grade, owner_id)
