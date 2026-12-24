@@ -238,6 +238,13 @@ def test_reference_recall():
     assert kev.reference_recall("Gì đó", None) is None
 
 
+def test_relevancy_breakdown():
+    out = kev.relevancy_breakdown([0.0, 0.8, 0.6, None])
+    assert out["noncommittal_rate"] == {"mean": 0.3333, "scored": 3}
+    assert out["answer_relevancy_committal"] == {"mean": 0.7, "scored": 2}
+    assert kev.relevancy_breakdown([])["noncommittal_rate"]["mean"] is None
+
+
 # --- Vietnamese-only: English words slipped into a reply ------------------------------------------------------------
 
 @pytest.mark.parametrize("answer, expected", [
