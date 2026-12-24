@@ -458,6 +458,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     help="Also search this user's own documents (default: textbook library only)")
     ap.add_argument("--top-k", type=int, default=3)
     ap.add_argument("--no-ragas", action="store_true", help="Deterministic checks only (no judge model)")
+    ap.add_argument("--metrics", nargs="+", choices=rag_eval.METRIC_NAMES, help="RAGAS metrics (default: all that apply)")
     ap.add_argument("--age-judge", action="store_true", help="Also judge age-appropriateness with the judge LLM")
     ap.add_argument("--limit", type=int, help="Only evaluate the first N questions")
     ap.add_argument("--tag", default="", help="Label for the report file name")
@@ -466,7 +467,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     items = load_kid_dataset(args.dataset, args.grade, args.series)[: args.limit]
-    report = run_kid_evaluation(items, args.owner_id, args.top_k, not args.no_ragas, args.age_judge, args.tag)
+    report = run_kid_evaluation(items, args.owner_id, args.top_k, not args.no_ragas, args.age_judge, args.tag,
+                                args.metrics)
     path = rag_eval.write_report(report, args.out_dir, f"cap1-{args.tag}" if args.tag else "cap1")
 
     print(f"\nChild-mode report ({report['meta']['n_questions']} questions) -> {path}")
