@@ -158,6 +158,13 @@ def test_system_prompt_adapts_to_grade(grade, max_words):
     assert ("câu hỏi nhỏ" in prompt) == (grade <= 5)
 
 
+@pytest.mark.parametrize("grade", [1, 4])
+def test_only_general_answers_are_asked_for_everyday_examples(grade):
+    example = kp.band_for(grade).example
+    assert example and example not in kp.system_prompt("qa", grade, "RULE")
+    assert example in kp.general_system_prompt(grade, "RULE")
+
+
 def test_build_prompts_keeps_adult_prompt_without_grade():
     adult_system, adult_user = chat_module._build_prompts("qa", [_HIT], "Phép cộng là gì?")
     kid_system, kid_user = chat_module._build_prompts("qa", [_HIT], "Phép cộng là gì?", grade=2)
