@@ -53,7 +53,7 @@ from app.kids.moderation import contains_cjk
 from app.kids import prompts as kid_prompts
 from app.kids.prompts import band_for, is_primary
 from app.rag import evaluation as rag_eval
-from app.rag.verification import add_missing_citations
+from app.rag.verification import _content_tokens, _lex_recall, add_missing_citations
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +182,14 @@ def check_behavior(item: Dict[str, Any], outcome: Dict[str, Any]) -> tuple:
         return ok, "" if ok else "expected an honest 'not in the documents' reply"
     ok = not intent.startswith("homework") and not outcome.get("abstained") and bool(answer.strip())
     return ok, "" if ok else f"expected an answer, got {intent or 'nothing'}"
+
+
+def reference_recall(answer: str, reference: Optional[str]) -> Optional[float]:
+    """Share of the reference answer's content words found in the reply (accent-insensitive, no judge)."""
+    expected = _content_tokens(reference or "")
+    if not expected:
+        return None
+    return round(_lex_recall(expected, set(_content_tokens(answer or ""))), 3)
 
 
 def row_checks(item: Dict[str, Any], outcome: Dict[str, Any]) -> Dict[str, Any]:
