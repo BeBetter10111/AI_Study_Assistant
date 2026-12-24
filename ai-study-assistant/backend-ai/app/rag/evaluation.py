@@ -190,6 +190,11 @@ def build_embeddings():
     return LangchainEmbeddingsWrapper(_AppEmbeddings())
 
 
+def judge_info() -> Dict[str, str]:
+    return {"provider": settings.ragas_judge_provider,
+            "model": settings.ragas_judge_model or settings.ollama_model_name}
+
+
 def build_metrics(names: Sequence[str], has_reference: bool) -> List[Any]:
     from ragas import metrics as m
 
@@ -303,8 +308,7 @@ def run_evaluation(
             "created": datetime.now().isoformat(timespec="seconds"), "tag": tag, "n_questions": len(items),
             "n_without_retrieval": len(items) - len(judged_idx),
             "llm_backend": settings.llm_backend, "answer_model": settings.ollama_model_name,
-            "judge": {"provider": settings.ragas_judge_provider,
-                      "model": settings.ragas_judge_model or settings.ollama_model_name},
+            "judge": judge_info(),
             "retrieval": {"top_k": top_k, "fetch_k": settings.rag_fetch_k,
                           "alpha": settings.rag_hybrid_alpha if alpha is None else alpha,
                           "rrf_k": settings.rag_rrf_k, "rerank_enabled": settings.rag_rerank_enabled,
