@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
 from app.api.security.rate_limiter import limiter
+from app.config import settings
 from app.kids import elo, english, grade_of, grammar, math1, phonics, reading, spelling
 from app.kids import family as kid_family
 from app.kids import tv_practice as tv
@@ -227,7 +228,8 @@ async def tv_start(request: Request, bank_name: BankName, payload: StartIn, db: 
     grade = grade_of(learner)
     history = await _history(db, learner.id, bank)
     pool = [it for t in bank.topics_for_grade(grade) if payload.topic in (None, t.code) for it in t.items]
-    predict = await elo.predictor(db, learner.id, bank.name, pool) if pool else None
+    draw_rng = rng if settings.kid_thompson_enabled else None
+    predict = await elo.predictor(db, learner.id, bank.name, pool, draw_rng) if pool else None
     try:
         items = bank.build_session(grade, payload.topic, history, rng, predict=predict)
     except KeyError as exc:
