@@ -158,6 +158,22 @@ def test_system_prompt_adapts_to_grade(grade, max_words):
     assert ("câu hỏi nhỏ" in prompt) == (grade <= 5)
 
 
+@pytest.mark.parametrize("grade", [1, 4])
+def test_only_general_answers_are_asked_for_everyday_examples(grade):
+    example = kp.band_for(grade).example
+    assert example and example not in kp.system_prompt("qa", grade, "RULE")
+    assert example in kp.general_system_prompt(grade, "RULE")
+
+
+def test_drop_stray_not_found():
+    not_found = "Mình chưa tìm thấy điều này trong tài liệu, bạn hỏi thầy cô hoặc bố mẹ nhé."
+    good = "Em đi trên vỉa hè [1]. Nhớ quan sát nhé."
+    assert kp.drop_stray_not_found(f"{good} {not_found}") == good
+    assert kp.drop_stray_not_found(good) == good
+    for honest in (not_found, f"{not_found} Sách chỉ nói về cây cối [2].", f"Em đi trên vỉa hè. {not_found}"):
+        assert kp.drop_stray_not_found(honest) == honest
+
+
 def test_build_prompts_keeps_adult_prompt_without_grade():
     adult_system, adult_user = chat_module._build_prompts("qa", [_HIT], "Phép cộng là gì?")
     kid_system, kid_user = chat_module._build_prompts("qa", [_HIT], "Phép cộng là gì?", grade=2)

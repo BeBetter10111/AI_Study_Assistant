@@ -256,6 +256,18 @@ async def test_similar_question_is_served_from_cache_without_search_or_llm(app_c
     assert calls == {"search": 3, "llm": 3}
 
 
+@pytest.mark.parametrize("label, reused", [("high", True), ("low", False), ("abstain", False)])
+async def test_poorly_supported_answers_are_not_cached(app_client, monkeypatch, cache_on, label, reused):
+    headers = await _login(app_client)
+    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
+    monkeypatch.setattr(chat_module, "_verification_fields", lambda *a: {"confidence_label": label})
+
+    await _ask(app_client, headers, "What is a class?")
+    again = _events(await _ask(app_client, headers, "What is a class?"))
+    assert again[-1]["data"]["cached"] is reused
+
+
 async def test_cache_is_not_shared_between_users(app_client, monkeypatch, cache_on):
     alice = await _login(app_client, "alice")
     bob = await _login(app_client, "bobby")

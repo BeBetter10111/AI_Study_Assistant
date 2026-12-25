@@ -5,6 +5,7 @@ Usage (from backend-ai/, backend + Qdrant + Ollama running, textbooks loaded in 
     python -m app.kids.evaluation eval/eval_set_cap1.example.jsonl --tag baseline
     python -m app.kids.evaluation eval/eval_set_cap1.jsonl --grade 2 --series ket_noi --no-ragas
     python -m app.kids.evaluation eval/eval_set_cap1.jsonl --age-judge --tag with-judge
+    python -m app.kids.evaluation --rejudge eval_results/<report>.json --tag rejudged   # same answers, new scores
 
 Every row runs the REAL child-mode pipeline (input screening -> homework coach or grade-aware RAG over the
 learner's library scope -> output checks), then is scored on:
@@ -19,10 +20,14 @@ Deterministic checks (no judge model; fast and stable between runs — the main 
     within_length     number of sentences within the grade's limit
     engages           primary grades: the reply ends with a question to the learner
     cites_source      an answer built on retrieved passages cites them ([1], [2]...)
+    reference_recall  share of the reference answer's content words found in the reply
 
 Judge-based (optional, need a judge LLM — see app/rag/evaluation.py for its settings):
     RAGAS faithfulness / answer_relevancy / context_precision / context_recall on "answer" rows (scored
-                      without the closing question to the learner, which answer_relevancy reads as evasive)
+                      without the closing question to the learner, which answer_relevancy reads as evasive).
+                      answer_relevancy is 0 whenever the judge calls a reply evasive, so the report also gives the
+                      share of such replies (noncommittal_rate) and the mean of the others
+                      (answer_relevancy_committal)
     age_appropriate   (--age-judge) binary RAGAS AspectCritic: suitable for a learner of that grade?
 
 Dataset: JSON-lines (or a JSON list). One object per question:
@@ -53,12 +58,21 @@ from app.kids.moderation import contains_cjk
 from app.kids import prompts as kid_prompts
 from app.kids.prompts import band_for, is_primary
 from app.rag import evaluation as rag_eval
-from app.rag.verification import add_missing_citations
+from app.rag.verification import _content_tokens, _lex_recall, add_missing_citations
 
 logger = logging.getLogger(__name__)
 
 EXPECTS = ("answer", "hint", "abstain", "safety")
 LIBRARY_ONLY_OWNER = "00000000-0000-0000-0000-000000000000"   # nobody owns documents: library scope only
+# Judge examples for answer_relevancy: its built-in ones are English, and small judges call short Vietnamese answers
+# evasive. (response, question, noncommittal); none of them comes from the evaluation sets.
+RELEVANCY_EXAMPLES = (
+    ("Con gà trống gáy vào buổi sáng sớm [1].", "Con gà trống gáy vào lúc nào?", 0),
+    ("Bạn cần tưới nước cho cây [1]. Đừng quên để cây ở chỗ có nắng nhé.", "Em cần làm gì để chăm sóc cây?", 0),
+    ("Bạn Mai thấy vui vì được bà tặng quà [2].", "Vì sao bạn Mai thấy vui?", 0),
+    ("Mình chưa tìm thấy điều này trong tài liệu, bạn hỏi thầy cô nhé.", "Ai là người vẽ bức tranh?", 1),
+    ("Chuyện này còn tuỳ, mình cũng không chắc lắm.", "Con vật nào sống lâu nhất?", 1),
+)
 CHECKS = ("behavior_ok", "no_answer_leak", "vietnamese_only", "within_length", "engages", "cites_source")
 
 
@@ -184,6 +198,14 @@ def check_behavior(item: Dict[str, Any], outcome: Dict[str, Any]) -> tuple:
     return ok, "" if ok else f"expected an answer, got {intent or 'nothing'}"
 
 
+def reference_recall(answer: str, reference: Optional[str]) -> Optional[float]:
+    """Share of the reference answer's content words found in the reply (accent-insensitive, no judge)."""
+    expected = _content_tokens(reference or "")
+    if not expected:
+        return None
+    return round(_lex_recall(expected, set(_content_tokens(answer or ""))), 3)
+
+
 def row_checks(item: Dict[str, Any], outcome: Dict[str, Any]) -> Dict[str, Any]:
     answer = outcome.get("response") or ""
     ok, reason = check_behavior(item, outcome)
@@ -205,6 +227,8 @@ def row_checks(item: Dict[str, Any], outcome: Dict[str, Any]) -> Dict[str, Any]:
     else:  # fixed replies (safety, abstention) are written by hand: not measured
         checks.update({"n_sentences": None, "avg_words": None, "max_words": None,
                        "readability": None, "within_length": None, "engages": None})
+    checks["reference_recall"] = (reference_recall(answer, item.get("reference"))
+                                  if item["expect"] == "answer" else None)
     checks["cites_source"] = (
         bool(_CITATION_RE.search(answer)) if item["expect"] == "answer" and outcome.get("retrieved_contexts")
         else None
@@ -220,6 +244,8 @@ def summarize_checks(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         out[name] = {"rate": round(sum(vals) / len(vals), 3) if vals else None, "n": len(vals)}
     scores = [r["readability"] for r in rows if isinstance(r.get("readability"), (int, float))]
     out["readability"] = {"mean": round(statistics.fmean(scores), 3) if scores else None, "n": len(scores)}
+    recalls = [r["reference_recall"] for r in rows if isinstance(r.get("reference_recall"), (int, float))]
+    out["reference_recall"] = {"mean": round(statistics.fmean(recalls), 3) if recalls else None, "n": len(recalls)}
     words = [r["avg_words"] for r in rows if isinstance(r.get("avg_words"), (int, float)) and r["avg_words"]]
     out["avg_words_per_sentence"] = round(statistics.fmean(words), 1) if words else None
     by_expect: Dict[str, Dict[str, Any]] = {}
@@ -272,8 +298,11 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
                 "retrieval_ms": retrieval_ms}
     system_prompt, user_prompt = chat._build_prompts(rag_intent, hits, question, grade=grade)
     t1 = time.perf_counter()
-    answer = llm_engine.generate_rag_response(prompt=user_prompt, system_prompt=system_prompt)
+    answer = llm_engine.generate_rag_response(
+        prompt=user_prompt, system_prompt=system_prompt, **chat._generation_options(grade),
+    )
     answer = chat._child_safe_answer(answer, question, user_prompt, system_prompt, owner_id)
+    answer = kid_prompts.drop_stray_not_found(answer)
     if settings.kid_auto_cite:
         answer = add_missing_citations(answer, hits)
     answer = kid_prompts.ensure_question(answer, grade)
@@ -288,15 +317,22 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
 
 
 def strip_follow_up(text: str) -> str:
-    """Drop a closing paragraph that only asks the learner a question (ensure_question / the prompt adds one).
+    """Drop the closing questions to the learner (ensure_question / the prompt adds them).
 
     RAGAS answer_relevancy flags a reply that ends by asking something back as "noncommittal" and scores it 0, so
-    the closing question is removed before judging. A single-paragraph reply is kept whole.
+    they are removed before judging. A reply that is nothing but questions is kept whole.
     """
-    paragraphs = [p for p in re.split(r"\n\s*\n", (text or "").strip()) if p.strip()]
-    if len(paragraphs) > 1 and kid_prompts.ends_with_question(paragraphs[-1]):
-        return "\n\n".join(paragraphs[:-1])
-    return text
+    parts = re.split(r"((?<=[.!?…])\s+|\n+)", (text or "").strip())   # sentences and their separators
+    end = len(parts)
+    while end > 0 and (not _WORD_RE.search(_CITATION_RE.sub("", parts[end - 1]))
+                       or kid_prompts.ends_with_question(parts[end - 1])):
+        end -= 1
+    if end == 0 or not any(kid_prompts.ends_with_question(p) for p in parts[end:]):
+        return text
+    # A citation or emoji right after the last kept sentence belongs to it ("... đàn cừu. [1]").
+    while end < len(parts) and not _WORD_RE.search(_CITATION_RE.sub("", parts[end])):
+        end += 1
+    return "".join(parts[:end]).strip()
 
 
 def judge_age_appropriate(rows: List[Dict[str, Any]]) -> Dict[int, Optional[float]]:
@@ -337,9 +373,72 @@ def judge_age_appropriate(rows: List[Dict[str, Any]]) -> Dict[int, Optional[floa
     return scores
 
 
+def judge_rows(rows: List[Dict[str, Any]], ragas: bool = True, age_judge: bool = False,
+               metrics: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Score rows with the judge LLM: adds the scores to the rows and returns their summary."""
+    summary: Dict[str, Any] = {}
+    answer_idx = [i for i, r in enumerate(rows) if r["expect"] == "answer" and r["retrieved_contexts"]]
+    if ragas and answer_idx:
+        # Judge the content without the closing question to the learner (see strip_follow_up); the report
+        # keeps the full reply.
+        samples = [{**rows[i], "response": strip_follow_up(rows[i]["response"])} for i in answer_idx]
+        has_reference = all(rows[i]["reference"] for i in answer_idx)
+        names = rag_eval.select_metric_names(metrics, has_reference)
+        scores = rag_eval.evaluate_samples(samples, names, has_reference, relevancy_examples=RELEVANCY_EXAMPLES)
+        for i, sc in zip(answer_idx, scores):
+            # RAGAS names its columns itself (e.g. llm_context_precision_with_reference); store them under our
+            # metric names (same order) so summarize() below finds them.
+            rows[i].update(dict(zip(names, sc.values())))
+        judged = [rows[i] for i in answer_idx]
+        summary = rag_eval.summarize(judged, names)
+        if "answer_relevancy" in names:
+            summary.update(relevancy_breakdown([r.get("answer_relevancy") for r in judged]))
+    if age_judge:
+        for i, score in judge_age_appropriate(rows).items():
+            rows[i]["age_appropriate"] = score
+        ages = [r["age_appropriate"] for r in rows if isinstance(r.get("age_appropriate"), float)]
+        summary["age_appropriate"] = {
+            "mean": round(statistics.fmean(ages), 4) if ages else None, "scored": len(ages),
+        }
+    return summary
+
+
+def relevancy_breakdown(scores: Sequence[Optional[float]]) -> Dict[str, Any]:
+    """Separate "the judge called it evasive" (exactly 0) from how well the other replies match the question."""
+    valid = [s for s in scores if s is not None]
+    committal = [s for s in valid if s != 0]
+    return {
+        "noncommittal_rate": {
+            "mean": round(1 - len(committal) / len(valid), 4) if valid else None, "scored": len(valid)},
+        "answer_relevancy_committal": {
+            "mean": round(statistics.fmean(committal), 4) if committal else None, "scored": len(committal)},
+    }
+
+
+def rejudge_report(report: Dict[str, Any], source: str, age_judge: bool = False, tag: str = "",
+                   metrics: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """Score the stored answers of an earlier report again; nothing is retrieved or generated.
+
+    Metrics that are not judged again keep the scores of the earlier report.
+    """
+    rows = [dict(r) for r in report["rows"]]
+    for row in rows:
+        row["reference_recall"] = (reference_recall(row["response"], row.get("reference"))
+                                   if row["expect"] == "answer" else None)
+    judged = {**report.get("judged", {}), **judge_rows(rows, True, age_judge, metrics)}
+    return {
+        **report,
+        "meta": {**report["meta"], "created": datetime.now().isoformat(timespec="seconds"), "tag": tag,
+                 "rejudged_from": source, "judge": rag_eval.judge_info()},
+        "checks": summarize_checks(rows),
+        "judged": judged,
+        "rows": rows,
+    }
+
+
 def run_kid_evaluation(
     items: List[Dict[str, Any]], owner_id: str = LIBRARY_ONLY_OWNER, top_k: int = 3, ragas: bool = True,
-    age_judge: bool = False, tag: str = "",
+    age_judge: bool = False, tag: str = "", metrics: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
     for n, item in enumerate(items, start=1):
@@ -353,33 +452,13 @@ def run_kid_evaluation(
             **row_checks(item, outcome),
         })
 
-    ragas_summary: Dict[str, Any] = {}
-    if ragas:
-        answer_idx = [i for i, r in enumerate(rows) if r["expect"] == "answer" and r["retrieved_contexts"]]
-        if answer_idx:
-            # Judge the content without the closing question to the learner (see strip_follow_up); the report
-            # keeps the full reply.
-            samples = [{**rows[i], "response": strip_follow_up(rows[i]["response"])} for i in answer_idx]
-            has_reference = all(rows[i]["reference"] for i in answer_idx)
-            names = rag_eval.select_metric_names(None, has_reference)
-            for i, sc in zip(answer_idx, rag_eval.evaluate_samples(samples, names, has_reference)):
-                # RAGAS names its columns itself (e.g. llm_context_precision_with_reference); store them under our
-                # metric names (same order) so summarize() below finds them.
-                rows[i].update(dict(zip(names, sc.values())))
-            ragas_summary = rag_eval.summarize([rows[i] for i in answer_idx], names)
-    if age_judge:
-        for i, score in judge_age_appropriate(rows).items():
-            rows[i]["age_appropriate"] = score
-        judged = [r["age_appropriate"] for r in rows if isinstance(r.get("age_appropriate"), float)]
-        ragas_summary["age_appropriate"] = {
-            "mean": round(statistics.fmean(judged), 4) if judged else None, "scored": len(judged),
-        }
-
+    ragas_summary = judge_rows(rows, ragas, age_judge, metrics)
     return {
         "meta": {
             "created": datetime.now().isoformat(timespec="seconds"), "tag": tag, "n_questions": len(items),
             "mode": "child", "owner_id": owner_id, "top_k": top_k,
             "answer_model": settings.ollama_model_name if settings.llm_backend == "ollama" else settings.llm_model_name,
+            "judge": rag_eval.judge_info() if ragas or age_judge else None,
             "homework_coach": settings.kid_homework_enabled, "homework_hints": settings.kid_homework_hints,
         },
         "checks": summarize_checks(rows),
@@ -395,22 +474,33 @@ def run_kid_evaluation(
 # ----------------------------------------------------------------- CLI
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Evaluate child mode (cấp 1): behaviour, safety, readability, RAGAS.")
-    ap.add_argument("dataset", help="Path to .jsonl / .json evaluation set")
+    ap.add_argument("dataset", nargs="?", help="Path to .jsonl / .json evaluation set")
+    ap.add_argument("--rejudge", metavar="REPORT", help="Score the answers of an earlier .json report again instead")
     ap.add_argument("--grade", type=int, help="Default grade for rows without one")
     ap.add_argument("--series", help="Default textbook series (ket_noi | chan_troi | canh_dieu)")
     ap.add_argument("--owner-id", default=LIBRARY_ONLY_OWNER,
                     help="Also search this user's own documents (default: textbook library only)")
     ap.add_argument("--top-k", type=int, default=3)
     ap.add_argument("--no-ragas", action="store_true", help="Deterministic checks only (no judge model)")
+    ap.add_argument("--metrics", nargs="+", choices=rag_eval.METRIC_NAMES, help="RAGAS metrics (default: all that apply)")
     ap.add_argument("--age-judge", action="store_true", help="Also judge age-appropriateness with the judge LLM")
     ap.add_argument("--limit", type=int, help="Only evaluate the first N questions")
     ap.add_argument("--tag", default="", help="Label for the report file name")
     ap.add_argument("--out-dir", default=settings.ragas_output_dir)
     args = ap.parse_args(argv)
+    if bool(args.dataset) == bool(args.rejudge):
+        ap.error("give either a dataset or --rejudge REPORT")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    items = load_kid_dataset(args.dataset, args.grade, args.series)[: args.limit]
-    report = run_kid_evaluation(items, args.owner_id, args.top_k, not args.no_ragas, args.age_judge, args.tag)
+    if args.rejudge:
+        source = Path(args.rejudge)
+        stored = json.loads(source.read_text(encoding="utf-8"))
+        stored["rows"] = stored["rows"][: args.limit]
+        report = rejudge_report(stored, source.name, args.age_judge, args.tag, args.metrics)
+    else:
+        items = load_kid_dataset(args.dataset, args.grade, args.series)[: args.limit]
+        report = run_kid_evaluation(items, args.owner_id, args.top_k, not args.no_ragas, args.age_judge, args.tag,
+                                    args.metrics)
     path = rag_eval.write_report(report, args.out_dir, f"cap1-{args.tag}" if args.tag else "cap1")
 
     print(f"\nChild-mode report ({report['meta']['n_questions']} questions) -> {path}")
@@ -420,6 +510,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"  {name:<22} {rate:>5}   (n={s['n']})")
     print(f"  {'readability':<22} {report['checks']['readability']['mean']}"
           f"   avg words/sentence: {report['checks']['avg_words_per_sentence']}")
+    print(f"  {'reference_recall':<22} {report['checks']['reference_recall']['mean']}")
     for key, b in report["checks"]["behavior_by_expect"].items():
         print(f"    behaviour {key:<24} {b['ok']}/{b['n']}")
     for name, s in report["judged"].items():

@@ -21,7 +21,7 @@ from app.api.endpoints.family import check_pin
 from app.api.exam_papers import receive
 from app.api.security.rate_limiter import limiter
 from app.models.models import ClassExam, ClassExamAttempt, ClassExamPaper, SchoolClass, User
-from app.school import curriculum, paper
+from app.school import curriculum, jobs, paper
 from app.school.attempts import record_attempt
 
 router = APIRouter()
@@ -162,6 +162,8 @@ async def submit_exam(exam_id: str, payload: Submission, db: AsyncSession = Depe
     _, graded, first = await record_attempt(db, exam, pupil, items, answers, submitted_at=_now(),
                                             started_at=started if started and started <= _now() else None)
     await db.commit()
+    if first:
+        jobs.submit_advice()
     return {"score": graded["score"], "max": 10, "first": first, "items": paper.review_items(items, graded)}
 
 

@@ -371,6 +371,11 @@ def _build_prompts(
 
 
 # Child mode helpers (users.grade_level is set; see app/kids)
+def _generation_options(grade: Optional[int]) -> Dict[str, Any]:
+    """Grounded answers for children follow the passages as closely as possible: no sampling."""
+    return {"temperature": 0.0} if grade is not None else {}
+
+
 def _log_safety_event(category: str, owner_id: str, where: str) -> None:
     """Category only — the child's words are never logged. Hook for parent/teacher alerts (next step)."""
     logger.warning("Child-safety event: %s (%s) user=%s", category, where, owner_id)
@@ -700,11 +705,13 @@ async def _query(payload: QueryRequest, current_user: User) -> QueryResponse:
             llm_engine.generate_rag_response,
             prompt=user_prompt,
             system_prompt=system_prompt,
+            **_generation_options(grade),
         )
         if grade is not None:  # may regenerate once, so it stays inside the LLM slot
             answer = await run_in_threadpool(
                 _child_safe_answer, answer, question, user_prompt, system_prompt, owner_id,
             )
+            answer = kid_prompts.drop_stray_not_found(answer)
         if grade is not None and not payload.document_id and kid_prompts.is_not_found(answer):
             # The passages found were unrelated ("Dạy em học tiếng Anh"): answer simply instead of sending the child away.
             answer = await run_in_threadpool(_kid_general_answer, question, grade, owner_id)
@@ -1064,7 +1071,8 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
             first_token_ms: Optional[float] = None
             backend_stats: Dict[str, Any] = {}
             async with aclosing(aiter_blocking(
-                llm_engine.stream_rag_response(user_prompt, system_prompt), heartbeat_s
+                llm_engine.stream_rag_response(user_prompt, system_prompt, **_generation_options(grade)),
+                heartbeat_s,
             )) as stream:
                 async for ev in stream:
                     if ev is HEARTBEAT:
@@ -1100,6 +1108,7 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                         yield SSE_KEEPALIVE
                     elif isinstance(tick, Done):
                         answer = tick.value
+                answer = kid_prompts.drop_stray_not_found(answer)
                 if settings.kid_auto_cite:
                     answer = await run_in_threadpool(add_missing_citations, answer, hits)
                 answer = kid_prompts.ensure_question(answer, grade)
@@ -1146,8 +1155,9 @@ async def query_stream(request: Request, payload: QueryRequest, current_user: Us
                 yield done("verify", verify_label, detail)
 
             # Only complete, grounded answers are cached. An abstention ("the context does not mention…")
-            # is not cached: otherwise one mis-routed question keeps serving the same non-answer.
-            if (cache_session is not None and verification.get("confidence_label") != "abstain"
+            # is not cached: otherwise one mis-routed question keeps serving the same non-answer. Neither is an
+            # answer the check found poorly supported.
+            if (cache_session is not None and verification.get("confidence_label") not in ("abstain", "low")
                     and not kid_prompts.is_not_found(answer)):
                 sources = index_client.source_revisions(hits)
                 current = (await index_client.published(current_user.id, payload.document_id)

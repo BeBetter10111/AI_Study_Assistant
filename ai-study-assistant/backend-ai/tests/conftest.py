@@ -137,7 +137,7 @@ def _skip_upload_readability_check(monkeypatch):
 
 
 @pytest.fixture
-async def app_client():
+async def app_client(monkeypatch):
     """AsyncClient attached directly to the FastAPI app, using in-memory SQLite instead
     of real Postgres — enough to check the route/DB logic without Docker.
     """
@@ -158,6 +158,12 @@ async def app_client():
         await conn.run_sync(Base.metadata.create_all)
 
     import app.main as m
+    from app.school import jobs
+
+    # In-memory SQLite has ONE connection for every session: a background job closing its session would roll back
+    # what a request has not committed yet. Handing in a test starts the advice job, so here it only runs when a
+    # test asks for it (tests/test_school_advice.py). Postgres gives each session its own connection.
+    monkeypatch.setattr(jobs, "submit_advice", lambda: None)
 
     transport = ASGITransport(app=m.app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

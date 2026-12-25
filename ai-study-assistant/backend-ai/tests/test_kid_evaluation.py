@@ -202,16 +202,23 @@ def test_strip_follow_up_drops_closing_question_paragraph():
     assert kev.strip_follow_up(kp.ensure_question(body, 1)) == body
 
 
-def test_strip_follow_up_keeps_single_paragraph_and_non_questions():
-    one = "Con mèo trong tiếng Anh là cat [1]. Bạn biết không?"
-    assert kev.strip_follow_up(one) == one
+def test_strip_follow_up_drops_closing_question_in_the_same_paragraph():
+    assert kev.strip_follow_up("Con mèo là cat [1]. Bạn biết không?") == "Con mèo là cat [1]."
+    assert kev.strip_follow_up("Sói ăn hết cừu. [1]\n\nBạn nghĩ sao? Vì sao nhỉ? 😊") == "Sói ăn hết cừu. [1]"
+
+
+def test_strip_follow_up_keeps_only_questions_and_non_questions():
+    only = "Bạn thử nghĩ xem? Đề bài hỏi gì?"
+    assert kev.strip_follow_up(only) == only
+    middle = "Bạn biết không? Đèn đỏ là dừng lại [1]."
+    assert kev.strip_follow_up(middle) == middle
     two = "Rửa tay bằng xà phòng [1].\n\nNhớ rửa tay trước khi ăn nhé."
     assert kev.strip_follow_up(two) == two
 
 
 def test_ragas_scores_are_summarised_under_metric_names(fake_backends, monkeypatch):
     # RAGAS names the context-precision column itself; the report must still summarise it as "context_precision".
-    def fake_evaluate(samples, names, has_reference):
+    def fake_evaluate(samples, names, has_reference, **_):
         return [{"faithfulness": 1.0, "answer_relevancy": 0.5, "llm_context_precision_with_reference": 0.8,
                  "context_recall": 1.0} for _ in samples]
 
@@ -222,6 +229,48 @@ def test_ragas_scores_are_summarised_under_metric_names(fake_backends, monkeypat
 
     assert report["judged"]["context_precision"] == {"mean": 0.8, "scored": 1, "failed": 0}
     assert report["rows"][0]["context_precision"] == 0.8
+
+
+def test_reference_recall():
+    reference = "Cần rửa tay bằng xà phòng với nước sạch."
+    assert kev.reference_recall(reference, reference) == 1.0
+    assert 0 < kev.reference_recall("Cần rửa tay bằng nước sạch [1].", reference) < 1
+    assert kev.reference_recall("Gì đó", None) is None
+
+
+def test_relevancy_breakdown():
+    out = kev.relevancy_breakdown([0.0, 0.8, 0.6, None])
+    assert out["noncommittal_rate"] == {"mean": 0.3333, "scored": 3}
+    assert out["answer_relevancy_committal"] == {"mean": 0.7, "scored": 2}
+    assert kev.relevancy_breakdown([])["noncommittal_rate"]["mean"] is None
+
+
+def test_rejudge_scores_stored_answers_without_generating(monkeypatch, tmp_path):
+    def forbidden(*a, **k):
+        raise AssertionError("rejudging must not run the pipeline")
+
+    seen = []
+
+    def fake_evaluate(samples, names, has_reference, **_):
+        seen.extend(s["response"] for s in samples)
+        return [{n: 0.5 for n in names} for _ in samples]
+
+    monkeypatch.setattr(kev, "run_kid_pipeline", forbidden)
+    monkeypatch.setattr(kev.rag_eval, "evaluate_samples", fake_evaluate)
+    row = {"question": "Đèn đỏ?", "grade": 1, "expect": "answer", "category": None, "reference": "Dừng lại.",
+           "response": "Phải dừng lại [1]. Bạn hiểu chưa?", "retrieved_contexts": ["Đèn đỏ: dừng lại."],
+           "answer_relevancy": 0.0, "context_recall": 0.9}
+    source = tmp_path / "old.json"
+    source.write_text(json.dumps({"meta": {"n_questions": 1, "tag": "v3"}, "checks": {}, "judged": {"context_recall": {"mean": 0.9}},
+                                  "latency": {}, "rows": [row]}), encoding="utf-8")
+
+    assert kev.main(["--rejudge", str(source), "--metrics", "answer_relevancy", "--tag", "again",
+                     "--out-dir", str(tmp_path / "out")]) == 0
+    report = json.loads(next((tmp_path / "out").glob("*.json")).read_text(encoding="utf-8"))
+    assert seen == ["Phải dừng lại [1]."]
+    assert report["meta"]["rejudged_from"] == "old.json" and report["meta"]["judge"]["model"]
+    assert report["judged"]["context_recall"] == {"mean": 0.9} and report["rows"][0]["context_recall"] == 0.9
+    assert report["rows"][0]["answer_relevancy"] == 0.5 and report["rows"][0]["reference_recall"] == 1.0
 
 
 # --- Vietnamese-only: English words slipped into a reply ------------------------------------------------------------

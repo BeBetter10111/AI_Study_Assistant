@@ -515,6 +515,27 @@ class SkillAttempt(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
+class ClassExamAdvice(Base):
+    """What a pupil should work on after a class practice test, for the teacher only (app/school/advice.py)."""
+
+    __tablename__ = "class_exam_advice"
+    __table_args__ = (
+        Index("uq_class_exam_advice", "exam_id", "student_id", unique=True),
+        Index("idx_class_exam_advice_pending", "created_at", postgresql_where=text("status = 'pending'")),
+    )
+
+    id         = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exam_id    = Column(UUID(as_uuid=True), ForeignKey("class_exams.id", ondelete="CASCADE"), nullable=False)
+    student_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    attempt_id = Column(UUID(as_uuid=True), ForeignKey("class_exam_attempts.id", ondelete="CASCADE"), nullable=False)
+    facts_json = Column(Text, nullable=False, default="{}")
+    wording    = Column("text", Text, nullable=False, default="")
+    source     = Column(String(8), nullable=False, default="rules")       # rules | ai
+    status     = Column(String(8), nullable=False, default="pending")     # pending (the model has not written) | ready
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    seen_at    = Column(DateTime(timezone=True), nullable=True)
+
+
 class EloRating(Base):
     """One Elo rating (app/kids/elo.py): a learner's ability in one topic (kind "u", key "<user id>:<skill>") or one
     question's difficulty learnt from every learner's answers (kind "i", key = the question's stable id)."""

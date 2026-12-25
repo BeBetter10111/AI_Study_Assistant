@@ -401,6 +401,10 @@ export const teacherApi = {
   exportDocx: (id, answers = true) =>
     api.get(`/teacher/exams/${id}/export`, { params: { answers }, responseType: "blob" }),
   examStats: (id) => api.get(`/teacher/exams/${id}/stats`),
+  // What each pupil should work on after the test.
+  examAdvice: (id) => api.get(`/teacher/exams/${id}/advice`),
+  adviceSeen: (id) => api.post(`/teacher/exams/${id}/advice/seen`),
+  generateAdvice: (id) => api.post(`/teacher/exams/${id}/advice/generate`),
   // Tests done on paper: photos read by the AI, confirmed by the teacher.
   listPapers: (id) => api.get(`/teacher/exams/${id}/papers`),
   uploadPaper: (id, studentId, files) => {

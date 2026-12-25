@@ -190,12 +190,37 @@ def build_embeddings():
     return LangchainEmbeddingsWrapper(_AppEmbeddings())
 
 
-def build_metrics(names: Sequence[str], has_reference: bool) -> List[Any]:
+def _relevancy_metric(examples: Sequence[tuple]) -> Any:
+    """answer_relevancy, with extra (response, question, noncommittal) examples for the judge."""
+    from ragas import metrics as m
+
+    if not examples:
+        return m.ResponseRelevancy()
+    from ragas.metrics._answer_relevance import (
+        ResponseRelevanceInput,
+        ResponseRelevanceOutput,
+        ResponseRelevancePrompt,
+    )
+
+    prompt = ResponseRelevancePrompt()
+    prompt.examples = [*prompt.examples, *(
+        (ResponseRelevanceInput(response=response), ResponseRelevanceOutput(question=question, noncommittal=flag))
+        for response, question, flag in examples
+    )]
+    return m.ResponseRelevancy(question_generation=prompt)
+
+
+def judge_info() -> Dict[str, str]:
+    return {"provider": settings.ragas_judge_provider,
+            "model": settings.ragas_judge_model or settings.ollama_model_name}
+
+
+def build_metrics(names: Sequence[str], has_reference: bool, relevancy_examples: Sequence[tuple] = ()) -> List[Any]:
     from ragas import metrics as m
 
     factories = {
         "faithfulness": m.Faithfulness,
-        "answer_relevancy": m.ResponseRelevancy,
+        "answer_relevancy": lambda: _relevancy_metric(relevancy_examples),
         "context_precision": (m.LLMContextPrecisionWithReference if has_reference
                               else m.LLMContextPrecisionWithoutReference),
         "context_recall": m.LLMContextRecall,
@@ -235,12 +260,12 @@ def run_pipeline(item: Dict[str, Any], top_k: int, alpha: Optional[float]) -> Di
 
 def evaluate_samples(
     samples: List[Dict[str, Any]], metric_names: Sequence[str], has_reference: bool,
-    llm: Any = None, embeddings: Any = None,
+    llm: Any = None, embeddings: Any = None, relevancy_examples: Sequence[tuple] = (),
 ) -> List[Dict[str, Any]]:
     """Score samples with RAGAS; returns one dict of metric scores per sample."""
     from ragas import EvaluationDataset, RunConfig, evaluate
 
-    metrics = build_metrics(metric_names, has_reference)
+    metrics = build_metrics(metric_names, has_reference, relevancy_examples)
     data = []
     for s in samples:
         row = {"user_input": s["question"], "response": s["response"],
@@ -303,8 +328,7 @@ def run_evaluation(
             "created": datetime.now().isoformat(timespec="seconds"), "tag": tag, "n_questions": len(items),
             "n_without_retrieval": len(items) - len(judged_idx),
             "llm_backend": settings.llm_backend, "answer_model": settings.ollama_model_name,
-            "judge": {"provider": settings.ragas_judge_provider,
-                      "model": settings.ragas_judge_model or settings.ollama_model_name},
+            "judge": judge_info(),
             "retrieval": {"top_k": top_k, "fetch_k": settings.rag_fetch_k,
                           "alpha": settings.rag_hybrid_alpha if alpha is None else alpha,
                           "rrf_k": settings.rag_rrf_k, "rerank_enabled": settings.rag_rerank_enabled,

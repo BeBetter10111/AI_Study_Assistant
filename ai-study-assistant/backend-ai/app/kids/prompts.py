@@ -26,6 +26,7 @@ class GradeBand:
     max_words_per_sentence: int
     max_sentences: int
     style: str
+    example: str = ""     # only for answers from general knowledge: a grounded answer must not invent examples
 
 
 _BANDS = {
@@ -33,17 +34,17 @@ _BANDS = {
         name="early_primary", max_words_per_sentence=12, max_sentences=4,
         style=(
             "- Chỉ giải thích MỘT ý chính. Dùng từ ngữ thật đơn giản, quen thuộc với trẻ 6–7 tuổi.\n"
-            "- Lấy ví dụ từ đồ vật, con vật, đồ ăn quen thuộc (quả táo, cái kẹo, con mèo...).\n"
             "- Tránh từ Hán-Việt khó; nếu buộc phải dùng thuật ngữ trong sách thì giải thích ngay bằng lời dễ hiểu.\n"
         ),
+        example="- Lấy ví dụ từ đồ vật, con vật, đồ ăn quen thuộc (quả táo, cái kẹo, con mèo...).\n",
     ),
     "late_primary": GradeBand(
         name="late_primary", max_words_per_sentence=18, max_sentences=6,
         style=(
             "- Dùng từ ngữ đơn giản, phù hợp học sinh tiểu học 8–10 tuổi.\n"
             "- Nếu cần nhiều bước, chia thành tối đa 3 bước ngắn (1., 2., 3.).\n"
-            "- Có một ví dụ gần gũi với cuộc sống hằng ngày.\n"
         ),
+        example="- Có một ví dụ gần gũi với cuộc sống hằng ngày.\n",
     ),
     "lower_secondary": GradeBand(
         name="lower_secondary", max_words_per_sentence=25, max_sentences=8,
@@ -116,8 +117,11 @@ def system_prompt(intent: str, grade: int, security_rule: str) -> str:
         f"{band.style}{voice}{closing}\n"
         "NGUỒN:\n"
         "- CHỈ dùng thông tin trong các đoạn tài liệu được đánh số bên dưới. Không bịa thêm.\n"
-        "- Nếu tài liệu không có thông tin, hãy nói: \"Mình chưa tìm thấy điều này trong tài liệu, "
-        "bạn hỏi thầy cô hoặc bố mẹ nhé.\"\n"
+        "- Câu đầu tiên trả lời thẳng câu hỏi, nêu đủ các ý mà tài liệu trả lời cho câu hỏi đó.\n"
+        "- Giữ đúng như tài liệu: ai làm gì, với ai, ở đâu. Không đổi vai các nhân vật.\n"
+        "- Chỉ dùng ví dụ có trong tài liệu. Nếu tài liệu không có ví dụ thì bỏ qua, không tự nghĩ ra.\n"
+        "- Chỉ khi tài liệu không trả lời được câu hỏi, hãy nói: \"Mình chưa tìm thấy điều này trong tài liệu, "
+        "bạn hỏi thầy cô hoặc bố mẹ nhé.\" Đã trả lời được thì không nói câu này.\n"
         "- Ghi số nguồn như [1], [2] ở cuối câu lấy từ đoạn tài liệu tương ứng.\n\n"
         f"{_SAFETY_RULES}\n"
         f"{security_rule}"
@@ -137,7 +141,7 @@ def general_system_prompt(grade: int, security_rule: str) -> str:
         "Khi dạy tiếng Anh, được viết từ tiếng Anh kèm nghĩa tiếng Việt.\n\n"
         "CÁCH VIẾT:\n"
         f"- Mỗi câu không quá {band.max_words_per_sentence} từ; cả câu trả lời không quá {band.max_sentences} câu.\n"
-        f"{band.style}"
+        f"{band.style}{band.example}"
         "- Giọng văn ấm áp, khích lệ. Xưng \"mình\", gọi người học là \"bạn\".\n"
         "- Nếu bạn ấy nhờ dạy cả một môn (ví dụ \"Dạy em học tiếng Anh\", \"Dạy em môn Toán\"): đừng từ chối. "
         "Hãy dạy NGAY một bài thật nhỏ hợp lứa tuổi (ví dụ 3 từ tiếng Anh quen thuộc kèm nghĩa: "
@@ -162,6 +166,30 @@ def is_not_found(answer: str) -> bool:
     answer when the search returned passages that turned out to be unrelated (e.g. "Dạy em học tiếng Anh")."""
     text = (answer or "").strip()
     return bool(text) and len(text.split()) <= 40 and bool(_NOT_FOUND_RE.search(text))
+
+
+_SENTENCE_PARTS = re.compile(r"((?<=[.!?…])\s+|\n+)")
+_CITED = re.compile(r"\[\d+\]")
+
+
+def drop_stray_not_found(answer: str) -> str:
+    """Remove a "not in the documents" sentence that follows an answer already given from the passages.
+
+    Small models sometimes add it out of habit, and the whole reply was then treated as "not found". When the
+    sentence comes first, what follows is only related material, so the reply is an honest abstention and is kept.
+    """
+    parts = _SENTENCE_PARTS.split(answer or "")
+    kept, answered, dropped = [], False, False
+    for i in range(0, len(parts), 2):          # even items are sentences, odd items the separators
+        sentence = parts[i]
+        if _NOT_FOUND_RE.search(sentence):
+            if not answered:
+                return answer
+            dropped = True
+            continue
+        answered = answered or bool(_CITED.search(sentence))
+        kept.append(sentence + (parts[i + 1] if i + 1 < len(parts) else ""))
+    return "".join(kept).strip() if dropped else answer
 
 
 # Fixed replies (no LLM call). Children must not see the English messages adults get.

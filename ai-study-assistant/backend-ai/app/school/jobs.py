@@ -20,9 +20,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.database as coredb
-from app.models.models import ClassExam, SchoolClass
+from app.models.models import ClassExam, ClassExamAdvice, SchoolClass
+from app.school import advice, curriculum, generation, paper
 from app.school import blueprint as bp
-from app.school import curriculum, generation, paper
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +162,56 @@ async def _run_paper(exam_id: uuid.UUID) -> None:
         await session.commit()
 
 
+# --- advice for the teacher (app/school/advice.py) -------------------------------------------------------------------
+_advice_task: Optional[asyncio.Task] = None
+_advice_wanted = False
+
+
+def submit_advice() -> None:
+    """Have the model word every waiting advice, one pupil at a time (a whole class hands in at once)."""
+    global _advice_task, _advice_wanted
+    _advice_wanted = True
+    loop = asyncio.get_running_loop()
+    if _advice_task is None or _advice_task.done() or _advice_task.get_loop() is not loop:
+        _advice_task = loop.create_task(_run_advice())
+        _tasks.add(_advice_task)
+        _advice_task.add_done_callback(_tasks.discard)
+
+
+async def _run_advice() -> None:
+    global _advice_wanted
+    while _advice_wanted:
+        _advice_wanted = False
+        while await _word_next_advice():
+            pass
+
+
+async def _word_next_advice() -> bool:
+    async with coredb.async_session() as session:
+        row = (await session.execute(select(ClassExamAdvice.id, ClassExamAdvice.facts_json)
+                                     .where(ClassExamAdvice.status == "pending")
+                                     .order_by(ClassExamAdvice.created_at).limit(1))).first()
+    if row is None:
+        return False
+    text = None
+    try:
+        facts = json.loads(row.facts_json)
+        out = await run_in_threadpool(llm(), advice.prompt(facts), advice.AdviceText, 0.4)
+        text = advice.accept(out.get("nhan_xet"), facts)
+        if text is None:
+            logger.info("Advice %s: the model's text was refused, the rule-based one stays", row.id)
+    except Exception as exc:  # noqa: BLE001 - the rule-based text stays
+        logger.warning("Advice %s: the model failed: %s", row.id, exc)
+    async with coredb.async_session() as session:
+        saved = await session.get(ClassExamAdvice, row.id)
+        if saved is not None:
+            saved.status = "ready"
+            if text is not None:
+                saved.wording, saved.source = text, "ai"
+            await session.commit()
+    return True
+
+
 async def recover_interrupted(db: AsyncSession) -> int:
     """After a restart: put jobs that were running back to the step before, with a note."""
     n = 0
@@ -173,7 +223,9 @@ async def recover_interrupted(db: AsyncSession) -> int:
             exam.job_error = "Việc tạo bằng AI bị gián đoạn do máy chủ khởi động lại. Thầy/cô hãy thử lại."
             n += 1
     await db.commit()
+    if (await db.execute(select(ClassExamAdvice.id).where(ClassExamAdvice.status == "pending").limit(1))).first():
+        submit_advice()
     return n
 
 
-__all__ = ["drain", "recover_interrupted", "set_llm_factory", "submit_blueprint", "submit_paper"]
+__all__ = ["drain", "recover_interrupted", "set_llm_factory", "submit_advice", "submit_blueprint", "submit_paper"]

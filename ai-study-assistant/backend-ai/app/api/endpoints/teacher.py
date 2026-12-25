@@ -32,7 +32,7 @@ from fastapi import (
 )
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, require_teacher
@@ -41,10 +41,10 @@ from app.api.exam_papers import receive
 from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.kids import elo, reading, skill_report
-from app.models.models import ClassExam, ClassExamAttempt, ClassExamPaper, SchoolClass, User
+from app.models.models import ClassExam, ClassExamAdvice, ClassExamAttempt, ClassExamPaper, SchoolClass, User
+from app.school import advice, curriculum, generation, jobs, paper, photo, stats
 from app.school import blueprint as bp
-from app.school import curriculum, generation, jobs, paper, photo, stats
-from app.school.attempts import record_attempt
+from app.school.attempts import add_advice, record_attempt
 
 router = APIRouter()
 
@@ -260,7 +260,12 @@ async def list_exams(db: AsyncSession = Depends(get_db), teacher: User = Depends
     done: Dict[uuid.UUID, set] = {}
     for exam_id, student_id in attempts:
         done.setdefault(exam_id, set()).add(student_id)
-    return [{**exam_summary(e, cls), "done": len(done.get(e.id, ()))} for e in exams]
+    unseen = dict((await db.execute(
+        select(ClassExamAdvice.exam_id, func.count()).join(ClassExam, ClassExam.id == ClassExamAdvice.exam_id)
+        .where(ClassExam.class_id == cls.id, ClassExamAdvice.seen_at.is_(None))
+        .group_by(ClassExamAdvice.exam_id))).all())
+    return [{**exam_summary(e, cls), "done": len(done.get(e.id, ())), "advice_new": unseen.get(e.id, 0)}
+            for e in exams]
 
 
 @router.post("/exams", status_code=status.HTTP_201_CREATED)
@@ -594,11 +599,13 @@ async def confirm_paper(exam_id: str, paper_id: str, payload: ConfirmPaper, db: 
     row = await _paper(db, exam, paper_id, lock=True)      # a second click waits here, then finds it graded
     _need_waiting(row)
     pupil = (await db.execute(select(User).where(User.id == row.student_id).with_for_update())).scalar_one()
-    attempt, graded, _ = await record_attempt(db, exam, pupil, items, answers, started_at=None,
+    attempt, graded, first = await record_attempt(db, exam, pupil, items, answers, started_at=None,
                                               submitted_at=row.created_at)
     await db.flush()
     row.attempt_id, row.status, row.reviewed_at, row.job_error = attempt.id, "graded", _now(), None
     await db.commit()
+    if first:
+        jobs.submit_advice()
     return paper_out(row, pupil, graded["score"])
 
 
@@ -625,6 +632,66 @@ async def exam_statistics(exam_id: str, db: AsyncSession = Depends(get_db), teac
     ids = {r["id"] for r in roster}
     data = [attempt_dict(a) for a in attempts if str(a.student_id) in ids]
     return {"exam": exam_summary(exam, cls), **stats.exam_stats(items, roster, data)}
+
+
+# --- advice per pupil (app/school/advice.py) -------------------------------------------------------------------------
+async def _without_advice(db: AsyncSession, exam: ClassExam, pupils: set) -> List[ClassExamAttempt]:
+    """First attempts that have no advice yet (graded before the feature, or it failed)."""
+    have = set((await db.execute(select(ClassExamAdvice.student_id)
+                                 .where(ClassExamAdvice.exam_id == exam.id))).scalars())
+    firsts: Dict[uuid.UUID, ClassExamAttempt] = {}
+    for a in (await db.execute(select(ClassExamAttempt).where(ClassExamAttempt.exam_id == exam.id)
+                               .order_by(ClassExamAttempt.submitted_at))).scalars():
+        if a.student_id not in have and str(a.student_id) in pupils:
+            firsts.setdefault(a.student_id, a)
+    return list(firsts.values())
+
+
+@router.get("/exams/{exam_id}/advice")
+async def exam_advice(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
+    """One advice per pupil who took the test, those who need the most help first."""
+    cls = await my_class(db, teacher)
+    exam = await _exam(db, cls, exam_id)
+    roster = {r["id"]: r for r in await _roster(db, cls)}
+    rows = (await db.execute(select(ClassExamAdvice, ClassExamAttempt.score)
+                             .join(ClassExamAttempt, ClassExamAttempt.id == ClassExamAdvice.attempt_id)
+                             .where(ClassExamAdvice.exam_id == exam.id))).all()
+    out = []
+    for row, score in rows:
+        pupil = roster.get(str(row.student_id))
+        if pupil is None:
+            continue
+        facts = _loads(row.facts_json, {})
+        out.append({"student_id": pupil["id"], "name": pupil["name"], "avatar": pupil["avatar"], "score": score,
+                    "need": advice.need(facts), "text": row.wording, "source": row.source, "status": row.status,
+                    "new": row.seen_at is None, **facts})
+    out.sort(key=lambda a: (-a["need"], a["score"], a["name"]))
+    return {"pupils": out, "missing": len(await _without_advice(db, exam, set(roster)))}
+
+
+@router.post("/exams/{exam_id}/advice/seen", status_code=status.HTTP_204_NO_CONTENT)
+async def advice_seen(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
+    exam = await _exam(db, await my_class(db, teacher), exam_id)
+    await db.execute(update(ClassExamAdvice).where(ClassExamAdvice.exam_id == exam.id,
+                                                   ClassExamAdvice.seen_at.is_(None)).values(seen_at=_now()))
+    await db.commit()
+
+
+@router.post("/exams/{exam_id}/advice/generate")
+@limiter.limit("20/minute")
+async def generate_advice(request: Request, exam_id: str, db: AsyncSession = Depends(get_db),
+                          teacher: User = Depends(require_teacher)):
+    """Write the advice missing for attempts already graded."""
+    cls = await my_class(db, teacher)
+    exam = await _exam(db, cls, exam_id)
+    missing = await _without_advice(db, exam, {r["id"] for r in await _roster(db, cls)})
+    added = 0
+    for attempt in missing:
+        added += await add_advice(db, attempt)
+    await db.commit()
+    if added:
+        jobs.submit_advice()
+    return {"added": added}
 
 
 @router.get("/stats/mastery")

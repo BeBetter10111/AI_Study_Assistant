@@ -16,6 +16,12 @@ Choosing questions (tv_practice.Bank.build_session ``predict``): questions whose
 first, i.e. practice the child gets right about 3 times in 4. With no ratings yet every P is 0.5, so the
 session is exactly what it was before Elo.
 
+Thompson sampling (``draw``, setting ``kid_thompson_enabled``): θ is only an estimate, and a poor one after a few
+answers. So each session draws one ability per topic from Normal(θ, ``variance(n)``) and chooses with that: a child
+we know little about is offered a wider range of questions, a well-known one gets nearly the plain Elo choice. The
+draw is never more than ``DRAW_MAX_UP`` above θ, so an optimistic draw cannot fill a session with questions far too
+hard. Only the choice of questions is random; the ratings and the reports use θ itself.
+
 Ratings live in ``elo_ratings`` (scripts/migrations/014_elo.sql). They are a help, not a requirement: a failure to
 read or write them is logged and practice goes on as before.
 """
@@ -23,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -36,6 +43,11 @@ logger = logging.getLogger(__name__)
 LEARNER_K, LEARNER_C, LEARNER_K_MIN = 1.0, 0.05, 0.25
 ITEM_K, ITEM_C = 1.0, 0.05
 LEARNER, ITEM = "u", "i"
+# Thompson sampling: the uncertainty of θ is approximated from the number of answers (Elo itself keeps none).
+DRAW_VAR_0 = 1.0         # no answers yet
+DRAW_INFO = 0.1875       # what one answer tells at P = 0.75: P·(1 − P)
+DRAW_VAR_MIN = 0.05      # a child changes, so some exploration always remains
+DRAW_MAX_UP = 0.5        # the most a draw may exceed θ
 
 
 @dataclass
@@ -62,6 +74,16 @@ def step(learner: Rating, item: Rating, correct: bool) -> Tuple[Rating, Rating]:
             Rating(item.rating - k_i * surprise, item.n + 1))
 
 
+def variance(n: int) -> float:
+    """How unsure θ is after ``n`` answers (an approximation, not an exact posterior)."""
+    return max(DRAW_VAR_MIN, 1.0 / (1.0 / DRAW_VAR_0 + DRAW_INFO * n))
+
+
+def draw(learner: Rating, rng: random.Random) -> float:
+    """One plausible ability for the learner (Thompson sampling)."""
+    return min(rng.gauss(learner.rating, math.sqrt(variance(learner.n))), learner.rating + DRAW_MAX_UP)
+
+
 def learner_key(user_id, skill: str) -> str:
     return f"{user_id}:{skill}"
 
@@ -82,6 +104,11 @@ class Ratings:
     def predict(self, user_id, bank: str, skill: str, item_id: str) -> float:
         return expected(self.get(LEARNER, learner_key(user_id, skill)).rating,
                         self.get(ITEM, item_key(bank, item_id)).rating)
+
+    def sampler(self, user_id, bank: str, skills: Iterable[str], rng: random.Random) -> Callable[[object], float]:
+        """``predict(item)`` with one ability drawn per topic, the same for all of the topic's questions."""
+        drawn = {s: draw(self.get(LEARNER, learner_key(user_id, s)), rng) for s in sorted(set(skills))}
+        return lambda it: expected(drawn[it.skill], self.get(ITEM, item_key(bank, it.id)).rating)
 
     def record(self, user_id, bank: str, skill: str, item_id: str, correct: bool) -> float:
         """Learn from one answer; returns the probability predicted before it (for evaluation)."""
@@ -108,8 +135,11 @@ async def load(db: AsyncSession, keys: Iterable[Tuple[str, str]]) -> Ratings:
     return Ratings({k: Rating(float(r.rating), int(r.n)) for k, r in (await _rows(db, keys)).items()})
 
 
-async def predictor(db: AsyncSession, user_id, bank: str, items: Sequence) -> Optional[Callable[[object], float]]:
-    """``predict(item)`` for the learner over ``items`` (objects with ``.id`` and ``.skill``); None if unreadable."""
+async def predictor(db: AsyncSession, user_id, bank: str, items: Sequence,
+                    rng: Optional[random.Random] = None) -> Optional[Callable[[object], float]]:
+    """``predict(item)`` for the learner over ``items`` (objects with ``.id`` and ``.skill``); None if unreadable.
+
+    With ``rng`` the ability is drawn (Thompson sampling); without it, the estimate θ itself is used."""
     try:
         keys = [(LEARNER, learner_key(user_id, s)) for s in {it.skill for it in items}]
         keys += [(ITEM, item_key(bank, it.id)) for it in items]
@@ -118,6 +148,8 @@ async def predictor(db: AsyncSession, user_id, bank: str, items: Sequence) -> Op
         logger.warning("Elo: ratings could not be read (%s)", exc)
         await db.rollback()
         return None
+    if rng is not None:
+        return ratings.sampler(user_id, bank, (it.skill for it in items), rng)
     return lambda it: ratings.predict(user_id, bank, it.skill, it.id)
 
 
