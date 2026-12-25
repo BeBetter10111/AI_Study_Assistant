@@ -23,6 +23,20 @@ The model is never sent the answer key. Photos are stored without metadata in Mi
 `SCHOOL_PHOTO_RETENTION_DAYS` (default 30) after the teacher's decision. `SCHOOL_PHOTO_TIMEOUT_S` (default 900) limits the
 reading of one photo. Essays, handwriting practice and multi-step solutions are not supported.
 
+## Advice per pupil after a class test
+
+When a pupil's first attempt is graded (on screen or on paper), the teacher gets advice for that pupil under
+**📊 Thống kê điểm → Gợi ý cho từng em**; the test list shows how many are new. Pupils and parents do not see it.
+
+Code (`app/school/advice.py`) decides per learning outcome: under 50 % of the points needs support, 50–79 % is
+progressing, 80 % or more is secure. The lowest level missed (M1, M2, M3) picks a class activity from
+`app/school/advice_library/lop1.json`. It also flags blank answers, compares with the pupil's own earlier tests, and
+never calls an outcome weak from a single question. The LLM only rewords the result in the background, without the
+pupil's name; when its text fails the checks, the rule-based text stays.
+
+The criteria and activities are a proposal: have a grade 1 teacher review them before real use. The tests do not
+measure reading aloud, handwriting or attitude.
+
 ## Safety layer limits
 
 The keyword safety layer only catches obvious cases; add a learned classifier before real children use the app.
