@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     kid_solution_max_tokens: int = 400    # LLM output cap for the worked solution (up to 6 steps)
     kid_instant_math_hints: bool = True   # "5 + 3"-style sums: hints written by code (instant) instead of the LLM
     kid_instant_first_hint: bool = True   # word problems: hint 1 is a fixed "read the problem" question (instant)
+    # Practice banks (app/kids/elo.py): draw the learner's ability (Thompson sampling) instead of using the estimate.
+    # Off: on simulated children the plain estimate chose better questions (scripts/thompson_sim.py).
+    kid_thompson_enabled: bool = False
     # Family accounts (app/kids/family.py)
     kid_utc_offset_hours: int = 7         # a child's "day" for the daily limit and reports (Vietnam: UTC+7)
     kid_heartbeat_s: int = 60             # the kids screen reports "still open" this often; each beat = this much time
