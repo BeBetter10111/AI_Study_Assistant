@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getErrorMessage, teacherApi } from "../../services/api";
+import ExamAdvice from "./ExamAdvice";
 import { LEVEL_NAMES, fmt } from "./labels";
 
 import { msg } from "../../i18n/language";
@@ -142,6 +143,8 @@ export function ExamStats({ examId }) {
           </tbody>
         </table>
       </div>
+
+      <ExamAdvice examId={examId} />
     </div>
   );
 }
