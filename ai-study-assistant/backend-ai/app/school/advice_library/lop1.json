@@ -1,0 +1,220 @@
+{
+  "grade": 1,
+  "note": "Hoạt động gợi ý cho giáo viên theo yêu cầu cần đạt và mức độ (app/school/advice.py). Bản đề xuất, cần giáo viên lớp 1 duyệt.",
+  "outcomes": {
+    "T1.SO.01": {
+      "practice": "m1_dem",
+      "activities": {
+        "M1": "Cho em đếm que tính, hạt, nắp chai: chạm tay vào từng vật, đếm thành tiếng rồi chọn thẻ số tương ứng. Bắt đầu với nhóm 1–5 vật, sau đó đến 10.",
+        "M2": "Đưa các tranh có số vật xếp lộn xộn, em gạch từng vật đã đếm rồi viết số. Đổi lại: đọc số, em lấy đúng số que tính."
+      }
+    },
+    "T1.SO.02": {
+      "practice": "m1_so_sanh",
+      "activities": {
+        "M1": "Xếp hai hàng que tính thẳng cột, nối một – một để thấy hàng nào thừa ra, rồi đọc “5 lớn hơn 3”.",
+        "M2": "Cho em so sánh hai số bằng thẻ dấu >, <, =, sau mỗi câu đọc lại cả câu thành tiếng và kiểm tra trên tia số 0–10.",
+        "M3": "Chơi “xếp hàng số”: phát 4–5 thẻ số, em xếp từ bé đến lớn, rồi tìm số có thể đứng giữa hai thẻ."
+      }
+    },
+    "T1.SO.03": {
+      "practice": "m1_tach_gop",
+      "activities": {
+        "M1": "Dùng 5–10 hạt chia vào hai tay: “7 gồm 3 và mấy?”. Em mở tay đếm để kiểm tra, rồi ghi vào sơ đồ tách – gộp.",
+        "M2": "Cho em tìm tất cả các cách tách một số (ví dụ 6) thành hai phần và ghi thành bảng, sau đó che một phần để em nói phần còn lại."
+      }
+    },
+    "T1.SO.04": {
+      "practice": null,
+      "practice_text": "Nhẩm nhanh: cộng, trừ trong phạm vi 10",
+      "activities": {
+        "M1": "Làm phép tính bằng que tính hoặc ngón tay: gộp lại là cộng, lấy bớt đi là trừ. Mỗi lần chỉ luyện một loại phép tính với số nhỏ.",
+        "M2": "Luyện nhóm phép tính liên quan (3 + 4, 4 + 3, 7 − 3, 7 − 4) để em thấy mối quan hệ cộng – trừ, mỗi ngày khoảng 5 phút."
+      }
+    },
+    "T1.SO.05": {
+      "practice": null,
+      "practice_text": "Nhẩm nhanh: cộng, trừ trong phạm vi 10",
+      "activities": {
+        "M2": "Hướng dẫn em gạch chân phép tính đầu tiên từ trái sang, ghi kết quả bên trên rồi mới tính tiếp. Kiểm tra lại bằng que tính.",
+        "M3": "Kể tình huống hai bước (“Trên xe có 5 người, lên thêm 2, xuống 3”) để em đóng vai, rồi viết thành một dãy tính."
+      }
+    },
+    "T1.SO.06": {
+      "practice": null,
+      "activities": {
+        "M2": "Cho em kể lại tranh bằng lời: “có…, thêm… / bớt…, còn lại…”, chọn phép cộng hay trừ rồi mới viết phép tính.",
+        "M3": "Đưa một phép tính (ví dụ 6 − 2), em tự nghĩ câu chuyện hoặc vẽ hình phù hợp, sau đó đổi câu chuyện với bạn để giải."
+      }
+    },
+    "T1.SO.07": {
+      "practice": "m1_doc_so",
+      "activities": {
+        "M1": "Dùng bó chục que tính và que rời: em lấy 3 bó và 4 que, nói “3 chục 4 đơn vị”, rồi đọc và viết 34.",
+        "M2": "Cho em phân biệt các cặp dễ nhầm như 25 và 52 bằng bảng chục – đơn vị; luyện đọc “mốt”, “tư”, “lăm” trên bảng số."
+      }
+    },
+    "T1.SO.08": {
+      "practice": "m1_so_sanh",
+      "activities": {
+        "M1": "Biểu diễn hai số bằng bó chục và que rời, so sánh số bó trước, bằng nhau mới so sánh số que.",
+        "M2": "Cho em khoanh chữ số hàng chục trước khi điền dấu; xen kẽ các cặp cùng chục và khác chục.",
+        "M3": "Cho 4–5 số lẫn lộn, em sắp xếp theo thứ tự và giải thích vì sao; hoặc tìm số lớn nhất ghép được từ hai thẻ chữ số."
+      }
+    },
+    "T1.SO.09": {
+      "practice": null,
+      "practice_text": "Phiếu bài tập: cộng, trừ không nhớ trong phạm vi 100",
+      "activities": {
+        "M1": "Đặt tính trên bảng chục – đơn vị cùng que tính; nhắc em viết thẳng cột và tính hàng đơn vị trước.",
+        "M2": "Cho em tìm lỗi trong một phép tính đặt sai cột rồi sửa lại; luyện xen kẽ cộng và trừ không nhớ."
+      }
+    },
+    "T1.SO.10": {
+      "practice": null,
+      "activities": {
+        "M2": "Đọc to bài toán cho em nghe, em gạch chân số đã cho và câu hỏi, vẽ sơ đồ đơn giản rồi mới chọn phép tính.",
+        "M3": "Cho hai bài có cùng số nhưng khác câu hỏi (“tất cả” và “còn lại”), em giải thích vì sao phép tính khác nhau."
+      }
+    },
+    "T1.SO.11": {
+      "practice": null,
+      "practice_text": "Phiếu bài tập: cộng, trừ trong phạm vi 100",
+      "activities": {
+        "M1": "Dùng các bó chục: “3 chục thêm 2 chục là 5 chục”, sau đó viết 30 + 20 = 50.",
+        "M2": "Chơi đi chợ với tờ tiền giấy ghi 10, 20, 50: em nhẩm tổng và số còn lại, nói cách nhẩm thành tiếng."
+      }
+    },
+    "T1.HH.01": {
+      "practice": null,
+      "activities": {
+        "M1": "Chơi “làm theo lời cô”: đặt quyển sách trên, dưới, trước, sau hộp bút; giơ tay phải, tay trái.",
+        "M2": "Cho em nhìn tranh và tự nói câu tả vị trí của từng vật; đổi vật làm mốc để em thấy vị trí thay đổi theo."
+      }
+    },
+    "T1.HH.02": {
+      "practice": "m1_hinh",
+      "activities": {
+        "M1": "Cho em sờ và phân loại hình bằng bìa, đếm số cạnh, rồi tìm đồ vật trong lớp có mặt giống hình đó.",
+        "M2": "Đưa hình xoay nghiêng, khác màu, khác cỡ để em gọi tên và nói dấu hiệu nhận ra hình.",
+        "M3": "Cho em đếm hình trong hình ghép: tô màu từng hình đã đếm, tìm thêm hình lớn ghép từ các hình nhỏ."
+      }
+    },
+    "T1.HH.03": {
+      "practice": null,
+      "activities": {
+        "M1": "Cho em cầm hộp sữa, xúc xắc, hộp phấn; quan sát các mặt rồi xếp vào nhóm khối lập phương hoặc khối hộp chữ nhật.",
+        "M2": "Cho em xếp mô hình từ các khối, đếm từng loại khối đã dùng; nhắc em phân biệt khối với hình phẳng trên giấy."
+      }
+    },
+    "T1.HH.04": {
+      "practice": null,
+      "activities": {
+        "M1": "Đặt hai vật sát nhau, một đầu bằng nhau, để so sánh dài hơn, ngắn hơn; làm với bút, thước, dây.",
+        "M2": "Hướng dẫn em đặt vạch 0 của thước trùng một đầu vật rồi đọc số ở đầu kia; đo 3–4 đồ vật và ghi kèm “cm”.",
+        "M3": "Cho em ước lượng trước rồi đo kiểm tra, hoặc đo vật không đặt ở vạch 0 bằng cách đếm số khoảng 1 cm."
+      }
+    },
+    "T1.HH.05": {
+      "practice": "m1_xem_gio",
+      "activities": {
+        "M1": "Dùng đồng hồ mô hình: chỉ rõ kim ngắn, kim dài; để kim dài ở số 12 và quay kim ngắn cho em đọc giờ.",
+        "M2": "Gắn giờ với việc trong ngày: em quay kim đến giờ vào lớp, giờ ăn trưa; so sánh hai đồng hồ dễ nhầm kim."
+      }
+    },
+    "T1.HH.06": {
+      "practice": "m1_ngay_tuan",
+      "activities": {
+        "M1": "Mỗi sáng em gắn thẻ thứ và ngày lên bảng lịch của lớp, đọc to “hôm nay là thứ…, ngày…”.",
+        "M2": "Hỏi hôm qua, ngày mai là thứ mấy; em chỉ trên dải bảy ngày xếp vòng tròn.",
+        "M3": "Cho một tờ lịch và thời khoá biểu, em trả lời “còn mấy ngày nữa đến…” bằng cách đếm từng ngày."
+      }
+    },
+    "V1.AV.01": {
+      "practice": "tv_am_dau",
+      "activities": {
+        "M1": "Ôn từng nhóm 2–3 âm bằng thẻ chữ kèm hình: cô đọc mẫu, em nhìn miệng, đọc lại và chỉ đúng chữ.",
+        "M2": "Cho em phân biệt các chữ dễ nhầm (b/d, p/q, ch/tr) qua trò chơi nghe và nhặt thẻ, rồi tìm tiếng chứa âm đó."
+      }
+    },
+    "V1.AV.02": {
+      "practice": "tv_ghep_tieng",
+      "activities": {
+        "M1": "Dùng bộ thẻ âm – vần – thanh: em ghép và đánh vần từng bước “bờ – a – ba – huyền – bà”.",
+        "M2": "Giữ nguyên tiếng, chỉ thay dấu thanh (ba, bà, bá, bả) để em nghe, đọc và chọn hình đúng nghĩa.",
+        "M3": "Cho một vần và vài âm đầu, em ghép thành nhiều tiếng, chọn tiếng có nghĩa và nói một câu với tiếng đó."
+      }
+    },
+    "V1.AV.03": {
+      "practice": "tv_van",
+      "activities": {
+        "M1": "Đọc mẫu vần, em phân tích vần gồm những âm nào, tô màu phần vần trong 4–5 tiếng quen thuộc.",
+        "M2": "Cho em xếp các thẻ từ vào nhóm theo vần, chú ý cặp dễ nhầm như an/ang, at/ac.",
+        "M3": "Chơi “tiếp sức tìm từ”: em tự tìm thêm từ có vần đã học rồi đặt câu nói với một từ."
+      }
+    },
+    "V1.AV.04": {
+      "practice": "tv_ng_ngh",
+      "activities": {
+        "M1": "Nhắc quy tắc bằng thẻ: k, gh, ngh đứng trước i, e, ê; em xếp thẻ chữ đầu trước thẻ vần cho đúng.",
+        "M2": "Cho em điền chữ đầu vào từ có hình minh hoạ, sau mỗi từ nói lý do chọn chữ đó.",
+        "M3": "Đưa câu ngắn có một từ viết sai, em tìm, sửa và giải thích theo quy tắc."
+      }
+    },
+    "V1.AV.05": {
+      "practice": null,
+      "activities": {
+        "M1": "Cho em dùng bút màu khoanh chữ cái đầu câu và chữ đầu của tên riêng trong 2–3 câu ngắn.",
+        "M2": "Đưa câu viết thiếu chữ hoa để em sửa lại; cho em viết tên mình, tên bạn và tên trường."
+      }
+    },
+    "V1.TC.01": {
+      "practice": "tv_read_word",
+      "activities": {
+        "M1": "Cho em nối từ với tranh hoặc làm động tác theo từ; mỗi lần 4–5 từ cùng chủ đề.",
+        "M2": "Cho em chọn từ khác nhóm và nói vì sao, hoặc giải nghĩa từ bằng lời của mình kèm ví dụ."
+      }
+    },
+    "V1.TC.02": {
+      "practice": "tv_read_word",
+      "activities": {
+        "M2": "Đọc câu còn thiếu với từng từ gợi ý để em nghe câu nào hợp nghĩa, rồi đọc lại cả câu hoàn chỉnh.",
+        "M3": "Cho em tự tìm từ điền vào câu khi không có gợi ý, và thử thay bằng từ khác mà câu vẫn đúng."
+      }
+    },
+    "V1.TC.03": {
+      "practice": null,
+      "activities": {
+        "M2": "Cho em xếp 3–4 thẻ từ thành câu, đọc to để kiểm tra, rồi gắn dấu chấm hoặc dấu chấm hỏi theo giọng đọc.",
+        "M3": "Cho 5–6 thẻ từ để em xếp thành câu, đổi câu kể thành câu hỏi và chọn dấu câu phù hợp."
+      }
+    },
+    "V1.DH.01": {
+      "practice": "tv_read_detail",
+      "activities": {
+        "M1": "Đọc từng câu ngắn, dừng lại hỏi “Ai? Làm gì? Ở đâu?”; em chỉ tay vào câu có câu trả lời.",
+        "M2": "Cho em gạch chân câu chứa thông tin trước khi chọn đáp án, rồi trả lời lại bằng lời của mình."
+      }
+    },
+    "V1.DH.02": {
+      "practice": "tv_read_main",
+      "activities": {
+        "M2": "Sau khi đọc, hỏi “Bài nói về ai hoặc điều gì nhiều nhất?”; em chọn tranh hoặc tên bài phù hợp.",
+        "M3": "Cho em tự đặt một tên khác cho bài đọc và nói câu nào trong bài giúp em nghĩ ra tên đó."
+      }
+    },
+    "V1.DH.03": {
+      "practice": "tv_read_infer",
+      "activities": {
+        "M3": "Hỏi “Nếu là bạn nhỏ trong bài, em sẽ làm gì? Vì sao?”; cho em đóng vai hoặc kể một việc giống vậy của mình."
+      }
+    },
+    "V1.DH.04": {
+      "practice": "tv_read_detail",
+      "activities": {
+        "M1": "Cắt bài thành 3 tranh hoặc 3 câu, em xếp lại theo thứ tự và kể với các từ “đầu tiên, sau đó, cuối cùng”.",
+        "M2": "Cho em đánh số thứ tự các việc ngay trong bài đọc, rồi trả lời việc nào xảy ra trước hoặc sau một việc."
+      }
+    }
+  }
+}
