@@ -174,6 +174,11 @@ function ExamList({ cls, onOpen }) {
                 </td>
                 <td>
                   {e.done}/{cls.student_count}
+                  {e.advice_new > 0 && (
+                    <div>
+                      <span className="badge badge--ok">{t("{n} gợi ý mới", { n: e.advice_new })}</span>
+                    </div>
+                  )}
                 </td>
               </tr>
             ))}
