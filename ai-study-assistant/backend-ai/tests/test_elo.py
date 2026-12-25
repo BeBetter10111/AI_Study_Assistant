@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 import app.core.database as coredb
+from app.config import settings
 from app.kids import elo, math1, phonics
 from app.models.models import EloRating
 from tests.family_fixtures import linked_child
@@ -74,6 +75,66 @@ def test_missed_questions_still_come_back_first():
     session = math1.BANK.build_session(1, topic.code, history, random.Random(3), size=3,
                                        predict=lambda it: 0.99)   # Elo calls it easy; it was missed anyway
     assert missed.id in {it.id for it in session}
+
+
+# --- Thompson sampling ----------------------------------------------------------------------------------------------
+def test_uncertainty_shrinks_with_answers_down_to_a_floor():
+    assert elo.variance(0) == elo.DRAW_VAR_0
+    assert elo.variance(0) > elo.variance(5) > elo.variance(50)
+    assert elo.variance(10_000) == elo.DRAW_VAR_MIN
+
+
+def test_draws_spread_less_for_a_well_known_child_and_never_go_far_above():
+    def draws(n):
+        rng = random.Random(4)
+        return [elo.draw(elo.Rating(1.0, n), rng) for _ in range(2000)]
+
+    new, known = draws(0), draws(200)
+    assert max(new) <= 1.0 + elo.DRAW_MAX_UP and max(known) <= 1.0 + elo.DRAW_MAX_UP
+    assert max(new) - min(new) > 2 * (max(known) - min(known))
+
+
+def test_one_ability_is_drawn_per_topic_and_the_seed_decides_it():
+    items = math1.BANK.topics_for_grade(1)[0].items[:5]
+    ratings = elo.Ratings()
+
+    def chances(seed):
+        predict = ratings.sampler("kid", "math", [it.skill for it in items], random.Random(seed))
+        return [predict(it) for it in items]
+
+    assert len(set(chances(1))) == 1          # unrated questions of one topic: the same chance
+    assert chances(1) == chances(1)
+    assert len({chances(seed)[0] for seed in range(20)}) > 5
+
+
+def test_missed_questions_come_back_with_thompson_sampling():
+    topic = math1.BANK.topics_for_grade(1)[0]
+    missed = topic.items[-1]
+    predict = elo.Ratings().sampler("kid", "math", [topic.code], random.Random(5))
+    session = math1.BANK.build_session(1, topic.code, [(missed.skill, missed.id, False)], random.Random(5), size=3,
+                                       predict=predict)
+    assert missed.id in {it.id for it in session}
+
+
+async def test_predictor_without_rng_uses_the_estimate(app_client):
+    items = math1.BANK.topics_for_grade(1)[0].items[:3]
+    async with coredb.async_session() as db:
+        plain = await elo.predictor(db, uuid.uuid4(), "math", items)
+        drawn = await elo.predictor(db, uuid.uuid4(), "math", items, random.Random(1))
+    assert [plain(it) for it in items] == [0.5] * 3
+    assert drawn(items[0]) != 0.5
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_the_setting_turns_drawing_on_and_off(app_client, no_rate_limit, monkeypatch, enabled):
+    drawn = []
+    real = elo.draw
+    monkeypatch.setattr(elo, "draw", lambda learner, rng: drawn.append(1) or real(learner, rng))
+    monkeypatch.setattr(settings, "kid_thompson_enabled", enabled)
+    headers, _ = await _register(app_client, f"kidts{int(enabled)}", 1)
+    res = await app_client.post("/api/kids/math/start", headers=headers, json={})
+    assert res.status_code == 200 and res.json()["items"]
+    assert bool(drawn) is enabled
 
 
 # --- endpoints -------------------------------------------------------------------------------------------------------
