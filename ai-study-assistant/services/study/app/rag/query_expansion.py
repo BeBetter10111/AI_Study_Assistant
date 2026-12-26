@@ -12,9 +12,9 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 
 import httpx
+from asa_common.text import fold_diacritics
 
 from app.config import settings
-from app.rag.hybrid import fold_diacritics
 
 logger = logging.getLogger(__name__)
 
