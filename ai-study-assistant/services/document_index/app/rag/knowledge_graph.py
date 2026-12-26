@@ -18,15 +18,16 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from asa_common.text import fold_diacritics
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, create_engine, delete, select, tuple_
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models.models import Document, KGEdge, KGNode
-from app.rag.hybrid import fold_diacritics
+from app.models import KGEdge, KGNode
+from app.state import index_engine
 
 logger = logging.getLogger(__name__)
 
@@ -198,21 +199,6 @@ class _LLMGraphBatch(BaseModel):
     triples: List[_LLMTriple] = Field(default_factory=list)
 
 
-# Sync DB (Celery worker + threadpool from API)
-_sync_engine = None
-
-
-def _get_sync_engine():
-    if settings.index_database_url:
-        from app.document_index.state import index_engine
-
-        return index_engine()
-    global _sync_engine
-    if _sync_engine is None:
-        _sync_engine = create_engine(settings.database_url.replace("+asyncpg", ""), pool_pre_ping=True)
-    return _sync_engine
-
-
 # Extraction
 def extract_heuristic(chunks: Sequence[Any]) -> ExtractedGraph:
     """Rule-based triples from chunk text (no LLM). ``chunks`` are ``ChunkData`` or str."""
@@ -249,7 +235,7 @@ def extract_heuristic(chunks: Sequence[Any]) -> ExtractedGraph:
 
 def extract_with_llm(chunks: Sequence[Any]) -> ExtractedGraph:
     """Structured LLM extraction over the first ``kg_max_chunks_per_doc`` content chunks."""
-    from app.core.llm_engine import llm_engine
+    from asa_common.llm_engine import llm_engine
 
     content_chunks = [
         (i, getattr(c, "content", str(c)))
@@ -321,16 +307,16 @@ def extract_graph(chunks: Sequence[Any]) -> ExtractedGraph:
 def clear_document_graph(session: Session, document_id: str, owner_id: str) -> None:
     # Edges first (FK), then nodes.
     session.execute(
-        delete(KGEdge).where(KGEdge.document_id == document_id, KGEdge.owner_id == owner_id)
+        delete(KGEdge).where(KGEdge.document_id == uuid.UUID(str(document_id)), KGEdge.owner_id == uuid.UUID(str(owner_id)))
     )
     session.execute(
-        delete(KGNode).where(KGNode.document_id == document_id, KGNode.owner_id == owner_id)
+        delete(KGNode).where(KGNode.document_id == uuid.UUID(str(document_id)), KGNode.owner_id == uuid.UUID(str(owner_id)))
     )
 
 
 def delete_document_graph(document_id: str, through_revision: int) -> None:
     document_uuid = uuid.UUID(document_id)
-    with Session(_get_sync_engine()) as session:
+    with Session(index_engine()) as session:
         for model in (KGEdge, KGNode):
             session.execute(delete(model).where(
                 model.document_id == document_uuid, model.index_revision <= through_revision,
@@ -362,7 +348,7 @@ def persist_graph(
 
     owns_session = session is None
     if owns_session:
-        session = Session(_get_sync_engine())
+        session = Session(index_engine())
     assert session is not None
 
     try:
@@ -496,26 +482,12 @@ def _mirror_to_neo4j(document_id: str, owner_id: str, graph: ExtractedGraph, ind
 
 # Query-time facts + mindmap
 def _match_seed_nodes(
-    session: Session,
-    owner_id: str | None,
-    query: str,
-    document_id: Optional[str] = None,
-    limit: int = 8,
-    document_scope: Optional[ColumnElement[bool]] = None,
-    published: list[tuple[uuid.UUID, int]] | None = None,
+    session: Session, query: str, published: list[tuple[uuid.UUID, int]], limit: int = 8,
 ) -> List[KGNode]:
     tokens = [t for t in _WORD_RE.findall(fold_diacritics(query.lower())) if t not in _STOP and len(t) > 1]
     if not tokens:
         return []
-    q = select(KGNode)
-    if owner_id is not None:
-        q = q.where(KGNode.owner_id == owner_id)
-    if published is not None:
-        q = q.where(tuple_(KGNode.document_id, KGNode.index_revision).in_(published))
-    if document_id:
-        q = q.where(KGNode.document_id == document_id)
-    if document_scope is not None:
-        q = q.where(KGNode.document_id.in_(select(Document.id).where(document_scope)))
+    q = select(KGNode).where(tuple_(KGNode.document_id, KGNode.index_revision).in_(published))
     nodes = list(session.scalars(q).all())
     scored: List[Tuple[int, KGNode]] = []
     for node in nodes:
@@ -529,24 +501,18 @@ def _match_seed_nodes(
 
 def facts_for_query(
     query: str,
-    owner_id: str | None,
-    document_id: Optional[str] = None,
+    published: list[tuple[uuid.UUID, int]],
     hops: Optional[int] = None,
     max_facts: Optional[int] = None,
-    *,
-    document_scope: Optional[ColumnElement[bool]] = None,
-    published: list[tuple[uuid.UUID, int]] | None = None,
 ) -> List[str]:
-    """Return human-readable facts ``A --relation--> B`` near query concepts."""
-    if not settings.kg_enabled or not (owner_id or published) or not (query or "").strip():
+    """Human-readable facts ``A --relation--> B`` near query concepts, from these (document, revision) pairs only."""
+    if not settings.kg_enabled or not published or not (query or "").strip():
         return []
     hops = settings.kg_hops if hops is None else hops
     max_facts = settings.kg_max_facts if max_facts is None else max_facts
     try:
-        with Session(_get_sync_engine()) as session:
-            seeds = _match_seed_nodes(
-                session, owner_id, query, document_id, document_scope=document_scope, published=published,
-            )
+        with Session(index_engine()) as session:
+            seeds = _match_seed_nodes(session, query, published)
             if not seeds:
                 return []
             frontier: Set[uuid.UUID] = {n.id for n in seeds}
@@ -559,15 +525,8 @@ def facts_for_query(
                     break
                 edge_q = select(KGEdge).where(
                     (KGEdge.source_id.in_(frontier)) | (KGEdge.target_id.in_(frontier)),
+                    tuple_(KGEdge.document_id, KGEdge.index_revision).in_(published),
                 )
-                if owner_id is not None:
-                    edge_q = edge_q.where(KGEdge.owner_id == owner_id)
-                if published is not None:
-                    edge_q = edge_q.where(tuple_(KGEdge.document_id, KGEdge.index_revision).in_(published))
-                if document_id:
-                    edge_q = edge_q.where(KGEdge.document_id == document_id)
-                if document_scope is not None:
-                    edge_q = edge_q.where(KGEdge.document_id.in_(select(Document.id).where(document_scope)))
                 edges = list(session.scalars(edge_q).all())
                 next_frontier: Set[uuid.UUID] = set()
                 needed: Set[uuid.UUID] = set()
@@ -623,7 +582,7 @@ def _rank_for_mindmap(
 
 
 def mindmap_for_document(
-    document_id: str, owner_id: str, max_nodes: int = MINDMAP_MAX_NODES, *, index_revision: int | None = None,
+    document_id: str, owner_id: str, index_revision: int, max_nodes: int = MINDMAP_MAX_NODES,
 ) -> Dict[str, Any]:
     """Serialise the document graph for a mindmap UI: ``{nodes, edges, stats}``.
 
@@ -632,12 +591,12 @@ def mindmap_for_document(
     if not owner_id or not document_id:
         return empty
     try:
-        with Session(_get_sync_engine()) as session:
-            node_query = select(KGNode).where(KGNode.document_id == document_id, KGNode.owner_id == owner_id)
-            edge_query = select(KGEdge).where(KGEdge.document_id == document_id, KGEdge.owner_id == owner_id)
-            if index_revision is not None:
-                node_query = node_query.where(KGNode.index_revision == index_revision)
-                edge_query = edge_query.where(KGEdge.index_revision == index_revision)
+        with Session(index_engine()) as session:
+            document, owner = uuid.UUID(str(document_id)), uuid.UUID(str(owner_id))
+            node_query, edge_query = (
+                select(model).where(model.document_id == document, model.owner_id == owner,
+                                    model.index_revision == index_revision) for model in (KGNode, KGEdge)
+            )
             nodes = list(session.scalars(node_query).all())
             edges = list(session.scalars(edge_query).all())
             node_payload = [
@@ -674,9 +633,3 @@ def mindmap_for_document(
         logger.warning("mindmap_for_document failed: %s", exc)
         return empty
 
-
-def format_facts_block(facts: Iterable[str]) -> str:
-    lines = [f for f in facts if f]
-    if not lines:
-        return ""
-    return "Knowledge-graph relations:\n" + "\n".join(f"- {line}" for line in lines)
