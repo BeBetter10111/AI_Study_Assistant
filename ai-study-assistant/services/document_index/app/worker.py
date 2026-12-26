@@ -1,16 +1,10 @@
 import logging
 import sys
 from contextlib import contextmanager
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
-from billiard.exceptions import SoftTimeLimitExceeded
-from minio.error import S3Error
-from sqlalchemy import select, text
-from sqlalchemy.orm import Session
-
-from app.config import settings
-from app.document_index.catalog import utcnow
-from app.document_index.contracts import (
+from asa_common.file_check import UnreadableDocument
+from asa_common.index_contracts import (
     COMMAND_TASK,
     POSITION,
     PROBE_TASK,
@@ -20,17 +14,46 @@ from app.document_index.contracts import (
     Event,
     Status,
 )
-from app.document_index.pipeline import extract_chunks
-from app.document_index.queue import publish, verified_message, worker_app
-from app.document_index.state import Job, index_engine, migrate
+from asa_common.index_queue import publish, verified_message, worker_app
+from billiard.exceptions import SoftTimeLimitExceeded
+from minio.error import S3Error
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models import Job
+from app.pipeline import extract_chunks
 from app.rag import knowledge_graph
-from app.rag.file_check import UnreadableDocument
 from app.rag.vector_store import vector_store
-from app.worker.tasks import failure_reason
+from app.state import index_engine, migrate
 
 logger = logging.getLogger(__name__)
 app = worker_app("document_index")
 MAX_ATTEMPTS = 4
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def failure_reason(exc: BaseException) -> str:
+    """Why processing failed, in words for the uploader (shown on the document list and the admin library page)."""
+    if isinstance(exc, UnreadableDocument):
+        return str(exc)
+    name = type(exc).__name__
+    text = str(exc)
+    if isinstance(exc, ValueError) and "No valid chunks" in text:
+        return ("No text could be extracted: the file is empty, damaged, or only has images that OCR could not "
+                "read.")
+    if "Unsupported file format" in text:
+        return "This file format is not supported."
+    if "timed out" in text.lower() or "Timeout" in name:
+        return "A service timed out while indexing the document (the server was busy). Please upload it again."
+    if name == "OperationalError":
+        return "The database connection dropped while processing. Please upload the document again."
+    if name in ("S3Error", "NoSuchKey") or "NoSuchKey" in text:
+        return "The stored file could not be found. Please upload the document again."
+    return f"Processing failed ({name}). Please upload the document again; if it keeps failing, contact support."
 
 
 @contextmanager
