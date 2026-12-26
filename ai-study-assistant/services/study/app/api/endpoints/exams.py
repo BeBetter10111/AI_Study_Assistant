@@ -8,6 +8,10 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional
 
+from asa_common.concurrency import llm_slot, user_request
+from asa_common.llm_engine import llm_engine
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -16,14 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
 from app.api.endpoints.quiz import QuizSchema
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.core.concurrency import llm_slot, user_request
-from app.core.llm_engine import llm_engine
 from app.document_index import client as index_client
 from app.exams import logic
-from app.models.models import Document, Exam, ExamAttempt, ExamQuestion, User
-from app.rag.vector_store import vector_store
+from app.models import Document, Exam, ExamAttempt, ExamQuestion
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -90,7 +90,7 @@ def _uuid(value: str, what: str = "id") -> uuid.UUID:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid {what}.") from None
 
 
-async def _owned_exam(db: AsyncSession, exam_id: str, user: User) -> Exam:
+async def _owned_exam(db: AsyncSession, exam_id: str, user: Principal) -> Exam:
     exam = (await db.execute(
         select(Exam).where(Exam.id == _uuid(exam_id, "exam_id"), Exam.owner_id == user.id)
     )).scalar_one_or_none()
@@ -119,12 +119,8 @@ def _public(exam: Exam, questions: List[ExamQuestion], skipped: Optional[List[st
     )
 
 
-def _generate_topic_questions(
-    topic: str, count: int, document_id: Optional[str], owner_id: str, *, hits=None,
-) -> List[Dict[str, Any]]:
-    """Blocking: retrieve context for one syllabus topic and ask the LLM for ``count`` valid MCQs."""
-    if hits is None:
-        hits = vector_store.search_similar_chunks(query=topic, limit=6, document_id=document_id, owner_id=owner_id)
+def _generate_topic_questions(topic: str, count: int, hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Blocking: ask the LLM for ``count`` valid MCQs on one syllabus topic, from the passages found for it."""
     if not hits:
         return []
     context = "\n\n".join(h["content"] for h in hits)
@@ -146,7 +142,7 @@ def _generate_topic_questions(
 @limiter.limit("6/minute")
 async def generate_exam(
     request: Request, payload: GenerateExamRequest,
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user),
 ):
     """Generate an exam from a syllabus: topics are parsed, questions are allocated evenly and generated per topic."""
     topics = logic.parse_syllabus(payload.syllabus, settings.exam_max_topics)
@@ -166,21 +162,14 @@ async def generate_exam(
     if count >= settings.max_exams_per_user:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You have reached the maximum number of exams. Please delete some old ones.")
 
-    owner_id = str(current_user.id)
     generated: List[Dict[str, Any]] = []
     skipped: List[str] = []
     seen = set()
-    with user_request(owner_id):
+    with user_request(str(current_user.id)):
         for topic, n in logic.allocate_questions(total, topics):
             try:
-                args = {}
-                if index_client.scoped_reads_enabled():
-                    args["hits"] = await index_client.search(
-                        current_user.id, topic, 6, payload.document_id, policy="owner",
-                    )
-                items = await run_in_threadpool(
-                    _generate_topic_questions, topic, n, payload.document_id, owner_id, **args,
-                )
+                hits = await index_client.search(current_user, topic, 6, payload.document_id, policy="owner")
+                items = await run_in_threadpool(_generate_topic_questions, topic, n, hits)
             except HTTPException:
                 raise
             except Exception as exc:  # noqa: BLE001 - one bad topic must not kill the whole exam
@@ -219,7 +208,7 @@ async def generate_exam(
 
 @router.get("", response_model=List[ExamSummary])
 @limiter.limit("120/minute")
-async def list_exams(request: Request, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def list_exams(request: Request, db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     exams = list((await db.execute(
         select(Exam).where(Exam.owner_id == current_user.id).order_by(Exam.created_at.desc()).limit(200)
     )).scalars())
@@ -244,7 +233,7 @@ async def list_exams(request: Request, db: AsyncSession = Depends(get_db), curre
 @limiter.limit("60/minute")
 async def weak_topics_report(
     request: Request, exam_id: Optional[str] = None, document_id: Optional[str] = None,
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user),
 ):
     """Per-topic accuracy over the user's attempts, weakest first (Beta-smoothed, with Wilson interval)."""
     query = select(ExamAttempt).where(ExamAttempt.owner_id == current_user.id)
@@ -271,7 +260,7 @@ async def weak_topics_report(
 @router.get("/{exam_id}", response_model=ExamPublic)
 @limiter.limit("120/minute")
 async def get_exam(request: Request, exam_id: str, db: AsyncSession = Depends(get_db),
-                   current_user: User = Depends(get_current_user)):
+                   current_user: Principal = Depends(get_current_user)):
     exam = await _owned_exam(db, exam_id, current_user)
     return _public(exam, await _questions(db, exam.id))
 
@@ -280,7 +269,7 @@ async def get_exam(request: Request, exam_id: str, db: AsyncSession = Depends(ge
 @limiter.limit("30/minute")
 async def submit_exam(
     request: Request, exam_id: str, payload: SubmitExamRequest,
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user),
 ):
     """Grade on the server; returns the score, per-topic breakdown, weak topics and the answer review."""
     exam = await _owned_exam(db, exam_id, current_user)
@@ -330,7 +319,7 @@ async def submit_exam(
 @router.delete("/{exam_id}", status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit("60/minute")
 async def delete_exam(request: Request, exam_id: str, db: AsyncSession = Depends(get_db),
-                      current_user: User = Depends(get_current_user)):
+                      current_user: Principal = Depends(get_current_user)):
     exam = await _owned_exam(db, exam_id, current_user)
     # Explicit child deletes keep this correct on databases without FK enforcement (SQLite in tests).
     await db.execute(delete(ExamAttempt).where(ExamAttempt.exam_id == exam.id))
