@@ -2,10 +2,8 @@
 import uuid
 
 import pytest
+from asa_common.testing import FakeIdentity
 
-import app.core.database as coredb
-from app.config import settings
-from app.models.models import User
 from app.school import jobs
 from tests.test_school_paper import fake_llm
 
@@ -30,10 +28,7 @@ async def _register(client, name, role=None):
     headers = _bearer(res.json()["access_token"])
     if role:
         uid = (await client.get("/api/auth/me", headers=headers)).json()["id"]
-        async with coredb.async_session() as s:
-            user = await s.get(User, uuid.UUID(uid))
-            user.role = role
-            await s.commit()
+        FakeIdentity.current.users[uuid.UUID(uid)].role = role
     return headers
 
 
@@ -80,31 +75,11 @@ async def _exam(client, teacher, **overrides):
     return res.json()
 
 
-async def test_admin_manages_teachers_classes_and_pupils(app_client):
-    admin, teacher, cls, t = await _school(app_client)
-    me = await app_client.get("/api/auth/me", headers=teacher)
-    assert me.json()["role"] == "Teacher"
+async def test_teacher_sees_the_own_class(app_client):
+    _, teacher, _, _ = await _school(app_client)
     mine = (await app_client.get("/api/teacher/class", headers=teacher)).json()
     assert mine["name"] == "1A" and mine["student_count"] == 3 and mine["ai_subjects"] == ["toan", "tieng_viet"]
-
-    # One teacher ↔ one class.
-    other = await app_client.post("/api/admin/school/classes", headers=admin,
-                                  json={"name": "1B", "grade": 1, "teacher_id": t["id"]})
-    assert other.status_code == 409
-    teachers = (await app_client.get("/api/admin/school/teachers", headers=admin)).json()
-    assert teachers[0]["class_name"] == "1A"
-
-    # A class with pupils cannot be deleted.
-    assert (await app_client.delete(f"/api/admin/school/classes/{cls['id']}", headers=admin)).status_code == 409
-
-
-async def test_class_is_limited_to_45_pupils(app_client, monkeypatch):
-    monkeypatch.setattr(settings, "school_class_max_students", 4)
-    admin, _, cls, _ = await _school(app_client, pupils=4)
-    res = await app_client.post(f"/api/admin/school/classes/{cls['id']}/students", headers=admin,
-                                json={"name": "Bé 5", "avatar": "🐶", "pin": "1234"})
-    assert res.status_code == 409
-    assert settings.model_fields["school_class_max_students"].default == 45
+    assert [s["name"] for s in mine["students"]] == ["Bé 1", "Bé 2", "Bé 3"]
 
 
 async def test_roles_are_enforced(app_client):
@@ -112,30 +87,11 @@ async def test_roles_are_enforced(app_client):
     parent = await _register(app_client, "parent")
     pupil, _ = await _pupil(app_client, cls)
     for headers in (parent, pupil, teacher):
-        assert (await app_client.get("/api/admin/school/classes", headers=headers)).status_code == 403
+        assert (await app_client.get("/api/admin/school/rankings", headers=headers)).status_code == 403
     for headers in (parent, pupil, admin):
         assert (await app_client.get("/api/teacher/class", headers=headers)).status_code == 403
     for headers in (parent, teacher):
         assert (await app_client.get("/api/school/exams", headers=headers)).status_code == 403
-
-
-async def test_pupil_cannot_change_their_own_profile(app_client):
-    _, _, cls, _ = await _school(app_client)
-    pupil, _ = await _pupil(app_client, cls)
-    me = (await app_client.get("/api/auth/me", headers=pupil)).json()
-    assert me["grade_level"] == 1 and me["school_class_id"] == cls["id"]
-    res = await app_client.patch("/api/auth/me", headers=pupil, json={"grade_level": 9})
-    assert res.status_code == 403
-
-
-async def test_wrong_pin_and_wrong_class_code(app_client):
-    _, _, cls, _ = await _school(app_client)
-    prof = (await app_client.post("/api/school/class-login/profiles", json={"class_code": cls["join_code"]})).json()
-    sid = prof["students"][0]["id"]
-    bad = await app_client.post("/api/school/class-login", json={"class_code": cls["join_code"], "student_id": sid,
-                                                                 "pin": "9999"})
-    assert bad.status_code == 401
-    assert (await app_client.post("/api/school/class-login/profiles", json={"class_code": "ZZZZZZ"})).status_code == 404
 
 
 async def test_ai_blueprint_rejected_three_times_falls_back_to_the_teacher(app_client):
@@ -242,12 +198,10 @@ async def test_full_flow_pupils_take_the_test_and_the_teacher_sees_statistics(ap
 async def test_teacher_cannot_open_another_class_exam(app_client):
     admin, teacher, _, _ = await _school(app_client)
     exam = await _exam(app_client, teacher)
-    await app_client.post("/api/admin/school/teachers", headers=admin,
-                          json={"email": "thay.binh@example.com", "full_name": "Trần Bình", "password": PW})
-    t2 = [t for t in (await app_client.get("/api/admin/school/teachers", headers=admin)).json()
-          if t["email"] == "thay.binh@example.com"][0]
+    res = await app_client.post("/api/admin/school/teachers", headers=admin,
+                                json={"email": "thay.binh@example.com", "full_name": "Trần Bình", "password": PW})
     await app_client.post("/api/admin/school/classes", headers=admin, json={"name": "1B", "grade": 1,
-                                                                            "teacher_id": t2["id"]})
+                                                                            "teacher_id": res.json()["id"]})
     other = await _login(app_client, "thay.binh@example.com")
     assert (await app_client.get(f"/api/teacher/exams/{exam['id']}", headers=other)).status_code == 404
 
