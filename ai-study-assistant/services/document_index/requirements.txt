@@ -1,0 +1,34 @@
+# asa_common (libs/) plus what reading, embedding and searching documents needs. torch comes from the CPU index
+# (see the Dockerfile).
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+pydantic-settings==2.5.2
+sqlalchemy==2.0.35
+asyncpg==0.29.0
+psycopg2-binary==2.9.9
+redis==5.0.8
+celery==5.4.0
+# Celery accepts newer kombu versions that need redis-py>=6.4 and fail at start-up with the redis version above.
+kombu==5.4.2
+httpx==0.27.2
+minio==7.2.9
+slowapi==0.1.9
+qdrant-client==1.11.2
+PyMuPDF==1.23.8
+python-docx==1.1.0
+python-pptx==0.6.23
+# OCR of scanned pages; the tesseract binary is installed in the Dockerfile.
+pytesseract==0.3.13
+Pillow==10.4.0
+langchain-text-splitters==0.3.0
+tiktoken==0.7.0
+torch==2.4.0
+transformers==4.45.1
+sentence-transformers==3.1.1
+# INT8 embeddings and re-ranker on CPU (app/rag/onnx_models.py); onnx is only for scripts/quantize_models.py.
+onnxruntime==1.20.1
+onnx==1.17.0
+numpy==1.26.4
+# Optional Neo4j mirror of the knowledge graph (KG_BACKEND=neo4j).
+# neo4j==5.25.0
