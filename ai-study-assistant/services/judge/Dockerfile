@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1.7
 # Judge service: runs untrusted code (student submissions, AI-written solutions/generators) inside nsjail.
-# The image contains ONLY the `judge/` package — no backend code, no DB credentials, no AI models.
+# The image contains ONLY the `judge/` package — no code of the other services, no DB credentials, no AI models.
 #
-#   docker build -f Dockerfile.judge -t asa_judge ./backend-ai
+#   docker build -f services/judge/Dockerfile -t asa_judge services/judge
 #
 # Both stages use the same Debian release so the nsjail binary links against matching shared libraries.
 
