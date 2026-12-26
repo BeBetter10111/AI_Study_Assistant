@@ -3,7 +3,7 @@ import pytest
 
 from app.practice.checker import AC, CE, RE, SE, TLE, WA, JudgeCase, compare, grade, mismatch_kind
 from app.practice.diagnosis import analyze_code, diagnose, find_counterexample, parse_traceback, size_schedule
-from app.practice.judge_client import LocalJudgeClient
+from tests.practice_fixtures import LocalJudgeClient
 
 
 def test_compare_modes():
