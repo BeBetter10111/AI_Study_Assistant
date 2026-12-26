@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.models.models import UserRLState
+from app.models import UserRLState
 
 logger = logging.getLogger(__name__)
 
