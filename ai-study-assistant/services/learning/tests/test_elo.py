@@ -8,7 +8,7 @@ from sqlalchemy import select
 import app.core.database as coredb
 from app.config import settings
 from app.kids import elo, math1, phonics
-from app.models.models import EloRating
+from app.models import EloRating
 from tests.family_fixtures import linked_child
 
 PW = "hunter22"
