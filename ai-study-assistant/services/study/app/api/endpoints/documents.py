@@ -1,37 +1,33 @@
-import functools
 import logging
 import mimetypes
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import quote
 
+from asa_common import file_check
+from asa_common.concurrency import SlotTimeout, upload_slots
+from asa_common.internal import identity
+from asa_common.principal import Principal, is_admin
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from minio.error import S3Error
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select, true, update
+from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
-from app.api.dependencies import get_current_user, get_db, is_admin
-from app.api.security.rate_limiter import limiter
+from app.api.dependencies import get_current_user, get_db
 from app.config import settings
-from app.core.concurrency import SlotTimeout, upload_slots
 from app.core.database import minio_client
 from app.document_index import catalog
 from app.document_index import client as index_client
-from app.document_index.contracts import Command, LibraryMetadata
 from app.kids import library
-from app.kids.family import family_member_ids
-from app.models.models import Conversation, Document, KGEdge, KGNode, QuizAttempt, User
-from app.rag import file_check
+from app.models import Document
 from app.rag.semantic_cache import semantic_cache
-from app.rag.vector_store import vector_store
-from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
-from app.worker.tasks import task_process_document
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -96,12 +92,12 @@ async def _enforce_quota(db: AsyncSession, owner_id, incoming_bytes: int) -> Non
         )
 
 
-async def _readable(db: AsyncSession, user: User):
+def _readable(user: Principal):
     """Which documents ``user`` may read: administrators manage everything; everyone else reads their own
     documents, those of their family (parent + children) and the shared textbook library of their grade."""
     if is_admin(user):
         return true()
-    return library.readable_document_clause(user, await family_member_ids(db, user))
+    return library.readable_document_clause(user)
 
 
 def _store_object(storage_path: str, fileobj, size: int, mime_type: str) -> None:
@@ -115,7 +111,7 @@ def _store_object(storage_path: str, fileobj, size: int, mime_type: str) -> None
 
 
 def _library_meta(
-    user: User, library_book: bool, grade_level: Optional[int], subject: Optional[str], series: Optional[str],
+    user: Principal, library_book: bool, grade_level: Optional[int], subject: Optional[str], series: Optional[str],
 ) -> Optional[dict]:
     """Validate the textbook fields of an upload. None = a normal personal document."""
     if not library_book:
@@ -149,7 +145,7 @@ async def upload_document(
     subject: Optional[str] = Form(None),
     textbook_series: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     library_meta = _library_meta(current_user, library_book, grade_level, subject, textbook_series)
     filename = file.filename or ""
@@ -212,58 +208,16 @@ async def upload_document(
                 document.grade_level = library_meta["grade"]
                 document.subject = library_meta["subject"]
                 document.textbook_series = library_meta["series"]
-            if settings.index_jobs_enabled:
-                return await catalog.complete_upload(
-                    db, document, extension, library_meta,
-                    lambda path: _store_object(path, file.file, size, mime_type),
-                )
-            db.add(document)
-            await db.commit()
-            await db.refresh(document)
-
-            storage_path = f"{document.id}{extension}"
-            try:
-                await run_in_threadpool(_store_object, storage_path, file.file, size, mime_type)
-            except Exception as exc:
-                document.status = "failed"
-                await db.commit()
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Can not upload file {filename}: {exc}",
-                ) from exc
-
-            document.storage_path = storage_path
-            await db.commit()
+            return await catalog.complete_upload(
+                db, document, extension, library_meta,
+                lambda path: _store_object(path, file.file, size, mime_type),
+            )
     except SlotTimeout as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The server is busy handling other uploads. Please try again in a moment.",
             headers={"Retry-After": "5"},
         ) from exc
-
-    # Pass owner_id to Celery so the worker can store it in every Qdrant point.
-    # .delay() makes a synchronous network call to the Redis broker: run it in a thread pool, and
-    # return a clear 503 if the broker fails (previously: 500 after the file was saved, leaving the document "pending").
-    # Library textbooks get a higher priority so a backlog of large personal PDFs does not hold them up.
-    try:
-        await run_in_threadpool(
-            functools.partial(
-                task_process_document.apply_async,
-                args=(str(document.id), storage_path, mime_type, str(owner_id)),
-                kwargs={} if library_meta is None else {"library_meta": library_meta},
-                priority=PRIORITY_PERSONAL if library_meta is None else PRIORITY_LIBRARY,
-            )
-        )
-    except Exception as exc:
-        logger.exception("Could not enqueue processing for document %s", document.id)
-        document.status = "failed"
-        await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The document was saved but the processing queue is unavailable. Please try again later.",
-        ) from exc
-
-    return {"document_id": str(document.id), "status": document.status}
 
 
 @router.get("/{document_id}/status")
@@ -272,7 +226,7 @@ async def get_document_status(
     request: Request,
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Return processing status for a document owned by the calling user.
 
@@ -287,7 +241,7 @@ async def get_document_status(
         ) from exc
 
     result = await db.execute(
-        select(Document).where(Document.id == doc_uuid, await _readable(db, current_user))
+        select(Document).where(Document.id == doc_uuid, _readable(current_user))
     )
     document = result.scalar_one_or_none()
     if document is None:
@@ -308,12 +262,11 @@ async def download_document(
     request: Request,
     document_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Download the original file referenced by a citation, subject to the current read scope."""
-    members = await family_member_ids(db, current_user)
     document = (await db.execute(select(Document).where(
-        Document.id == document_id, library.readable_document_clause(current_user, members),
+        Document.id == document_id, library.readable_document_clause(current_user),
     ))).scalar_one_or_none()
     if document is None or not document.storage_path:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document file not found.")
@@ -376,7 +329,7 @@ async def get_document_mindmap(
     request: Request,
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Knowledge-graph mindmap for one readable document (own, or a library textbook of the learner's grade).
 
@@ -390,7 +343,7 @@ async def get_document_mindmap(
         ) from exc
 
     document = (await db.execute(
-        select(Document).where(Document.id == doc_uuid, await _readable(db, current_user))
+        select(Document).where(Document.id == doc_uuid, _readable(current_user))
     )).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
@@ -400,14 +353,7 @@ async def get_document_mindmap(
             document_id=str(document.id), enabled=False, nodes=[], edges=[], stats={"nodes": 0, "edges": 0},
         )
 
-    if index_client.scoped_reads_enabled():
-        graph = await index_client.mindmap(current_user.id, document.id, document.owner_id)
-    else:
-        from app.rag import knowledge_graph
-
-        graph = await run_in_threadpool(
-            knowledge_graph.mindmap_for_document, str(document.id), str(document.owner_id),
-        )
+    graph = await index_client.mindmap(current_user, document.id, document.owner_id)
     return MindmapResponse(
         document_id=str(document.id),
         enabled=True,
@@ -451,7 +397,7 @@ class LibraryDocumentOut(DocumentOut):
 async def list_library(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Textbooks of the shared library.
 
@@ -479,33 +425,43 @@ async def list_library(
     ]
 
 
+async def _accounts(ids) -> Dict[uuid.UUID, Principal]:
+    if not ids:
+        return {}
+    found = await identity.post("/internal/v1/users", {"ids": sorted(map(str, ids))})
+    return {user.id: user for user in map(Principal.model_validate, found["users"])}
+
+
+async def _owner_names(documents, except_id=None) -> Dict[uuid.UUID, str]:
+    accounts = await _accounts({d.owner_id for d in documents} - {except_id})
+    return {uid: user.username for uid, user in accounts.items()}
+
+
 @router.get("", response_model=List[DocumentOut])
 @limiter.limit("120/minute")
 async def list_documents(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """The current user's documents plus those of the rest of their family, newest first (so the UI can restore the
     list after a reload). Documents of unrelated accounts are never listed.
 
     Library textbooks are listed by GET /documents/library instead (also for the admin who uploaded them).
     """
-    members = await family_member_ids(db, current_user)
-    rows = (await db.execute(
-        select(Document, User.username)
-        .join(User, User.id == Document.owner_id)
-        .where(Document.owner_id.in_(members), Document.is_library.is_not(True))
+    rows = (await db.scalars(
+        select(Document).where(Document.owner_id.in_(current_user.family_ids), Document.is_library.is_not(True))
         .order_by(Document.created_at.desc())
         .limit(LIST_LIMIT)
     )).all()
+    names = await _owner_names(rows, except_id=current_user.id)
     return [
         DocumentOut(
             id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
             error=_error_of(d),
-            owner_name=None if d.owner_id == current_user.id else name, shared=d.owner_id != current_user.id,
+            owner_name=names.get(d.owner_id), shared=d.owner_id != current_user.id,
         )
-        for d, name in rows
+        for d in rows
     ]
 
 
@@ -514,25 +470,24 @@ async def list_documents(
 async def list_all_documents(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Administrators only: every user's personal documents, so they can review and remove them."""
     if not is_admin(current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required.")
-    rows = (await db.execute(
-        select(Document, User.username)
-        .join(User, User.id == Document.owner_id)
-        .where(Document.is_library.is_not(True))
+    rows = (await db.scalars(
+        select(Document).where(Document.owner_id.is_not(None), Document.is_library.is_not(True))
         .order_by(Document.created_at.desc())
         .limit(LIST_LIMIT)
     )).all()
+    names = await _owner_names(rows)
     return [
         DocumentOut(
             id=str(d.id), filename=d.filename, status=d.status or "pending", created_at=d.created_at,
             error=_error_of(d),
-            owner_name=name, shared=d.owner_id != current_user.id,
+            owner_name=names.get(d.owner_id), shared=d.owner_id != current_user.id,
         )
-        for d, name in rows
+        for d in rows
     ]
 
 
@@ -550,7 +505,7 @@ async def delete_document(
     request: Request,
     document_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Remove catalog access and clean up the original, graph and vectors."""
     try:
@@ -561,21 +516,12 @@ async def delete_document(
         ) from exc
 
     # Only the owner deletes a document (family members only read it); administrators may delete any document.
-    query = select(Document).where(Document.id == doc_uuid)
+    query = select(Document).where(Document.id == doc_uuid).with_for_update()
     if not is_admin(current_user):
         query = query.where(Document.owner_id == current_user.id)
-    if settings.index_jobs_enabled or settings.index_relay_enabled:
-        query = query.with_for_update()
     document = (await db.execute(query)).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-    versioned_delete = settings.index_jobs_enabled or (settings.index_relay_enabled and document.index_revision > 0)
-    doc_owner = await db.get(User, document.owner_id)
-    # Cached answers of every family member may cite this document, not only the owner's.
-    family_ids = (
-        [str(i) for i in await family_member_ids(db, doc_owner)] if doc_owner is not None else [str(document.owner_id)]
-    )
-
     if document.status == "pending" and _is_recent(document.created_at):
         # Preserve the existing conflict for a newly queued document.
         raise HTTPException(
@@ -583,54 +529,23 @@ async def delete_document(
             detail="Document is still being processed. Please try again in a moment.",
         )
 
-    owner_id = str(document.owner_id)   # the document's owner (an admin may be deleting someone else's file)
     try:
-        if versioned_delete:
-            if settings.index_service_url:
-                await index_client.check_available()
-            else:
-                await run_in_threadpool(vector_store.check_available)
-        else:
-            await run_in_threadpool(vector_store.delete_document, str(document.id), owner_id)
-    except Exception as exc:
-        logger.exception("Could not delete vectors of document %s", document.id)
+        await index_client.check_available()
+    except index_client.IndexUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Could not remove the document from the search index. Please try again.",
         ) from exc
 
-    storage_path = document.storage_path
-    if versioned_delete:
-        metadata = None
-        if document.is_library and document.grade_level and document.subject:
-            metadata = LibraryMetadata(
-                grade=document.grade_level, subject=document.subject, series=document.textbook_series,
-            )
-        command = Command(
-            job_id=uuid.uuid4(), document_id=document.id, revision=document.index_revision + 1, kind="delete",
-            owner_id=document.owner_id, object_key=storage_path, media_type=document.mime_type, library=metadata,
-        )
-        db.add(catalog.outbox_row(command, "ready", remove_original=bool(storage_path)))
-    else:
-        # The graph tables can outlive the catalog FK after ownership has been transferred.
-        for model in (KGEdge, KGNode):
-            await db.execute(delete(model).where(model.document_id == document.id))
-    # Keep quiz/conversation history and only remove the document link (do not depend on database ON DELETE behavior).
-    await db.execute(update(QuizAttempt).where(QuizAttempt.document_id == document.id).values(document_id=None))
-    await db.execute(update(Conversation).where(Conversation.document_id == document.id).values(document_id=None))
-    # Use a direct DELETE statement (not the ORM) so SQLAlchemy does not lazy-load Document relationships,
-    # which is not allowed in an async session.
-    await db.execute(delete(Document).where(Document.id == document.id))
+    # The owner is asked for before the commit: when identity is down nothing is deleted.
+    owner_id, is_library = document.owner_id, document.is_library
+    owner = (await _accounts({owner_id} - {None})).get(owner_id)
+    await catalog.remove(db, document)
     await db.commit()
 
-    if storage_path and not versioned_delete:
-        try:
-            await run_in_threadpool(minio_client.remove_object, settings.minio_bucket, storage_path)
-        except Exception:  # noqa: BLE001 - The record is already deleted; an orphaned file is harmless, just log it.
-            logger.warning("Could not remove object %s from MinIO", storage_path, exc_info=True)
-
-    for member in dict.fromkeys([owner_id, *family_ids]):
-        await semantic_cache.invalidate_owner(member)
-    if document.is_library:  # learners' cached answers may cite this textbook
+    # Cached answers of every family member may cite this document, not only the owner's.
+    for member in {owner_id, *(owner.family_ids if owner else ())} - {None}:
+        await semantic_cache.invalidate_owner(str(member))
+    if is_library:  # learners' cached answers may cite this textbook
         await semantic_cache.invalidate_owner(library.CACHE_OWNER)
     return None
