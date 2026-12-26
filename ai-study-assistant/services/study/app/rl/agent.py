@@ -14,6 +14,7 @@ import logging
 import random
 from typing import Any, Optional
 
+from asa_common.levels import DIFFICULTY_LEVELS, next_index
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.rl import bandit
@@ -22,20 +23,7 @@ from app.rl.state_store import load_state, save_state
 
 logger = logging.getLogger(__name__)
 
-DIFFICULTY_LEVELS = ["easy", "medium", "hard"]
-PROMOTE_THRESHOLD = 0.7
-DEMOTE_THRESHOLD = 0.35
 KID_WINDOW = 3   # school learners: answers judged together before the level may move
-
-
-def next_index(idx: int, reward: float) -> int:
-    """Shared policy (quiz and code practice): high reward => up one level, low => down one level, otherwise unchanged."""
-    idx = max(0, min(int(idx), len(DIFFICULTY_LEVELS) - 1))
-    if reward >= PROMOTE_THRESHOLD:
-        return min(idx + 1, len(DIFFICULTY_LEVELS) - 1)
-    if reward <= DEMOTE_THRESHOLD:
-        return max(idx - 1, 0)
-    return idx
 
 
 async def get_current_difficulty(user_id: str, db: AsyncSession) -> str:
