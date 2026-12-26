@@ -1,28 +1,29 @@
 """Shared textbook library: admin upload, per-grade/series visibility, search scope, lesson tagging, citations."""
 import json
-import sys
 import types
 import uuid
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pytest
+from asa_common.index_contracts import COMMAND_TASK, Command
+from asa_common.index_queue import PRIORITY_LIBRARY, PRIORITY_PERSONAL
+from asa_common.moderation import REPLIES
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
+from asa_common.testing import FakeIdentity
+from sqlalchemy import select
 
 import app.api.endpoints.chat as chat_module
 import app.api.endpoints.documents as docs_module
 import app.core.database as coredb
-import app.rag.vector_store as vectors
-from app.api.security.rate_limiter import limiter
 from app.config import settings
+from app.document_index import catalog, client
 from app.kids import library
-from app.kids.moderation import REPLIES
 from app.kids.prompts import UNSAFE_OUTPUT_REPLY
-from app.models.models import Document, QuizAttempt, User
-from app.rag.ingestion import extract_and_chunk
+from app.models import Document, DocumentIndexOutbox, QuizAttempt
 from app.rag.semantic_cache import SemanticCache
-from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
-from tests.family_fixtures import linked_child, set_series
+from tests.fakes import searching
 
 PW = "firstpassword1"
 PDF = b"%PDF-1.4 textbook"
@@ -39,26 +40,9 @@ def _isolate(monkeypatch):
 
 @pytest.fixture
 def queued(monkeypatch):
-    class _Calls(list):
-        priorities: list
-
-    calls, priorities = _Calls(), []
-
-    class FakeMinio:
-        def bucket_exists(self, *a, **k):
-            return True
-
-        def make_bucket(self, *a, **k):
-            pass
-
-        def put_object(self, *a, **k):
-            pass
-
-    monkeypatch.setattr(docs_module, "minio_client", FakeMinio())
-    monkeypatch.setattr(docs_module, "task_process_document",
-                        types.SimpleNamespace(apply_async=lambda args=(), kwargs=None, **opts: (
-                            calls.append((tuple(args), kwargs or {})), priorities.append(opts.get("priority")))))
-    calls.priorities = priorities
+    calls = []
+    monkeypatch.setattr(docs_module, "_store_object", lambda *a: None)
+    monkeypatch.setattr(catalog, "publish", lambda name, payload, priority: calls.append((name, priority)))
     return calls
 
 
@@ -73,11 +57,19 @@ async def _register(client, name, grade=None, series=None, admin=False):
         assert res.status_code == 200, res.text
     uid = (await client.get("/api/auth/me", headers=headers)).json()["id"]
     if admin:
-        async with coredb.async_session() as s:
-            user = await s.get(User, uuid.UUID(uid))
-            user.role = "Admin"
-            await s.commit()
+        FakeIdentity.current.named(name).role = "Admin"
     return headers, uid
+
+
+def _principal(uid) -> Principal:
+    fake = FakeIdentity.current
+    return Principal.model_validate(fake.principal(fake.users[uuid.UUID(uid)]))
+
+
+async def _command() -> Command:
+    """What the upload asked the document index to do."""
+    async with coredb.async_session() as s:
+        return Command.model_validate((await s.scalars(select(DocumentIndexOutbox))).one().command)
 
 
 async def _book(owner_uid, grade, series="ket_noi", subject="toan", status="embedded", name=None):
@@ -105,9 +97,9 @@ async def test_admin_uploads_textbook_with_metadata(app_client, queued):
                         textbook_series="ket_noi")
 
     assert res.status_code == 201, res.text
-    (args, kwargs), = queued
-    assert kwargs["library_meta"] == {"grade": 2, "subject": "toan", "series": "ket_noi"}
-    assert queued.priorities == [PRIORITY_LIBRARY]  # textbooks jump ahead of personal uploads
+    assert (await _command()).library.model_dump() == {"grade": 2, "subject": "toan", "series": "ket_noi"}
+    await catalog.dispatch_once()
+    assert [p for name, p in queued if name == COMMAND_TASK] == [PRIORITY_LIBRARY]  # textbooks jump ahead of personal uploads
     async with coredb.async_session() as s:
         doc = await s.get(Document, uuid.UUID(res.json()["document_id"]))
     assert doc.is_library and doc.grade_level == 2 and doc.subject == "toan"
@@ -119,7 +111,7 @@ async def test_series_defaults_to_shared(app_client, queued):
     headers, _ = await _register(app_client, "admin", admin=True)
     res = await _upload(app_client, headers, library_book="true", grade_level=3, subject="tieng_viet")
     assert res.status_code == 201
-    assert queued[0][1]["library_meta"]["series"] == library.SHARED_SERIES
+    assert (await _command()).library.series == library.SHARED_SERIES
 
 
 async def test_non_admin_cannot_upload_textbook(app_client, queued):
@@ -146,9 +138,9 @@ async def test_personal_upload_unchanged(app_client, queued):
     headers, _ = await _register(app_client, "adult")
     res = await _upload(app_client, headers)
     assert res.status_code == 201
-    (args, kwargs), = queued
-    assert kwargs == {} and len(args) == 4          # same call as before the library existed
-    assert queued.priorities == [PRIORITY_PERSONAL]
+    assert (await _command()).library is None
+    await catalog.dispatch_once()
+    assert [p for name, p in queued if name == COMMAND_TASK] == [PRIORITY_PERSONAL]
 
 
 # --- Visibility --------------------------------------------------------------------------------------------------
@@ -193,16 +185,6 @@ async def test_learner_cannot_delete_textbook(app_client):
     assert (await app_client.delete(f"/api/documents/{book}", headers=kid2)).status_code == 404
 
 
-async def test_profile_textbook_series_validation(app_client):
-    headers, _ = await _register(app_client, "kid", grade=1)
-    assert (await app_client.patch("/api/auth/me", headers=headers,
-                                   json={"textbook_series": "canh_dieu"})).json()["textbook_series"] == "canh_dieu"
-    assert (await app_client.patch("/api/auth/me", headers=headers,
-                                   json={"textbook_series": "nope"})).status_code == 422
-    assert (await app_client.patch("/api/auth/me", headers=headers,
-                                   json={"textbook_series": library.SHARED_SERIES})).status_code == 422
-
-
 # --- Search scope ------------------------------------------------------------------------------------------------
 
 def test_scope_for():
@@ -215,34 +197,14 @@ def test_scope_for():
     assert library.scope_for(kid_any).allowed_series() is None
 
 
-def test_library_filter_structure(monkeypatch):
-    models = sys.modules["qdrant_client.http.models"]
-    monkeypatch.setattr(models, "Filter", lambda **k: ("filter", k), raising=False)
-    monkeypatch.setattr(models, "FieldCondition", lambda key, match: (key, match), raising=False)
-    monkeypatch.setattr(models, "MatchValue", lambda value: ("eq", value), raising=False)
-    monkeypatch.setattr(models, "MatchAny", lambda any: ("any", tuple(any)), raising=False)
-    monkeypatch.setattr(models, "PayloadField", lambda key: key, raising=False)
-    monkeypatch.setattr(models, "IsEmptyCondition", lambda is_empty: ("empty", is_empty), raising=False)
-    from app.rag.vector_store import library_filter
-
-    kind, body = library_filter(library.LibraryScope(2, "ket_noi"))
-
-    assert kind == "filter"
-    assert body["must"] == [
-        ("library", ("eq", True)), ("grade", ("eq", 2)),
-        ("filter", {"should": [("series", ("any", ("ket_noi", library.SHARED_SERIES))), ("empty", "series")]}),
-    ]
-    assert library_filter(library.LibraryScope(2))[1]["must"][-1] == ("grade", ("eq", 2))
-
-
 async def test_chat_searches_library_for_learners_only(app_client, monkeypatch):
     seen = []
 
     def fake_search(**kwargs):
-        seen.append(kwargs.get("library"))
+        seen.append(library.scope_for(kwargs["user"]))
         return []
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", fake_search)
+    searching(monkeypatch, fake_search)
     kid, _ = await _register(app_client, "kid", grade=3, series="chan_troi")
     adult, _ = await _register(app_client, "adult")
 
@@ -252,51 +214,27 @@ async def test_chat_searches_library_for_learners_only(app_client, monkeypatch):
     assert seen == [library.LibraryScope(3, "chan_troi"), None]
 
 
-def _matches(condition, payload):
-    """Evaluate the subset of Qdrant conditions used by the real search code."""
-    if "key" in condition:
-        value = payload.get(condition["key"])
-        match = condition["match"]
-        return value in match["any"] if "any" in match else value == match["value"]
-    if "is_empty" in condition:
-        return payload.get(condition["is_empty"]["key"]) is None
-    return (
-        all(_matches(c, payload) for c in condition.get("must", []))
-        and not any(_matches(c, payload) for c in condition.get("must_not", []))
-        and ("should" not in condition or any(_matches(c, payload) for c in condition["should"]))
-    )
-
-
 @pytest.fixture
 def search_index(monkeypatch):
-    payloads = []
+    """The document index: every passage of the documents a request names."""
+    passages = []
 
-    def query_batch_points(*, collection_name, requests):
-        return [types.SimpleNamespace(points=[
-            types.SimpleNamespace(id=i, score=0.9, payload=payload)
-            for i, payload in enumerate(payloads) if _matches(request["filter"], payload)
-        ]) for request in requests]
+    async def call(path, request):
+        assert path == "/v1/search"
+        wanted = {str(ref.document_id): ref.revision for ref in request.documents}
+        return {"hits": [{**p, "score": 0.9} for p in passages if wanted.get(p["document_id"]) == p["index_revision"]]}
 
-    models = sys.modules["qdrant_client.http.models"]
-    for name in ("FieldCondition", "Filter", "MatchAny", "MatchValue", "QueryRequest", "SparseVector",
-                 "PayloadField", "IsEmptyCondition"):
-        monkeypatch.setattr(models, name, dict, raising=False)
-    monkeypatch.setattr(vectors.vector_store, "_ensure_collection", lambda: None)
-    monkeypatch.setattr(vectors.vector_store, "_client", types.SimpleNamespace(query_batch_points=query_batch_points))
-    monkeypatch.setattr(vectors, "embed_query", lambda _: np.array([1.0]))
-    monkeypatch.setattr(vectors, "_get_reranker", lambda: None)
+    monkeypatch.setattr(client, "_call", call)
     monkeypatch.setattr(settings, "kg_enabled", False)
-    return payloads
+    return passages
 
 
 @pytest.fixture
-async def grade6_library(app_client, queued, search_index):
+async def grade6_library(app_client, accounts, queued, search_index):
     parent, parent_id = await _register(app_client, "grade6parent", admin=True)
-    child = await linked_child(app_client, parent, name="An", grade_level=6, textbook_series="ket_noi")
-    child_path = f"/api/family/children/{child['id']}"
-    session = await app_client.post(f"{child_path}/session", headers=parent)
-    assert session.status_code == 200, session.text
-    learner = {"Authorization": f"Bearer {session.json()['access_token']}"}
+    child = accounts.add("an", full_name="An", grade_level=6, textbook_series="ket_noi",
+                         parent_id=uuid.UUID(parent_id))
+    learner = accounts.headers(child)
     _, outsider = await _register(app_client, "outsider")
 
     upload = await app_client.post("/api/documents/upload", headers=parent,
@@ -304,17 +242,10 @@ async def grade6_library(app_client, queued, search_index):
         data={"library_book": "true", "grade_level": "6", "subject": "toan", "textbook_series": "ket_noi"})
     assert upload.status_code == 201, upload.text
     sample_id = upload.json()["document_id"]
-    (args, kwargs), = queued
-    assert args[0] == sample_id
-    meta = kwargs["library_meta"]
-    assert meta == {"grade": 6, "subject": "toan", "series": "ket_noi"}
-    chunks = extract_and_chunk(str(MATH_SAMPLE), "text/markdown")
-    for chunk in chunks:
-        search_index.append({
-            "document_id": sample_id, "owner_id": parent_id, "content": chunk.content,
-            "chunk_index": chunk.chunk_index, "section_title": chunk.section_title, **chunk.extra,
-            **library.payload_for(meta["grade"], meta["subject"], meta["series"]),
-        })
+    assert str((await _command()).document_id) == sample_id
+    heading, content = MATH_SAMPLE.read_text(encoding="utf-8").split("\n", 1)
+    search_index.append({"document_id": sample_id, "index_revision": 1, "content": content, "chunk_index": 0,
+                         "section_title": heading.removeprefix("# ")})
 
     ids = {"sample": sample_id}
     async with coredb.async_session() as db:
@@ -331,18 +262,13 @@ async def grade6_library(app_client, queued, search_index):
             db.add(doc)
             await db.flush()
             ids[label] = str(doc.id)
-            payload = {"document_id": str(doc.id), "owner_id": owner, "content": label, "chunk_index": 0}
-            if grade:
-                payload.update(library=True, grade=grade)
-                if series:
-                    payload["series"] = series
-            search_index.append(payload)
+            search_index.append({"document_id": str(doc.id), "index_revision": 0, "content": label, "chunk_index": 0})
         await db.commit()
-    return learner, parent, child_path, ids
+    return learner, child, ids
 
 
 async def test_grade6_library_listing_and_source_permissions(app_client, grade6_library, monkeypatch):
-    learner, parent, child_path, ids = grade6_library
+    learner, child, ids = grade6_library
     original = MATH_SAMPLE.read_bytes()
     closed = []
     opened = []
@@ -369,10 +295,7 @@ async def test_grade6_library_listing_and_source_permissions(app_client, grade6_
             assert source.headers["cache-control"] == "private, no-store"
     assert len(opened) == 4 and closed == ["closed", "released"] * 4
 
-    me = await app_client.get("/api/auth/me", headers=learner)
-    assert me.json()["is_child"] and me.json()["grade_level"] == 6
-    assert (await app_client.patch("/api/auth/me", headers=learner, json={"grade_level": 7})).status_code == 403
-    await set_series(child_path.rsplit("/", 1)[-1], "chan_troi")   # the school changed the child's textbooks
+    child.textbook_series = "chan_troi"   # the school changed the child's textbooks
     assert (await app_client.get(f"/api/documents/{ids['sample']}/file", headers=learner)).status_code == 404
     assert len(opened) == 4
 
@@ -389,7 +312,7 @@ def _chat_result(response, stream):
 
 @pytest.mark.parametrize("stream", [False, True])
 async def test_grade6_chat_scope_source_and_safety(app_client, grade6_library, monkeypatch, stream):
-    learner, _, _, ids = grade6_library
+    learner, _, ids = grade6_library
     prompts = []
     answer = MATH_ANSWER
 
@@ -431,7 +354,7 @@ async def test_grade6_chat_scope_source_and_safety(app_client, grade6_library, m
 async def test_grade6_cache_does_not_follow_learner_to_another_series(app_client, grade6_library, monkeypatch):
     import fakeredis
 
-    learner, parent, child_path, ids = grade6_library
+    learner, child, ids = grade6_library
     cache = SemanticCache(embed_fn=lambda _: np.array([1.0]), fingerprint_fn=lambda: "test-grade6",
                           client_factory=fakeredis.FakeAsyncRedis)
     monkeypatch.setattr(settings, "semantic_cache_enabled", True)
@@ -446,15 +369,17 @@ async def test_grade6_cache_does_not_follow_learner_to_another_series(app_client
 
     assert any(c["document_id"] == ids["sample"] for c in (await ask())["citations"])
     assert (await ask())["cached"] is True
-    await set_series(child_path.rsplit("/", 1)[-1], "chan_troi")   # the school changed the child's textbooks
+    child.textbook_series = "chan_troi"   # the school changed the child's textbooks
     result = await ask()
     assert result["cached"] is False
     assert {c["document_id"] for c in result["citations"]} == {ids[k] for k in ("shared", "legacy", "family", "other_series")}
 
 
 async def test_grade6_quiz_uses_scope_grade_and_server_difficulty(app_client, grade6_library, monkeypatch):
-    learner, _, _, ids = grade6_library
+    learner, _, ids = grade6_library
     prompts = []
+    # The next level is a random draw (Thompson sampling, tests/test_bandit.py): keep it where it is.
+    monkeypatch.setattr("app.rl.bandit.choose", lambda belief, current, *a, **k: current)
 
     def generate(prompt, schema_class):
         prompts.append(prompt)
@@ -488,33 +413,6 @@ async def test_grade6_quiz_uses_scope_grade_and_server_difficulty(app_client, gr
 
 
 # --- Lessons & citations -----------------------------------------------------------------------------------------
-
-@dataclass
-class _Chunk:
-    content: str
-    page_number: int = None
-    chunk_index: int = 0
-    slide_number: int = None
-    section_title: str = None
-    extra: dict = field(default_factory=dict)
-
-
-def test_tag_lessons_skips_toc_and_exercises():
-    pages = [
-        "Mục lục\nBài 1. Các số từ 0 đến 10\nBài 2. Nhiều hơn, ít hơn",   # table of contents
-        "Bài 1. Các số từ 0 đến 10\nĐếm số quả táo.",
-        "Luyện tập\nBài 1: Tính\nBài 2: Điền số",                          # exercises inside lesson 1
-        "Chủ đề 2\nBài 2. Nhiều hơn, ít hơn\nSo sánh hai nhóm.",
-        "Bài 3. Phép cộng\nGộp lại.",
-    ]
-    chunks = [_Chunk(content=p, page_number=i + 1, chunk_index=i) for i, p in enumerate(pages)]
-    chunks.append(_Chunk(content="tóm tắt", page_number=5, chunk_index=99, extra={"is_summary": True}))
-
-    library.tag_lessons(chunks)
-
-    assert [c.extra.get("lesson") for c in chunks] == [None, "1", "1", "2", "3", "3"]
-    assert chunks[4].extra["lesson_title"] == "Phép cộng"
-
 
 def test_citation_label_includes_lesson():
     hit = {"page_number": 34, "lesson": "12", "lesson_title": "Phép cộng có nhớ"}
