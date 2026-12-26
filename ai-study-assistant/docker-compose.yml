@@ -320,7 +320,8 @@ services:
       retries: 10
 
   minio:
-    image: dhi.io/minio:latest
+    # dhi.io needs `docker login dhi.io` with a free Docker account.
+    image: ${MINIO_IMAGE:-dhi.io/minio:latest}
     command: server /data --console-address :9001
     environment: &minio-root
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
