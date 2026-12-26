@@ -2,9 +2,9 @@
 import json
 
 import pytest
+from asa_common.rate_limiter import limiter
 
 import app.api.endpoints.exams as exams_module
-from app.api.security.rate_limiter import limiter
 from app.exams import logic
 
 PW = "firstpassword1"
@@ -18,7 +18,7 @@ async def _user(client, name):
 
 def _fake_generator(skip=()):
     """Stand-in for the retrieval + LLM step: deterministic MCQs per topic (topics in `skip` have no content)."""
-    def gen(topic, count, document_id, owner_id):
+    def gen(topic, count, hits):
         if topic in skip:
             return []
         return [{"question": f"{topic} - câu {i + 1}?", "options": ["A", "B", "C", "D"],
