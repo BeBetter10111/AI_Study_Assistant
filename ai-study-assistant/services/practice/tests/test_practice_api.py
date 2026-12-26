@@ -1,5 +1,9 @@
 """End-to-end flow over HTTP: view problem -> submit -> worker judges (real code execution) -> result, hints, rewards, admin."""
 import json
+import uuid
+
+import httpx
+from asa_common.internal import study
 
 from app.config import settings
 from tests.practice_fixtures import load_spec
@@ -219,33 +223,25 @@ async def test_websocket_rejects_missing_token(practice):
 
 async def test_hint_cites_the_learners_own_course_material(practice, monkeypatch):
     """RAG x practice: a level-1 hint quotes the learner's uploaded document when it is relevant enough."""
-    from sqlalchemy.orm import Session
-
-    from app.models.models import Document, User
-    from app.rag.vector_store import vector_store
-
     monkeypatch.setattr(settings, "practice_llm_hints", False)
     practice.seed("doan-con-tong-lon-nhat")
     headers = await practice.register("hana")
-    with Session(practice.sync_engine) as session:
-        user = session.query(User).filter_by(username="hana").one()
-        doc = Document(owner_id=user.id, filename="CTDL-bai-giang-3.pdf", status="embedded")
-        session.add(doc)
-        session.commit()
-        doc_id, owner_id = str(doc.id), str(user.id)
+    doc_id, owner_id = str(uuid.uuid4()), str(practice.accounts.named("hana").id)
+    seen, current = {}, {doc_id: 1}
+    hit = {"document_id": doc_id, "index_revision": 1, "filename": "CTDL-bai-giang-3.pdf"}
 
-    seen = {}
+    def study_service(request):
+        body = json.loads(request.content)
+        if request.url.path.endswith("/current"):
+            return httpx.Response(200, json={"sources": current})
+        seen.update(body)
+        return httpx.Response(200, json={"hits": [
+            {**hit, "content": "Bài toán đoạn con có tổng lớn nhất: khởi tạo bằng phần tử đầu tiên, không phải 0, "
+                               "vì đoạn con phải khác rỗng.", "page_number": 12, "vector_score": 0.71},
+            {**hit, "content": "Lịch sử môn học", "page_number": 1, "vector_score": 0.20},
+        ]})
 
-    def fake_search(query, limit, owner_id=None, **kw):
-        seen.update(query=query, owner_id=owner_id)
-        return [
-            {"content": "Bài toán đoạn con có tổng lớn nhất: khởi tạo bằng phần tử đầu tiên, không phải 0, "
-                        "vì đoạn con phải khác rỗng.", "document_id": doc_id, "page_number": 12,
-             "vector_score": 0.71},
-            {"content": "Lịch sử môn học", "document_id": doc_id, "page_number": 1, "vector_score": 0.20},
-        ]
-
-    monkeypatch.setattr(vector_store, "search_similar_chunks", fake_search)
+    monkeypatch.setattr(study, "transport", httpx.MockTransport(study_service))
     wrong = await _submit(practice, headers, WRONG_ALL_NEGATIVE)
     events = _sse_events((await practice.client.post(f"/api/practice/submissions/{wrong['id']}/hints",
                                                      headers=headers, json={"level": 1})).text)
@@ -254,7 +250,7 @@ async def test_hint_cites_the_learners_own_course_material(practice, monkeypatch
     content = events[-1]["data"]["content"]
     assert "Review in your documents" in content and "CTDL-bai-giang-3.pdf, page 12" in content
     assert "Lịch sử môn học" not in content  # below the similarity threshold
-    assert seen["owner_id"] == owner_id    # only the learner's own documents are searched
+    assert seen["user_id"] == owner_id    # only the learner's own documents are searched
     assert "arrays" in seen["query"]         # topics of the problem are part of the query
 
     # Level 3 is the counterexample: no material search there.
@@ -262,3 +258,42 @@ async def test_hint_cites_the_learners_own_course_material(practice, monkeypatch
         events = _sse_events((await practice.client.post(f"/api/practice/submissions/{wrong['id']}/hints",
                                                          headers=headers, json={"level": lvl})).text)
     assert not any(e.get("id") == "material" for e in events)
+
+    async def level_1() -> str:
+        res = await practice.client.get(f"/api/practice/submissions/{wrong['id']}", headers=headers)
+        return res.json()["hints"][0]["content"]
+
+    assert "CTDL-bai-giang-3.pdf" in await level_1()
+    current.clear()    # the learner deleted the document: its text must not come back through the hint
+    assert "CTDL-bai-giang-3.pdf" not in await level_1()
+
+
+async def test_hint_works_while_the_study_service_is_down(practice, monkeypatch):
+    monkeypatch.setattr(settings, "practice_llm_hints", False)
+    monkeypatch.setattr(study, "transport", httpx.MockTransport(lambda request: httpx.Response(500)))
+    practice.seed("doan-con-tong-lon-nhat")
+    headers = await practice.register("lan")
+    wrong = await _submit(practice, headers, WRONG_ALL_NEGATIVE)
+    events = _sse_events((await practice.client.post(f"/api/practice/submissions/{wrong['id']}/hints",
+                                                     headers=headers, json={"level": 1})).text)
+    assert events[-1]["type"] == "result" and events[-1]["data"]["content"]
+
+
+async def test_deleted_account_leaves_nothing_behind(practice):
+    from sqlalchemy import select
+
+    from app.core import database as coredb
+    from app.events import user_deleted
+    from app.models import HintRequest, Submission, UserBadge, UserPracticeLevel, UserProblemSolve, UserStreak
+
+    practice.seed("tong-hai-so")
+    code = load_spec("tong-hai-so")["reference_solution"]
+    for name in ("gone", "stays"):
+        await _submit(practice, await practice.register(name), code, slug="tong-hai-so")
+    async with coredb.async_session() as db:
+        await user_deleted(db, {"user_id": str(practice.accounts.named("gone").id)})
+        await db.commit()
+        kept = practice.accounts.named("stays").id
+        for model in (Submission, UserProblemSolve, UserStreak, UserPracticeLevel, UserBadge):
+            assert set(await db.scalars(select(model.user_id))) == {kept}, model
+        assert not (await db.scalars(select(HintRequest))).all()
