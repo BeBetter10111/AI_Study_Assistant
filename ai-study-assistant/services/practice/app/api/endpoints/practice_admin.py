@@ -13,6 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from asa_common.principal import Principal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -21,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db, require_admin
 from app.config import settings
-from app.models.models import Problem, ProblemGenerationJob, ProblemTest, Submission, User, UserProblemSolve
+from app.models import Problem, ProblemGenerationJob, ProblemTest, Submission, UserProblemSolve
 from app.practice.authoring import jobs as authoring_jobs
 from app.practice.judge_client import JudgeUnavailable, get_judge_client
 from app.practice.problem_io import ProblemSpecError, materialize, save_problem
@@ -46,7 +47,7 @@ def _uuid(raw: str) -> uuid.UUID:
 @router.get("/problems")
 async def list_all(status_filter: Optional[str] = Query(default=None, alias="status",
                                                          pattern=r"^(draft|published|rejected)$"),
-                   db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
+                   db: AsyncSession = Depends(get_db), _admin: Principal = Depends(require_admin)):
     query = select(Problem)
     if status_filter:
         query = query.where(Problem.status == status_filter)
@@ -74,7 +75,7 @@ async def list_all(status_filter: Optional[str] = Query(default=None, alias="sta
 
 
 @router.get("/problems/{problem_id}")
-async def get_full(problem_id: str, db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
+async def get_full(problem_id: str, db: AsyncSession = Depends(get_db), _admin: Principal = Depends(require_admin)):
     problem = await db.get(Problem, _uuid(problem_id))
     if problem is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
@@ -109,7 +110,7 @@ class ProblemPatch(BaseModel):
 
 @router.patch("/problems/{problem_id}")
 async def update_problem(problem_id: str, payload: ProblemPatch, db: AsyncSession = Depends(get_db),
-                         _admin: User = Depends(require_admin)):
+                         _admin: Principal = Depends(require_admin)):
     problem = await db.get(Problem, _uuid(problem_id))
     if problem is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
@@ -131,7 +132,7 @@ async def update_problem(problem_id: str, payload: ProblemPatch, db: AsyncSessio
 
 @router.post("/problems/import", status_code=status.HTTP_201_CREATED)
 async def import_problem(spec: Dict[str, Any], publish: bool = Query(default=False),
-                         db: AsyncSession = Depends(get_db), admin: User = Depends(require_admin)):
+                         db: AsyncSession = Depends(get_db), admin: Principal = Depends(require_admin)):
     """Import a handwritten problem (same format as ``problems/*.json``). Runs the reference solution in the sandbox to generate answers."""
     try:
         materialized = await run_in_threadpool(materialize, get_judge_client(), spec)
@@ -159,7 +160,7 @@ class GenerateRequest(BaseModel):
 
 @router.post("/generate", status_code=status.HTTP_202_ACCEPTED)
 async def generate(payload: GenerateRequest, db: AsyncSession = Depends(get_db),
-                   admin: User = Depends(require_admin)):
+                   admin: Principal = Depends(require_admin)):
     if payload.count > settings.authoring_max_jobs_per_request:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"At most {settings.authoring_max_jobs_per_request} problems per request.")
@@ -175,7 +176,7 @@ async def generate(payload: GenerateRequest, db: AsyncSession = Depends(get_db),
 
 
 @router.get("/jobs")
-async def list_jobs(db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
+async def list_jobs(db: AsyncSession = Depends(get_db), _admin: Principal = Depends(require_admin)):
     rows = (await db.execute(
         select(ProblemGenerationJob).order_by(ProblemGenerationJob.created_at.desc()).limit(50))).scalars().all()
     return [{
