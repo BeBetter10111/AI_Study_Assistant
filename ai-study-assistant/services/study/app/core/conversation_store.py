@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import delete, exists, func, select, update
 
 from app.core import database as coredb
-from app.models.models import ChatMessage, Conversation
+from app.models import ChatMessage, Conversation
 
 logger = logging.getLogger(__name__)
 
