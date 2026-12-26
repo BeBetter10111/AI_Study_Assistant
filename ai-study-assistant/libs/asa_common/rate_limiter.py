@@ -24,32 +24,17 @@ Limits defined here (conservative — tune in production):
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-from app.config import settings
+from asa_common.config import settings
 
 
 def _get_user_or_ip(request) -> str:
-    """Rate-limit key: JWT 'sub' claim when present, otherwise client IP.
+    """The signed-in user (set by ``get_current_user``, which runs before the limit is checked), else the client IP.
 
-    This avoids punishing innocent users who share the same NAT/proxy IP with
-    an abuser while still protecting unauthenticated endpoints by IP.
+    Counting per user avoids punishing people who share one NAT address. The IP is the browser's, not the
+    gateway's, because the gateway sets X-Forwarded-For and uvicorn runs with --proxy-headers.
     """
-    auth = request.headers.get("Authorization", "")
-    if auth.lower().startswith("bearer "):
-        token = auth[7:]
-        try:
-            from jose import jwt as _jwt
-            payload = _jwt.decode(
-                token,
-                settings.jwt_secret,
-                algorithms=[settings.jwt_algorithm],
-                options={"verify_exp": False},  # expiry checked by dependency
-            )
-            sub = payload.get("sub")
-            if sub:
-                return f"user:{sub}"
-        except Exception:
-            pass
-    return get_remote_address(request)
+    user_id = getattr(request.state, "user_id", None)
+    return f"user:{user_id}" if user_id else get_remote_address(request)
 
 
 # A single Limiter instance is shared across the application.
