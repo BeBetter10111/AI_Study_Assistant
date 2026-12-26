@@ -20,7 +20,7 @@ def test_unicode_math_symbols_raise_score():
 def test_split_paginated_markdown_and_fence_cleanup():
     pages = fx.split_paginated_markdown("\n\n{0}------------------------------------------------\n\nTrang 1 $x^2$\n\n{1}------------------------------------------------\n\nTrang 2\n")
     assert set(pages) == {0, 1} and "x^2" in pages[0]
-    assert fx._clean_markdown("```markdown\n$$a^2+b^2=c^2$$\n```") == "$$a^2+b^2=c^2$$"
+    assert fx.clean_markdown("```markdown\n$$a^2+b^2=c^2$$\n```") == "$$a^2+b^2=c^2$$"
 
 
 def test_get_extractor_off_by_default_and_unknown_backend(monkeypatch):
