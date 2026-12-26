@@ -2,6 +2,11 @@ import logging
 import uuid
 from typing import List, Optional
 
+from asa_common.concurrency import llm_slot, user_request
+from asa_common.education import SchoolStage, grade_of, school_stage_for
+from asa_common.llm_engine import llm_engine
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -9,19 +14,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.core.concurrency import llm_slot, user_request
-from app.core.llm_engine import llm_engine
 from app.core.quiz_tokens import issue_quiz_id, verify_quiz_id
 from app.document_index import client as index_client
-from app.education import SchoolStage, school_stage_for
-from app.kids import grade_of
-from app.kids.family import family_member_ids
-from app.kids.library import managed_library_owner, readable_document_clause, scope_for
+from app.kids.library import readable_document_clause
 from app.kids.prompts import band_for
-from app.models.models import Document, QuizAttempt, User
-from app.rag.vector_store import vector_store
+from app.models import Document, QuizAttempt
 from app.rl import agent as rl_agent
 
 logger = logging.getLogger(__name__)
@@ -92,7 +90,7 @@ async def generate_quiz(
     request: Request,
     payload: GenerateQuizRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Generate a question set at a difficulty that fits the user's current level."""
     # Limit the number of concurrent resource-intensive requests per user (see app/core/concurrency.py).
@@ -100,7 +98,7 @@ async def generate_quiz(
         return await _generate_quiz(payload, db, current_user)
 
 
-async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current_user: User):
+async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current_user: Principal):
     # 1) Get the user's difficulty from the RL state (backend-authoritative)
     rl_difficulty = await rl_agent.get_current_difficulty(
         user_id=str(current_user.id), db=db
@@ -108,24 +106,14 @@ async def _generate_quiz(payload: GenerateQuizRequest, db: AsyncSession, current
     # If the client suggests a difficulty and the user has no history (index=0, default easy),
     # prioritize the RL state — do not let the client override it and game the difficulty.
     difficulty = rl_difficulty
-    family_ids = [str(i) for i in await family_member_ids(db, current_user)]   # personal documents shared in the family
     # Nothing below touches the DB, and the LLM call can take minutes on a CPU-only machine: return the connection
     # to the pool now instead of holding an open transaction (a Postgres restart meanwhile would turn into a 500).
     await db.close()
 
     # 2) Get context from the vector store — scoped to the authenticated user's documents
-    #    Use a thread pool to avoid blocking the event loop with embedding/Qdrant/re-ranker work (see chat.py).
-    if index_client.scoped_reads_enabled():
-        hits = await index_client.search(
-            current_user.id, payload.topic, settings.quiz_context_chunks, payload.document_id,
-        )
-    else:
-        hits = await run_in_threadpool(
-            vector_store.search_similar_chunks,
-            query=payload.topic, limit=max(1, settings.quiz_context_chunks),
-            document_id=payload.document_id, owner_id=family_ids, library=scope_for(current_user),
-            managed_library_owner=managed_library_owner(current_user),
-        )
+    hits = await index_client.search(
+        current_user, payload.topic, max(1, settings.quiz_context_chunks), payload.document_id,
+    )
     if not hits:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -211,7 +199,7 @@ async def submit_quiz_result(
     quiz_id: str,
     payload: SubmitQuizRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     """Submit the result for one question, update the RL state and return the next difficulty."""
     try:
@@ -240,7 +228,7 @@ async def submit_quiz_result(
         owned = await db.execute(
             select(Document.id).where(
                 Document.id == document_uuid,
-                readable_document_clause(current_user, await family_member_ids(db, current_user)),
+                readable_document_clause(current_user),
             )
         )
         if owned.scalar_one_or_none() is None:
