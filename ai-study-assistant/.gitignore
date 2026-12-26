@@ -29,5 +29,8 @@ data/
 # RAGAS reports
 eval_results/
 
-backend-ai/models/
+# Made by tests/e2e/run.sh
+tests/e2e/.env.e2e
+
+# Settings of the index before the split into services (now config/document_index.env)
 .env.index

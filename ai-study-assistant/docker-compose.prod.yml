@@ -7,7 +7,7 @@
 #
 # The API URL is baked into the bundle at build time: set VITE_API_BASE_URL (environment variable or .env) if
 # it differs from frontend/.env.local, for example: VITE_API_BASE_URL=https://api.example.com/api
-# Remember to add the frontend origin to the backend's ALLOWED_ORIGINS.
+# Remember to add the frontend origin to ALLOWED_ORIGINS in .env.
 services:
   frontend:
     build:
@@ -18,7 +18,7 @@ services:
     env_file: !reset []
     volumes: !reset []
     ports: !override
-      - "5173:8080"
+      - "${FRONTEND_PORT:-5173}:8080"
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
       interval: 10s

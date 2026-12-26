@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:      # cd.yml runs these jobs before it builds the images
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: ai-study-assistant
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-study-assistant/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ai-study-assistant/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  python:
+    name: ${{ matrix.folder }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        folder:
+          - libs
+          - services/identity
+          - services/study
+          - services/learning
+          - services/practice
+          - services/document_index
+          - services/judge
+    env:
+      PYTHONPATH: ${{ github.workspace }}/ai-study-assistant/libs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ai-study-assistant/requirements-ci.txt
+      # Not the requirements of the services: torch and the models take gigabytes, and the tests replace them. The
+      # e2e job runs the real images.
+      - run: pip install -r requirements-ci.txt
+      - name: Install tesseract (OCR tests use the real program)
+        if: matrix.folder == 'services/document_index'
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-vie
+      - run: ruff check .
+        working-directory: ai-study-assistant/${{ matrix.folder }}
+      - run: python -m pytest -q
+        working-directory: ai-study-assistant/${{ matrix.folder }}
+
+  boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.6.9
+      - run: python scripts/check_boundaries.py
+      - run: ruff check --line-length 120 scripts ops infra tests
+
+  # The images as they are deployed, with a fake LLM: accounts, tests, documents, chat, judging, outages, isolation.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest httpx websockets
+      - run: KEEP=1 sh tests/e2e/run.sh
+      - name: Logs
+        if: failure()
+        run: docker compose -p asa-e2e --env-file tests/e2e/.env.e2e logs --tail 200

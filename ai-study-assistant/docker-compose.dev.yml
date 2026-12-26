@@ -1,0 +1,33 @@
+# Live reload: the code is mounted from this folder and each API restarts when a file changes. Workers do not reload:
+# docker compose restart practice-worker document-index-worker
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#   (or in .env:  COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml  -- use ; instead of : on Windows)
+x-dev: &dev
+  command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "*" --reload --reload-dir /app/app --reload-dir /libs/asa_common
+  environment: &poll
+    WATCHFILES_FORCE_POLLING: "true"      # file events of a Windows or macOS folder do not reach the container
+
+services:
+  identity:
+    <<: *dev
+    volumes: ["./services/identity/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro", "./services/identity/migrations:/app/migrations:ro"]
+  study:
+    <<: *dev
+    volumes: ["./services/study/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro", "./services/study/migrations:/app/migrations:ro"]
+  study-worker:
+    volumes: ["./services/study/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro"]
+  learning:
+    <<: *dev
+    volumes: ["./services/learning/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro", "./services/learning/migrations:/app/migrations:ro"]
+  practice:
+    <<: *dev
+    volumes: ["./services/practice/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro", "./services/practice/migrations:/app/migrations:ro"]
+  practice-worker:
+    volumes: ["./services/practice/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro"]
+  document-index:
+    command: uvicorn app.api:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/app --reload-dir /libs/asa_common
+    environment: *poll
+    volumes: ["./services/document_index/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro", "./services/document_index/migrations:/app/migrations:ro"]
+  document-index-worker:
+    volumes: ["./services/document_index/app:/app/app:ro", "./libs/asa_common:/libs/asa_common:ro"]
