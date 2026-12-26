@@ -4,7 +4,7 @@ The magic-byte check in the upload endpoint only looks at the first bytes, so a 
 (no page tree, no ``%%EOF``) used to pass, sit in the queue, and fail in the worker with "No valid chunks". This
 opens the file the way ingestion will and rejects it right away with a message the uploader can act on.
 
-``UnreadableDocument`` carries that message; the worker raises it too (app/rag/ingestion.py) so the same reason is
+``UnreadableDocument`` carries that message; the document index raises it too when it reads the file so the same reason is
 stored on a document that fails later (``documents.error_message``).
 """
 from __future__ import annotations
