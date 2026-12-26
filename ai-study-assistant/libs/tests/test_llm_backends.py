@@ -2,9 +2,9 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.config import settings
-from app.core import llm_engine as llm_module
-from app.core.llm_engine import LLMEngineManager
+from asa_common import llm_engine as llm_module
+from asa_common.config import settings
+from asa_common.llm_engine import LLMEngineManager
 
 
 class _Schema(BaseModel):
@@ -20,7 +20,7 @@ def _ollama_engine(monkeypatch) -> LLMEngineManager:
 
 
 def _fake_post(monkeypatch, handler):
-    def post(url, json=None, timeout=None):
+    def post(url, json=None, headers=None, timeout=None):
         request = httpx.Request("POST", url)
         return handler(url, json, timeout, request)
 
@@ -33,10 +33,9 @@ def test_invalid_backend_fails_fast(monkeypatch):
         LLMEngineManager()
 
 
-def test_ollama_backend_does_not_load_vllm(monkeypatch):
+def test_ollama_backend_is_selected(monkeypatch):
     engine = _ollama_engine(monkeypatch)
     assert engine.backend == "ollama"
-    assert engine.llm is None and engine.outlines_model is None
 
 
 def test_ollama_rag_response_sends_expected_payload(monkeypatch):
@@ -134,93 +133,55 @@ def test_ollama_structured_output_unreachable_raises_runtime_error(monkeypatch):
         engine.generate_structured_output(prompt="x", schema_class=_Schema)
 
 
-async def test_chat_query_success_path_runs_llm_in_threadpool(app_client, auth_headers, monkeypatch):
-    from app.api.endpoints import chat
-
-    hit = {"score": 0.9, "content": "Khóa chính là...", "document_id": "doc-1", "chunk_index": 2}
-    monkeypatch.setattr(chat.vector_store, "search_similar_chunks", lambda **kw: [hit])
-    monkeypatch.setattr(chat.llm_engine, "generate_rag_response", lambda prompt, system_prompt: "Trả lời mẫu")
-
-    response = await app_client.post("/api/chat/query", json={"question": "Khóa chính là gì?"}, headers=auth_headers)
-    assert response.status_code == 200
-    body = response.json()
-    assert body["answer"] == "Trả lời mẫu"
-    assert body["citations"][0]["chunk_index"] == 2
-
-
-async def test_quiz_generate_filters_questions_with_invalid_correct_index(app_client, auth_headers, monkeypatch):
-    from app.api.endpoints import quiz
-
-    hit = {"score": 0.9, "content": "nội dung", "document_id": "d", "chunk_index": 0}
-    monkeypatch.setattr(quiz.vector_store, "search_similar_chunks", lambda **kw: [hit])
-
-    good = {"question": "Q1", "options": ["a", "b"], "correct_index": 1, "explanation": "e"}
-    out_of_range = {"question": "Q2", "options": ["a", "b"], "correct_index": 5, "explanation": "e"}
-    monkeypatch.setattr(
-        quiz.llm_engine,
-        "generate_structured_output",
-        lambda prompt, schema_class: {"topic": "T", "questions": [good, out_of_range]},
-    )
-
-    response = await app_client.post("/api/quiz/generate", json={"topic": "T", "num_questions": 2},
-                                     headers=auth_headers)
-    assert response.status_code == 200
-    assert [q["question"] for q in response.json()["questions"]] == ["Q1"]
-
-
-async def test_quiz_generate_returns_502_when_llm_fails(app_client, auth_headers, monkeypatch):
-    from app.api.endpoints import quiz
-
-    hit = {"score": 0.9, "content": "nội dung", "document_id": "d", "chunk_index": 0}
-    monkeypatch.setattr(quiz.vector_store, "search_similar_chunks", lambda **kw: [hit])
-
-    def boom(prompt, schema_class):
-        raise RuntimeError("ollama down")
-
-    monkeypatch.setattr(quiz.llm_engine, "generate_structured_output", boom)
-    response = await app_client.post("/api/quiz/generate", json={"topic": "T", "num_questions": 2},
-                                     headers=auth_headers)
-    assert response.status_code == 502
-
-
-def test_vllm_backend_still_works_after_lazy_import_refactor(monkeypatch):
-    """The vLLM path (the real runtime environment) must not break when the imports are moved
-    inside the function: simulate CUDA being available + a fake vLLM/Outlines, then check both
-    text generation and structured output.
-    """
-    import sys
-    import types
-
+def _vllm_engine(monkeypatch) -> LLMEngineManager:
     monkeypatch.setattr(settings, "llm_backend", "vllm")
-    monkeypatch.setattr(sys.modules["torch"].cuda, "is_available", staticmethod(lambda: True))
+    monkeypatch.setattr(settings, "vllm_base_url", "http://vllm.test:8000/v1/")
+    monkeypatch.setattr(settings, "llm_model_name", "Qwen/test")
+    return LLMEngineManager()
 
-    class FakeLLM:
-        def __init__(self, **kwargs):
-            self.kwargs = kwargs
 
-        def generate(self, prompts, params):
-            return [types.SimpleNamespace(outputs=[types.SimpleNamespace(text=" vllm trả lời ")])]
+def test_vllm_text_and_structured_output_use_the_openai_api(monkeypatch):
+    engine = _vllm_engine(monkeypatch)
+    seen = []
 
-    class FakeGenerate:
-        @staticmethod
-        def json(model, schema_class):
-            return lambda prompt, temperature: schema_class(topic="OOP", count=1)
+    def handler(url, payload, timeout, request):
+        seen.append((url, payload))
+        content = '{"topic": "OOP", "count": 1}' if "response_format" in payload else " vllm trả lời "
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]}, request=request)
 
-    monkeypatch.setattr(sys.modules["vllm"], "LLM", FakeLLM)
-    monkeypatch.setattr(sys.modules["outlines"], "generate", FakeGenerate)
-
-    engine = LLMEngineManager()
-
-    assert isinstance(engine.llm, FakeLLM)
-    assert engine.llm.kwargs["tensor_parallel_size"] == settings.llm_tensor_parallel_size
-    assert engine.generate_rag_response(prompt="q", system_prompt="s") == "vllm trả lời"
+    _fake_post(monkeypatch, handler)
+    assert engine.generate_rag_response(prompt="q", system_prompt="s", max_tokens=9) == "vllm trả lời"
     assert engine.generate_structured_output(prompt="p", schema_class=_Schema) == {"topic": "OOP", "count": 1}
+    assert seen[0][0] == "http://vllm.test:8000/v1/chat/completions"
+    assert seen[0][1]["model"] == "Qwen/test" and seen[0][1]["max_tokens"] == 9
+    assert seen[1][1]["response_format"]["json_schema"]["schema"] == _Schema.model_json_schema()
 
 
-def test_vllm_backend_without_cuda_degrades_gracefully(monkeypatch):
-    monkeypatch.setattr(settings, "llm_backend", "vllm")
-    engine = LLMEngineManager()
-    assert engine.llm is None
-    assert "not ready" in engine.generate_rag_response(prompt="q", system_prompt="s")
+def test_vllm_unreachable_is_reported(monkeypatch):
+    engine = _vllm_engine(monkeypatch)
+
+    def handler(url, payload, timeout, request):
+        raise httpx.ConnectError("refused", request=request)
+
+    _fake_post(monkeypatch, handler)
+    assert "vLLM" in engine.generate_rag_response(prompt="q", system_prompt="s")
     with pytest.raises(RuntimeError):
         engine.generate_structured_output(prompt="p", schema_class=_Schema)
+
+
+@pytest.mark.parametrize("make,body", [
+    (_vllm_engine, 'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+                   'data: {"choices":[{"delta":{"content":"Xin "}}]}\n\n'
+                   'data: {"choices":[{"delta":{"content":"chào"}}]}\n\ndata: [DONE]\n\n'),
+    (_ollama_engine, '{"message":{"content":"Xin "}}\n{"message":{"content":"chào"}}\n{"done":true}\n'),
+])
+def test_streaming_gives_the_same_events_for_both_backends(monkeypatch, make, body):
+    engine = make(monkeypatch)
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=body))
+
+    def stream(method, url, **kwargs):
+        return httpx.Client(transport=transport).stream(method, url, **kwargs)
+
+    monkeypatch.setattr(llm_module.httpx, "stream", stream)
+    events = list(engine.stream_rag_response("q", "s"))
+    assert [e["token"] for e in events[:-1]] == ["Xin ", "chào"] and events[-1]["done"] is True
