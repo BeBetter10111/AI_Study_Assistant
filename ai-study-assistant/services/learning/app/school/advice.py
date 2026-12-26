@@ -20,10 +20,10 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from asa_common.moderation import contains_cjk
 from pydantic import BaseModel
 
 from app.kids import elo, skill_report
-from app.kids.moderation import contains_cjk
 from app.school.curriculum import LEVELS, OUTCOMES
 
 SUPPORT, SECURE = 50, 80        # the same bands as the class "Mức thành thạo" table
