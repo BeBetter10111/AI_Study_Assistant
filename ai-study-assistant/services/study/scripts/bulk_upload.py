@@ -2,7 +2,7 @@
 
 Usage (from the host, backend must be running):
     pip install requests
-    python bulk_upload.py ./tai-lieu --email you@example.com --password 'yourpassword'
+    python services/study/scripts/bulk_upload.py ./tai-lieu --email you@example.com --password 'yourpassword'
 Optional: --api http://localhost:8000/api  --workers 4  --no-wait
 """
 import argparse
@@ -18,11 +18,11 @@ DONE = {"embedded", "failed"}
 
 
 def get_token(api, email, password):
-    body = {"email": email, "password": password}
-    r = requests.post(f"{api}/auth/login", json=body, timeout=30)
-    if r.status_code != 200:  # first run: create the account
-        requests.post(f"{api}/auth/register", json=body, timeout=30)
-        r = requests.post(f"{api}/auth/login", json=body, timeout=30)
+    login = {"identifier": email, "password": password}
+    r = requests.post(f"{api}/auth/login", json=login, timeout=30)
+    if r.status_code == 401:  # first run: create the account
+        r = requests.post(f"{api}/auth/register", timeout=30,
+                          json={"username": email.split("@")[0], "email": email, "password": password})
     r.raise_for_status()
     return r.json()["access_token"]
 
@@ -68,7 +68,7 @@ def main():
     while pending:
         time.sleep(3)
         for doc_id, name in list(pending.items()):
-            st = requests.get(f"{args.api}/documents/{doc_id}/status", timeout=30).json().get("status")
+            st = requests.get(f"{args.api}/documents/{doc_id}/status", headers=headers, timeout=30).json().get("status")
             if st in DONE:
                 final[name] = st
                 del pending[doc_id]
