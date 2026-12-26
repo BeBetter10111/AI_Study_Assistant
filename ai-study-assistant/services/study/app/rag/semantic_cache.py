@@ -4,80 +4,20 @@ import asyncio
 import hashlib
 import json
 import logging
-import re
 import time
-import unicodedata
 import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 import numpy as np
-from starlette.concurrency import run_in_threadpool
+from asa_common.contrast import contrasts, negations, numbers
 
 from app.config import settings
-from app.rag.hybrid import fold_diacritics
 
 logger = logging.getLogger(__name__)
 
 PREFIX = "asa:sc"
 _COOLDOWN_S = 30.0
-_DIGITS = re.compile(r"\d+")
-
-
-def _numbers(text: str) -> frozenset:
-    return frozenset(_DIGITS.findall(text))
-
-
-# Negation words (longest first so "không phải" is one token). Cosine similarity can match a question with its negation.
-_NEGATION = re.compile(
-    r"(?<!\w)(not|no|never|cannot|without|except|không phải|không|chưa|chẳng|đừng)(?!\w)|(?<=\w)(n't)(?!\w)"
-)
-
-
-def _negations(text: str) -> frozenset:
-    norm = unicodedata.normalize("NFC", text).lower().replace("\u2019", "'")
-    return frozenset(m.group(1) or m.group(2) for m in _NEGATION.finditer(norm))
-
-
-# Words whose opposite changes the answer. Embeddings place opposites close together ("đèn đỏ" / "đèn xanh"), so two
-# questions may only share an answer when they use the same ones. An extra miss only costs a normal RAG run.
-_CONTRAST_VI = (
-    "đỏ", "xanh", "vàng", "trắng", "đen", "tím", "nâu", "hồng", "cam",
-    "trên", "dưới", "trước", "sau", "trong", "ngoài", "trái", "phải",
-    "nóng", "lạnh", "to", "nhỏ", "lớn", "bé", "cao", "thấp", "dài", "ngắn", "nhanh", "chậm", "nặng", "nhẹ",
-    "nhiều", "ít", "ngày", "đêm", "sáng", "tối", "đầu tiên", "cuối cùng",
-    "cộng", "trừ", "nhân", "chia", "tăng", "giảm", "chẵn", "lẻ", "thêm", "bớt", "lớn nhất", "nhỏ nhất", "bé nhất",
-)
-_CONTRAST_EN = (
-    "red", "green", "blue", "yellow", "white", "black", "hot", "cold", "big", "small", "large", "high", "low",
-    "long", "short", "fast", "slow", "heavy", "light", "before", "after", "above", "below", "inside", "outside",
-    "left", "right", "day", "night", "first", "last", "more", "less", "most", "least", "even", "odd", "add",
-    "subtract", "multiply", "divide", "increase", "decrease", "max", "min", "maximum", "minimum",
-)
-# Without diacritics these read as another common word ("đèn", "tôi").
-_AMBIGUOUS_FOLDED = {"den", "toi"}
-# An unaccented sentence with one of these is English, where "to", "do", "be" and "it" are not Vietnamese words.
-_ENGLISH = re.compile(r"(?<!\w)(the|is|are|was|were|does|did|what|which|why|how|when|where|who|of|and|an)(?!\w)")
-
-
-def _term_regex(terms) -> re.Pattern:
-    longest_first = sorted(terms, key=len, reverse=True)
-    return re.compile(r"(?<!\w)(" + "|".join(map(re.escape, longest_first)) + r")(?!\w)")
-
-
-_CONTRAST_ACCENTED = _term_regex({*_CONTRAST_VI, *_CONTRAST_EN})
-_CONTRAST_UNACCENTED = _term_regex({*map(fold_diacritics, _CONTRAST_VI), *_CONTRAST_EN} - _AMBIGUOUS_FOLDED)
-_CONTRAST_ENGLISH = _term_regex(_CONTRAST_EN)
-
-
-def _contrasts(text: str) -> frozenset:
-    """Contrast words of a question, without diacritics so "den do" and "đèn đỏ" compare equal."""
-    norm = unicodedata.normalize("NFC", text).lower()
-    if fold_diacritics(norm) != norm:
-        pattern = _CONTRAST_ACCENTED
-    else:
-        pattern = _CONTRAST_ENGLISH if _ENGLISH.search(norm) else _CONTRAST_UNACCENTED
-    return frozenset(fold_diacritics(term) for term in pattern.findall(norm))
 
 
 def _normalise(vec: np.ndarray) -> np.ndarray:
@@ -158,20 +98,17 @@ class SemanticCache:
             self._client_loop = loop
         return self._client
 
-    def _embed(self, text: str) -> np.ndarray:
+    async def _describe(self, query: str) -> tuple[np.ndarray, str]:
+        """The question's vector, and what the answers depend on: the retrieval models and the LLM."""
         if self._embed_fn is not None:
-            return self._embed_fn(text)
-        from app.rag import vector_store as vs
+            vector, models = self._embed_fn(query), self._fingerprint_fn()
+        else:
+            from app.document_index import client
 
-        return vs.embed_query(text)
-
-    def _fingerprint(self) -> str:
-        if self._fingerprint_fn is not None:
-            return self._fingerprint_fn()
-        from app.rag import vector_store as vs
-
+            remote = await client.embedding(query)
+            vector, models = remote.vector, remote.fingerprint
         llm = settings.ollama_model_name if settings.llm_backend == "ollama" else settings.llm_model_name
-        return f"{settings.llm_backend}:{llm}|{vs.model_fingerprint()}"
+        return _normalise(vector), f"{settings.llm_backend}:{llm}|{models}"
 
     # ---- API ----------------------------------------------------------------------
     async def open(
@@ -187,17 +124,7 @@ class SemanticCache:
         if not self._available() or not query.strip():
             return None
         try:
-            if settings.index_service_url:
-                from app.document_index import client
-
-                remote = await client.embedding(query)
-                embedding = _normalise(remote.vector)
-                llm = settings.ollama_model_name if settings.llm_backend == "ollama" else settings.llm_model_name
-                fingerprint = f"{settings.llm_backend}:{llm}|{remote.fingerprint}"
-            else:
-                embedding, fingerprint = await run_in_threadpool(
-                    lambda: (_normalise(self._embed(query)), self._fingerprint())
-                )
+            embedding, fingerprint = await self._describe(query)
             related = sorted(set(family_owners).difference({owner_id}))
             if shared_owner:
                 related.append(shared_owner)
@@ -226,9 +153,9 @@ class SemanticCache:
                 pipe.hmget(self._entry_key(entry_id), "emb", "q")
             rows = await pipe.execute()
 
-            query_numbers = _numbers(session.query)
-            query_negations = _negations(session.query)
-            query_contrasts = _contrasts(session.query)
+            query_numbers = numbers(session.query)
+            query_negations = negations(session.query)
+            query_contrasts = contrasts(session.query)
             best_id, best_sim, best_q = None, -1.0, ""
             stale: List[bytes] = []
             for entry_id, (emb, q) in zip(ids, rows):
@@ -240,8 +167,8 @@ class SemanticCache:
                     continue  # Embedding model has a different dimension -> skip this entry.
                 sim = float(np.dot(vec, session.embedding))
                 matched = q.decode("utf-8") if isinstance(q, (bytes, bytearray)) else str(q or "")
-                if (sim > best_sim and _numbers(matched) == query_numbers and _negations(matched) == query_negations
-                        and _contrasts(matched) == query_contrasts):
+                if (sim > best_sim and numbers(matched) == query_numbers and negations(matched) == query_negations
+                        and contrasts(matched) == query_contrasts):
                     best_id, best_sim, best_q = entry_id, sim, matched
             if stale:
                 await r.zrem(session.index_key, *stale)
