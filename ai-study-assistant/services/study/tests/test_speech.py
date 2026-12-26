@@ -1,8 +1,8 @@
 """Speaking practice: alignment/WER, fluency metrics, scoring, and the API (Whisper is faked)."""
 import pytest
+from asa_common.rate_limiter import limiter
 
 from app.api.endpoints import speech as speech_ep
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.speech import analysis, transcriber
 
