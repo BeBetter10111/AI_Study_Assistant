@@ -7,13 +7,13 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from asa_common.vlm import VLMClient
 from PIL import Image
 from sqlalchemy import select
 
 import app.core.database as coredb
 from app.config import settings
-from app.models.models import ClassExam, ClassExamAttempt, ClassExamPaper, User
-from app.rag.formula_extraction import VLM_PROMPT, VLMExtractor
+from app.models import ClassExam, ClassExamAttempt, ClassExamPaper, KidProfile
 from app.school import photo
 from tests.test_school_api import _pupil, _register, _school
 
@@ -178,12 +178,12 @@ def test_reading_several_blanks_needs_every_number():
 
 
 def test_vlm_request_with_and_without_schema():
-    ollama = VLMExtractor(provider="ollama")
+    ollama = VLMClient(provider="ollama")
     _, body, _ = ollama._request("aGk=", "đọc", "image/jpeg", photo.ANSWER_SCHEMA)
     assert body["format"] == photo.ANSWER_SCHEMA and body["messages"][0]["content"] == "đọc"
-    _, body, _ = ollama._request("aGk=")
-    assert "format" not in body and body["messages"][0]["content"] == VLM_PROMPT
-    _, body, _ = VLMExtractor(provider="openai")._request("aGk=", "đọc", "image/jpeg", photo.ANSWER_SCHEMA)
+    _, body, _ = ollama._request("aGk=", "đọc")
+    assert "format" not in body and body["messages"][0]["content"] == "đọc"
+    _, body, _ = VLMClient(provider="openai")._request("aGk=", "đọc", "image/jpeg", photo.ANSWER_SCHEMA)
     assert body["response_format"] == {"type": "json_object"}
     assert body["messages"][0]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
@@ -214,7 +214,7 @@ async def test_paper_is_graded_only_after_the_teacher_confirms(app_client):
         attempts = (await s.execute(select(ClassExamAttempt))).scalars().all()
         paper_row = await s.get(ClassExamPaper, uuid.UUID(row["id"]))
         assert len(attempts) == 1 and attempts[0].submitted_at == paper_row.created_at
-        assert (await s.get(User, uuid.UUID(w.student["id"]))).kid_stars == 2
+        assert (await s.get(KidProfile, uuid.UUID(w.student["id"]))).stars == 2
 
     seen = (await app_client.get(f"/api/school/exams/{w.exam}/photos", headers=w.pupil)).json()
     assert seen["result"]["score"] == 7.0 and seen["result"]["items"][1]["correct"] is False
@@ -230,7 +230,7 @@ async def test_stars_are_given_once_across_screen_and_paper(app_client):
     await app_client.post(f"/api/teacher/exams/{w.exam}/papers/{row['id']}/confirm", headers=w.teacher,
                           json={"answers": RIGHT})
     async with coredb.async_session() as s:
-        assert (await s.get(User, uuid.UUID(w.student["id"]))).kid_stars == 3
+        assert (await s.get(KidProfile, uuid.UUID(w.student["id"]))).stars == 3
 
 
 @pytest.mark.parametrize("failure", ["timeout", "not json"])
