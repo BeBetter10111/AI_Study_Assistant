@@ -1,4 +1,4 @@
-"""Hints grounded in the LEARNER'S OWN DOCUMENTS (RAG) — connecting the practice room with the document Q&A core.
+"""Hints grounded in the LEARNER'S OWN DOCUMENTS (RAG) — searched by the study service, which owns the documents.
 
 When a learner opens a level 1–2 hint, the system searches the documents they uploaded (textbooks, slides) for passages about the concept
 related to the error (recursion, complexity, reading data...), puts them in the LLM prompt and cites them right under the hint:
@@ -11,16 +11,11 @@ No documents / not relevant enough => the hint still works normally, just withou
 from __future__ import annotations
 
 import logging
-import uuid
 from typing import Dict, List, Optional
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.concurrency import run_in_threadpool
+from asa_common.internal import Rejected, ServiceUnavailable, study
 
 from app.config import settings
-from app.document_index import client as index_client
-from app.models.models import Document
 
 logger = logging.getLogger(__name__)
 
@@ -57,20 +52,6 @@ def build_query(problem_title: str, topics: str, diagnosis: Dict) -> str:
     return " ".join(x for x in (topic_words, concept, problem_title) if x).strip()
 
 
-def find_materials(owner_id: str, query: str, limit: int = 2) -> List[Dict]:
-    """Relevant passages from the learner's own documents (synchronous — call in a threadpool)."""
-    if not settings.practice_material_hints or not query:
-        return []
-    try:
-        from app.rag.vector_store import vector_store
-
-        hits = vector_store.search_similar_chunks(query=query, limit=limit + 2, owner_id=str(owner_id))
-    except Exception:  # noqa: BLE001 - material is a bonus, never a reason to fail a hint
-        logger.warning("Course-material search failed", exc_info=True)
-        return []
-    return _material_from_hits(hits, limit)
-
-
 def _material_from_hits(hits: list[dict], limit: int) -> List[Dict]:
     out = []
     for hit in hits:
@@ -78,11 +59,13 @@ def _material_from_hits(hits: list[dict], limit: int) -> List[Dict]:
         if similarity is None or similarity < settings.practice_material_min_similarity:
             continue
         text = " ".join((hit.get("content") or "").split())
-        if not text:
+        filename = hit.get("filename")
+        if not text or not filename:
             continue
         out.append({
             "document_id": str(hit.get("document_id") or ""),
             "index_revision": hit.get("index_revision"),
+            "filename": filename,
             "snippet": text[:SNIPPET_CHARS] + ("…" if len(text) > SNIPPET_CHARS else ""),
             "page_number": hit.get("page_number"),
             "slide_number": hit.get("slide_number"),
@@ -95,32 +78,29 @@ def _material_from_hits(hits: list[dict], limit: int) -> List[Dict]:
 
 
 async def search_materials(owner_id, query: str, limit: int = 2) -> List[Dict]:
-    if index_client.scoped_reads_enabled():
-        hits = await index_client.search(owner_id, query, limit + 2, policy="owner")
-        return _material_from_hits(hits, limit)
-    return await run_in_threadpool(find_materials, str(owner_id), query, limit=limit)
+    """Relevant passages of the learner's OWN documents. Material is a bonus, never a reason to fail a hint."""
+    if not settings.practice_material_hints or not query:
+        return []
+    try:
+        found = await study.post("/internal/v1/materials/search",
+                                 {"user_id": str(owner_id), "query": query, "limit": limit + 2})
+    except (ServiceUnavailable, Rejected):
+        logger.warning("Course-material search failed")
+        return []
+    return _material_from_hits(found["hits"], limit)
 
 
-async def attach_filenames(db: AsyncSession, owner_id, materials: List[Dict]) -> List[Dict]:
-    ids = []
-    for m in materials:
-        try:
-            ids.append(uuid.UUID(m["document_id"]))
-        except ValueError:
-            continue
-    query = select(Document.id, Document.filename, Document.index_revision).where(
-        Document.id.in_(ids), Document.owner_id == owner_id,
-    )
-    if index_client.scoped_reads_enabled():
-        query = query.where(Document.status == "embedded")
-    names = {doc: (name, rev) for doc, name, rev in (await db.execute(query)).all()} if ids else {}
-    for m in materials:
-        try:
-            name, revision = names.get(uuid.UUID(m["document_id"]), (None, None))
-            m["filename"] = name if not index_client.scoped_reads_enabled() or revision == m.get("index_revision") else None
-        except ValueError:
-            m["filename"] = None
-    return [m for m in materials if m.get("filename")]  # only the learner's own, still-existing documents
+def source_revisions(materials: List[Dict]) -> Dict[str, int]:
+    return {m["document_id"]: m["index_revision"] for m in materials if type(m.get("index_revision")) is int}
+
+
+async def current_sources(owner_id, sources: Dict[str, int]) -> Dict[str, int]:
+    """Which of the quoted documents the learner still has, unchanged. Unknown (study is down) counts as no."""
+    try:
+        return (await study.post("/internal/v1/materials/current",
+                                 {"user_id": str(owner_id), "sources": sources}))["sources"]
+    except (ServiceUnavailable, Rejected):
+        return {}
 
 
 def _where(m: Dict) -> str:
