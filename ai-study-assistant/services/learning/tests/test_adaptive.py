@@ -5,12 +5,12 @@ import re
 import uuid
 
 import pytest
+from asa_common.rate_limiter import limiter
 
 import app.core.database as coredb
-from app.api.security.rate_limiter import limiter
 from app.kids import adaptive, examples
 from app.kids import worksheet as ws
-from app.models.models import SkillAttempt
+from app.models import SkillAttempt
 
 PW = "firstpassword1"
 
