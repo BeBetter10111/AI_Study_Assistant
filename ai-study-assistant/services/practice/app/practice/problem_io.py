@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.models import Problem, ProblemTest
+from app.models import Problem, ProblemTest
 from app.practice.checker import compare
 from app.practice.diagnosis import GENERATOR_WRAPPER
 
