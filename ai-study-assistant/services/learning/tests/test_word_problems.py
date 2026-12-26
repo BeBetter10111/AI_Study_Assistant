@@ -2,10 +2,11 @@
 import json
 import random
 import re
+import uuid
 
 import pytest
+from asa_common.rate_limiter import limiter
 
-from app.api.security.rate_limiter import limiter
 from app.kids import adaptive, skill_report
 from app.kids import word_problems as wp
 from app.kids import worksheet as ws
@@ -150,12 +151,9 @@ async def test_story_with_unknown_or_mismatched_template_is_rejected(app_client)
     assert (await _check(app_client, headers, ("15 − 7", "8", "add_more"))).status_code == 422
 
 
-async def test_chat_answers_a_story_sheet(app_client):
-    headers = await _register(app_client, "kidw4", 2)
-    res = await app_client.post("/api/chat/query", headers=headers,
-                                json={"question": "cho em 3 bài toán có lời văn", "history": []})
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert body["intent"] == ws.INTENT
-    items = json.loads(re.search(r"<!--ws:(\[.*?\])-->", body["answer"], re.S).group(1))
+async def test_a_story_sheet_answers_the_chat(app_client):
+    res = await app_client.post("/internal/v1/chat/start", headers={"Authorization": "Bearer test-learning-token"},
+                                json={"id": str(uuid.uuid4()), "grade": 2, "question": "Cho em 3 bài toán có lời văn"})
+    assert res.json()["intent"] == ws.INTENT
+    items = json.loads(re.search(r"<!--ws:(\[.*?\])-->", res.json()["answer"], re.S).group(1))
     assert len(items) == 3 and all(it["w"] for it in items)
