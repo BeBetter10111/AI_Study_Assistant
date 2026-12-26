@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import docx
 import fitz
 import pytesseract
+from asa_common.file_check import PDF_DAMAGED, PDF_PASSWORD, UnreadableDocument
 from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -20,7 +21,6 @@ from app.rag.chunking import (
     chunk_pdf_pages,
     chunk_pptx_slides,
 )
-from app.rag.file_check import PDF_DAMAGED, PDF_PASSWORD, UnreadableDocument
 
 logger = logging.getLogger(__name__)
 
