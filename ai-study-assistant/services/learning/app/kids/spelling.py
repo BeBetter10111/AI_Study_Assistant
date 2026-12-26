@@ -42,7 +42,6 @@ from app.kids.tv_practice import (  # noqa: F401  (re-exported for callers and t
     topic_states,
 )
 
-
 DATA_DIR = Path(__file__).parent / "spelling_topics"
 
 _TOPICS: Tuple[Topic, ...] = load_topics(DATA_DIR, need_gap=True)
