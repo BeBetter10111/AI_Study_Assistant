@@ -5,18 +5,24 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from asa_common.index_contracts import (
+    COMMAND_TASK,
+    PROBE_TASK,
+    RECONCILE_TASK,
+    Command,
+    Event,
+    LibraryMetadata,
+)
+from asa_common.index_queue import PRIORITY_LIBRARY, PRIORITY_PERSONAL, publish
 from fastapi import HTTPException
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from app.config import settings
 from app.core import database
-from app.document_index.contracts import COMMAND_TASK, PROBE_TASK, RECONCILE_TASK, Command, Event
-from app.document_index.queue import publish
 from app.kids.library import CACHE_OWNER
-from app.models.models import Document, DocumentIndexOutbox
+from app.models import Conversation, Document, DocumentIndexOutbox, QuizAttempt
 from app.rag.semantic_cache import invalidate_owner_sync
-from app.worker.celery_app import PRIORITY_LIBRARY, PRIORITY_PERSONAL
 
 logger = logging.getLogger(__name__)
 INTENT_TIMEOUT = timedelta(hours=1)
@@ -93,6 +99,23 @@ async def complete_upload(db, document, extension, library_meta, store) -> dict:
     await db.commit()
     logger.info("Accepted document %s index job %s revision %s", command.document_id, command.job_id, command.revision)
     return {"document_id": str(document.id), "status": "pending"}
+
+
+async def remove(db, document: Document) -> None:
+    """Take a document out of the catalog and queue the removal of its vectors, graph and original (caller commits)."""
+    metadata = None
+    if document.is_library and document.grade_level and document.subject:
+        metadata = LibraryMetadata(grade=document.grade_level, subject=document.subject, series=document.textbook_series)
+    command = Command(
+        job_id=uuid.uuid4(), document_id=document.id, revision=document.index_revision + 1, kind="delete",
+        owner_id=document.owner_id, object_key=document.storage_path, media_type=document.mime_type, library=metadata,
+    )
+    db.add(outbox_row(command, "ready", remove_original=bool(document.storage_path)))
+    # Keep quiz/conversation history and only remove the document link (do not depend on ON DELETE behaviour).
+    for model in (QuizAttempt, Conversation):
+        await db.execute(update(model).where(model.document_id == document.id).values(document_id=None))
+    # A direct DELETE (not the ORM): SQLAlchemy would lazy-load relationships, which an async session does not allow.
+    await db.execute(delete(Document).where(Document.id == document.id))
 
 
 async def dispatch_once() -> None:
