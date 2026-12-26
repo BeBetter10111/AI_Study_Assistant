@@ -5,6 +5,10 @@ import re
 import uuid
 from typing import Any, Dict, List, Literal, Optional
 
+from asa_common.concurrency import llm_slot, user_request
+from asa_common.llm_engine import llm_engine
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -12,14 +16,10 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.core.concurrency import llm_slot, user_request
-from app.core.llm_engine import llm_engine
 from app.document_index import client as index_client
 from app.exams import logic
-from app.models.models import Document, ExamPaper, QuestionBankItem, User
-from app.rag.vector_store import vector_store
+from app.models import Document, ExamPaper, QuestionBankItem
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -148,7 +148,7 @@ def _item_dict(row: QuestionBankItem) -> Dict[str, Any]:
     }
 
 
-async def _owned_item(db: AsyncSession, item_id: str, user: User) -> QuestionBankItem:
+async def _owned_item(db: AsyncSession, item_id: str, user: Principal) -> QuestionBankItem:
     row = (await db.execute(select(QuestionBankItem).where(
         QuestionBankItem.id == _uuid(item_id, "item_id"), QuestionBankItem.owner_id == user.id))).scalar_one_or_none()
     if row is None:
@@ -164,12 +164,8 @@ def _source_label(hit: Dict[str, Any]) -> str:
     return hit.get("section_title") or ""
 
 
-def _generate_items(payload: BankGenerateRequest, owner_id: str, *, hits=None) -> List[Dict[str, Any]]:
-    """Blocking: retrieve context and ask the LLM for bank items. Returns cleaned item dicts (no DB ids)."""
-    if hits is None:
-        hits = vector_store.search_similar_chunks(
-            query=payload.topic, limit=8, document_id=payload.document_id, owner_id=owner_id,
-        )
+def _generate_items(payload: BankGenerateRequest, hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Blocking: ask the LLM for bank items from the passages found. Returns cleaned item dicts (no DB ids)."""
     if not hits:
         return []
     context = "\n\n".join(h["content"] for h in hits)
@@ -219,7 +215,7 @@ _SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 @limiter.limit("10/minute")
 async def generate_bank_items(
     request: Request, payload: BankGenerateRequest,
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user),
 ):
     document_uuid = None
     if payload.document_id:
@@ -234,12 +230,8 @@ async def generate_bank_items(
 
     try:
         with user_request(str(current_user.id)):
-            args = {}
-            if index_client.scoped_reads_enabled():
-                args["hits"] = await index_client.search(
-                    current_user.id, payload.topic, 8, payload.document_id, policy="owner",
-                )
-            items = await run_in_threadpool(_generate_items, payload, str(current_user.id), **args)
+            hits = await index_client.search(current_user, payload.topic, 8, payload.document_id, policy="owner")
+            items = await run_in_threadpool(_generate_items, payload, hits)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -270,7 +262,7 @@ async def list_bank_items(
     qtype: Optional[QType] = None, item_status: Optional[Literal["draft", "approved"]] = Query(default=None, alias="status"),
     document_id: Optional[str] = None, q: Optional[str] = Query(default=None, max_length=200),
     limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user),
 ):
     cond = [QuestionBankItem.owner_id == current_user.id]
     if topic:
@@ -294,7 +286,7 @@ async def list_bank_items(
 @router.patch("/bank/{item_id}")
 @limiter.limit("60/minute")
 async def edit_bank_item(request: Request, item_id: str, patch: BankItemPatch,
-                         db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+                         db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     row = await _owned_item(db, item_id, current_user)
     data = patch.model_dump(exclude_unset=True)
     options = data.get("options", json.loads(row.options_json) if row.options_json else None)
@@ -324,7 +316,7 @@ async def edit_bank_item(request: Request, item_id: str, patch: BankItemPatch,
 @router.delete("/bank/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit("60/minute")
 async def delete_bank_item(request: Request, item_id: str, db: AsyncSession = Depends(get_db),
-                           current_user: User = Depends(get_current_user)):
+                           current_user: Principal = Depends(get_current_user)):
     row = await _owned_item(db, item_id, current_user)
     await db.execute(delete(QuestionBankItem).where(QuestionBankItem.id == row.id))
     await db.commit()
@@ -349,7 +341,7 @@ def _grade_with_llm(item: Dict[str, Any], answer: str) -> Dict[str, Any]:
 @router.post("/bank/{item_id}/grade")
 @limiter.limit("20/minute")
 async def grade_answer(request: Request, item_id: str, payload: GradeRequest, db: AsyncSession = Depends(get_db),
-                       current_user: User = Depends(get_current_user)):
+                       current_user: Principal = Depends(get_current_user)):
     """AI-suggested grade against the rubric. Always a *suggestion*: the lecturer reviews and decides."""
     row = await _owned_item(db, item_id, current_user)
     item = _item_dict(row)
@@ -370,7 +362,7 @@ async def grade_answer(request: Request, item_id: str, payload: GradeRequest, db
 
 
 # Papers
-async def _owned_paper(db: AsyncSession, paper_id: str, user: User) -> ExamPaper:
+async def _owned_paper(db: AsyncSession, paper_id: str, user: Principal) -> ExamPaper:
     row = (await db.execute(select(ExamPaper).where(
         ExamPaper.id == _uuid(paper_id, "paper_id"), ExamPaper.owner_id == user.id))).scalar_one_or_none()
     if row is None:
@@ -381,7 +373,7 @@ async def _owned_paper(db: AsyncSession, paper_id: str, user: User) -> ExamPaper
 @router.post("/papers")
 @limiter.limit("20/minute")
 async def compose_paper(request: Request, payload: PaperRequest, db: AsyncSession = Depends(get_db),
-                        current_user: User = Depends(get_current_user)):
+                        current_user: Principal = Depends(get_current_user)):
     """Compose a paper from chosen items (``item_ids``) or automatically (``auto``: counts per type, stratified)."""
     if (payload.item_ids is None) == (payload.auto is None):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Specify exactly one of item_ids or auto.")
@@ -420,7 +412,7 @@ async def compose_paper(request: Request, payload: PaperRequest, db: AsyncSessio
 
 @router.get("/papers")
 @limiter.limit("120/minute")
-async def list_papers(request: Request, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def list_papers(request: Request, db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     rows = (await db.execute(select(ExamPaper).where(ExamPaper.owner_id == current_user.id)
                              .order_by(ExamPaper.created_at.desc()).limit(200))).scalars()
     return [{"id": str(r.id), "title": r.title, "total_points": r.total_points,
@@ -431,7 +423,7 @@ async def list_papers(request: Request, db: AsyncSession = Depends(get_db), curr
 @router.get("/papers/{paper_id}")
 @limiter.limit("120/minute")
 async def get_paper(request: Request, paper_id: str, db: AsyncSession = Depends(get_db),
-                    current_user: User = Depends(get_current_user)):
+                    current_user: Principal = Depends(get_current_user)):
     row = await _owned_paper(db, paper_id, current_user)
     return {"id": str(row.id), **json.loads(row.snapshot_json)}
 
@@ -440,7 +432,7 @@ async def get_paper(request: Request, paper_id: str, db: AsyncSession = Depends(
 @limiter.limit("30/minute")
 async def export_paper(request: Request, paper_id: str, format: Literal["docx", "md"] = "docx",
                        include_answers: bool = False, db: AsyncSession = Depends(get_db),
-                       current_user: User = Depends(get_current_user)):
+                       current_user: Principal = Depends(get_current_user)):
     row = await _owned_paper(db, paper_id, current_user)
     paper = json.loads(row.snapshot_json)
     name = _SLUG_RE.sub("_", row.title).strip("_") or "exam"
@@ -458,7 +450,7 @@ async def export_paper(request: Request, paper_id: str, format: Literal["docx", 
 @router.delete("/papers/{paper_id}", status_code=status.HTTP_204_NO_CONTENT)
 @limiter.limit("60/minute")
 async def delete_paper(request: Request, paper_id: str, db: AsyncSession = Depends(get_db),
-                       current_user: User = Depends(get_current_user)):
+                       current_user: Principal = Depends(get_current_user)):
     row = await _owned_paper(db, paper_id, current_user)
     await db.execute(delete(ExamPaper).where(ExamPaper.id == row.id))
     await db.commit()
