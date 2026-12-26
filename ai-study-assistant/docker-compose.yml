@@ -1,230 +1,266 @@
-# AI Study Assistant — dev stack
-# Services: FastAPI backend, ReactJS frontend, PostgreSQL, Qdrant, MinIO, Redis, Celery workers,
-#           and the code judge (nsjail sandbox) for the practice room.
+# AI Study Assistant: every service, on one machine.
+#
+#   sh scripts/init_env.sh          # once: writes the missing secrets to .env
+#   docker compose up -d --build
+#
+# Only the gateway (port 8000) and the web app (5173) are public. Each service has its own database, login role and
+# token; it never sees the credentials of another one. Settings not listed here (see services/<name>/app/config.py)
+# can go in config/<name>.env.
+#
+# Live reload while developing: docker-compose.dev.yml. Static web app: docker-compose.prod.yml.
+
+x-service: &service
+  init: true          # tini as PID 1: reaps child processes, so the container can always be stopped
+  restart: unless-stopped
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  healthcheck: &health
+    test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health', timeout=4)"]
+    interval: 15s
+    timeout: 6s
+    retries: 8
+    start_period: 30s
+
+# A name without a value takes the value from .env, and stays unset (the service's default) when it is not there.
+x-common: &common
+  APP_ENV:
+  ALLOWED_ORIGINS:
+  REDIS_URL: redis://redis:6379/0
+  IDENTITY_TOKEN: ${IDENTITY_TOKEN:?run scripts/init_env.sh}
+  EVENTS_SIGNING_KEY: ${EVENTS_SIGNING_KEY:?run scripts/init_env.sh}
+x-llm: &llm
+  LLM_BACKEND:
+  OLLAMA_BASE_URL:
+  OLLAMA_MODEL_NAME:
+  OLLAMA_NUM_CTX:
+  OLLAMA_TIMEOUT_S:
+  VLLM_BASE_URL:
+  VLLM_API_KEY:
+  LLM_MODEL_NAME:
+x-vlm: &vlm
+  OLLAMA_BASE_URL:
+  VLM_PROVIDER:
+  VLM_BASE_URL:
+  VLM_MODEL:
+  VLM_API_KEY:
+
+x-study: &study
+  <<: *service
+  build: {context: ., dockerfile: services/study/Dockerfile, target: service}
+  image: ${IMAGE_PREFIX:-asa_}study:${IMAGE_TAG:-latest}
+  env_file: [{path: config/study.env, required: false}]
+  environment: &study-env
+    <<: [*common, *llm]
+    DATABASE_URL: postgresql+asyncpg://asa_study:${STUDY_DB_PASSWORD:?run scripts/init_env.sh}@postgres:5432/asa_study
+    STUDY_TOKEN: ${STUDY_TOKEN:?run scripts/init_env.sh}
+    LEARNING_TOKEN: ${LEARNING_TOKEN:?run scripts/init_env.sh}
+    INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?run scripts/init_env.sh}
+    MINIO_ROOT_USER: asa-study
+    MINIO_ROOT_PASSWORD: ${STUDY_MINIO_SECRET:?run scripts/init_env.sh}
+    MINIO_BUCKET: ${MINIO_BUCKET:-asa-documents}
+    MAX_CONCURRENT_GENERATIONS: ${STUDY_MAX_GENERATIONS:-2}
+    QUIZ_CONTEXT_CHUNKS:
+
+x-learning-env: &learning-env
+  <<: [*common, *llm, *vlm]
+  DATABASE_URL: postgresql+asyncpg://asa_learning:${LEARNING_DB_PASSWORD:?run scripts/init_env.sh}@postgres:5432/asa_learning
+  LEARNING_TOKEN: ${LEARNING_TOKEN:?run scripts/init_env.sh}
+  STUDY_TOKEN: ${STUDY_TOKEN:?run scripts/init_env.sh}
+  MINIO_ROOT_USER: asa-learning
+  MINIO_ROOT_PASSWORD: ${LEARNING_MINIO_SECRET:?run scripts/init_env.sh}
+  MINIO_BUCKET: ${LEARNING_MINIO_BUCKET:-asa-exam-papers}
+  MAX_CONCURRENT_GENERATIONS: ${LEARNING_MAX_GENERATIONS:-1}
+
+x-practice: &practice
+  <<: *service
+  build: {context: ., dockerfile: services/practice/Dockerfile}
+  image: ${IMAGE_PREFIX:-asa_}practice:${IMAGE_TAG:-latest}
+  env_file: [{path: config/practice.env, required: false}]
+  environment:
+    <<: [*common, *llm]
+    DATABASE_URL: postgresql+asyncpg://asa_practice:${PRACTICE_DB_PASSWORD:?run scripts/init_env.sh}@postgres:5432/asa_practice
+    STUDY_TOKEN: ${STUDY_TOKEN:?run scripts/init_env.sh}
+    JUDGE_TOKEN: ${JUDGE_TOKEN:?run scripts/init_env.sh}
+    MAX_CONCURRENT_GENERATIONS: ${PRACTICE_MAX_GENERATIONS:-1}
+  networks: [default, judge_net]
+
+x-index: &index
+  <<: *service
+  build: {context: ., dockerfile: services/document_index/Dockerfile}
+  image: ${IMAGE_PREFIX:-asa_}document_index:${IMAGE_TAG:-latest}
+  env_file: [{path: config/document_index.env, required: false}]
+  environment:
+    <<: *vlm
+    APP_ENV:
+    REDIS_URL: redis://redis:6379/0
+    DATABASE_URL: postgresql+asyncpg://asa_index:${INDEX_DB_PASSWORD:?run scripts/init_env.sh}@postgres:5432/asa_index
+    INDEX_SERVICE_TOKEN: ${INDEX_SERVICE_TOKEN:?run scripts/init_env.sh}
+    QDRANT_COLLECTION:
+    # May only read the original files.
+    MINIO_ROOT_USER: asa-index
+    MINIO_ROOT_PASSWORD: ${INDEX_MINIO_SECRET:?run scripts/init_env.sh}
+    MINIO_BUCKET: ${MINIO_BUCKET:-asa-documents}
+    STEM_EXTRACTION_BACKEND:
+    STEM_INCLUDE_IMAGE_PAGES:
+  volumes:
+    - onnx_models:/home/app/models
+    - hf_cache:/home/app/.cache/huggingface
+  networks: [default, index_store]
+
 services:
-  postgres:
-    image: postgres:16
-    container_name: asa_postgres
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-asa}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-asa_password}
-      POSTGRES_DB: ${POSTGRES_DB:-asa_db}
-    ports:
-      - "5432:5432"
-    volumes:
-      - pg_data:/var/lib/postgresql/data
-      # Single source of DDL: an empty volume is initialised by running every migration in file-name order.
-      # Existing databases are upgraded by the backend at start-up (app/core/schema.py) from the same files.
-      - ./backend-ai/scripts/migrations:/docker-entrypoint-initdb.d:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asa} -d ${POSTGRES_DB:-asa_db}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  qdrant:
-    image: qdrant/qdrant:latest
-    container_name: asa_qdrant
-    ports:
-      - "6333:6333"
-    volumes:
-      - qdrant_data:/qdrant/storage
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/6333'"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    environment:
-      - QDRANT__SERVICE__MAX_REQUEST_SIZE_MB=128
-
-  minio:
-    image: dhi.io/minio:latest
-    container_name: asa_minio
-    command: server /data --console-address :9001
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-    ports:
-      - "9000:9000"
-      - "9001:9001"
-    volumes:
-      - minio_data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/9000'"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-
-  redis:
-    image: redis:7-alpine
-    container_name: asa_redis
-    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-lru"]
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  backend-ai:
-    build: ./backend-ai
-    image: ${STUDY_IMAGE:-asa_backend:latest}
-    container_name: asa_backend
-    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
-    init: true
-    # Development: set UVICORN_RELOAD=1 in .env and the API restarts by itself when a file under app/ changes (the
-    # code is mounted from ./backend-ai). Off by default, so a server deployed with this file never runs the reloader.
-    # Only app/ is watched: polling the whole mount (.venv, models, caches) would keep a CPU core busy, and a folder
-    # there that cannot be read stops the watcher. Uvicorn always watches its working directory too, so with the
-    # reloader it runs from /app/app (and imports from /app through --app-dir).
-    command: >-
-      sh -c 'if [ -n "$${UVICORN_RELOAD:-}" ];
-      then cd /app/app && exec uvicorn app.main:app --app-dir /app --host 0.0.0.0 --port 8000
-      --reload --reload-dir /app/app;
-      else exec uvicorn app.main:app --host 0.0.0.0 --port 8000; fi'
-    env_file: .env
-    environment:
-      WATCHFILES_FORCE_POLLING: "true"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      qdrant:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    ports:
-      - "8000:8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    # judge_net: the API calls the judge when the board imports a problem or runs the AI problem pipeline.
-    networks: [default, judge_net]
-    volumes:
-      - ./backend-ai:/app
-      # The backend runs as an unprivileged user (uid 10001): writable directories (ONNX models, Hugging Face cache) are named
-      # volumes outside /app, remain writable and persist when the container is recreated. Shared by the API and worker.
-      - onnx_models:/home/app/models
-      - hf_cache:/home/app/.cache/huggingface
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8000/health', timeout=3).status == 200 else sys.exit(1)"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-
-  celery-worker:
-    build: ./backend-ai
-    image: ${STUDY_IMAGE:-asa_backend:latest}
-    container_name: asa_worker
-    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
-    init: true
-    # Parallel document-ingestion processes. Each process loads its own embedding model (~0.3-1 GB RAM), so raise
-    # INGEST_WORKER_CONCURRENCY with the available RAM. --max-tasks-per-child recycles processes to release memory
-    # held by large PDFs/OCR.
-    command: celery -A app.worker.celery_app worker --loglevel=info --concurrency=${INGEST_WORKER_CONCURRENCY:-2} --max-tasks-per-child=20
-    env_file: .env
-    depends_on:
-      redis:
-        condition: service_healthy
-      backend-ai:
-        condition: service_healthy
-    volumes:
-      - ./backend-ai:/app
-      - onnx_models:/home/app/models
-      - hf_cache:/home/app/.cache/huggingface
-
-  # Practice room: judges submissions (queue "practice"), separate from document ingestion so a long PDF
-  # never delays a verdict. Talks to the judge over the internal judge_net network.
-  practice-worker:
-    build: ./backend-ai
-    image: ${STUDY_IMAGE:-asa_backend:latest}
-    container_name: asa_practice_worker
-    # tini as PID 1: reaps zombie child processes so the container can always be stopped/restarted.
-    init: true
-    command: celery -A app.worker.celery_app worker -Q practice -n practice@%h --loglevel=info --concurrency=${PRACTICE_WORKER_CONCURRENCY:-4}
-    env_file: .env
-    networks: [default, judge_net]
-    depends_on:
-      redis:
-        condition: service_healthy
-      backend-ai:
-        condition: service_healthy
-      judge:
-        condition: service_healthy
-    volumes:
-      - ./backend-ai:/app
-      - onnx_models:/home/app/models
-      - hf_cache:/home/app/.cache/huggingface
-
-  # Periodic RAGAS evaluation (app/rag/eval_scheduler.py). Opt-in: starts only with the "eval" profile —
-  #   docker compose --profile eval up -d        or COMPOSE_PROFILES=eval in .env
-  # Schedule and datasets: RAGAS_SCHEDULE_* / RAGAS_*EVAL_SET in .env. Reports go to the eval_results volume:
-  #   docker compose cp ragas-eval:/home/app/eval_results ./eval_results
-  # Run now, without waiting for the schedule:
-  #   docker compose exec ragas-eval python -m app.rag.eval_scheduler --once
-  ragas-eval:
-    build: ./backend-ai
-    image: ${STUDY_IMAGE:-asa_backend:latest}
-    container_name: asa_ragas_eval
-    profiles: [eval]
-    init: true
-    command: python -u -m app.rag.eval_scheduler
-    env_file: .env
-    environment:
-      RAGAS_OUTPUT_DIR: /home/app/eval_results
-    depends_on:
-      backend-ai:
-        condition: service_healthy
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+  gateway:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
     restart: unless-stopped
-    volumes:
-      - ./backend-ai:/app
-      - onnx_models:/home/app/models
-      - hf_cache:/home/app/.cache/huggingface
-      - eval_results:/home/app/eval_results
+    ports: ["${GATEWAY_PORT:-8000}:8000"]
+    volumes: ["./gateway/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
-  # Code judge: runs untrusted code (submissions, AI-written solutions/generators) inside nsjail.
-  # - Image contains only backend-ai/judge/ (no DB credentials, no models); its only secret is JUDGE_TOKEN.
-  # - Attached ONLY to judge_net, which is `internal: true` => no route to the internet, Postgres, Redis or MinIO.
-  # - privileged: nsjail needs to create user/PID/mount/network namespaces and map the sandbox uid (99999).
-  #   Sandboxed programs never run as root and see only a read-only /usr + /lib, a tmpfs /tmp, no /proc, no network.
-  #   Verify after every deploy:  docker compose exec judge python -m judge.selftest
+  # Accounts, sign-in, families, classes.
+  identity:
+    <<: *service
+    build: {context: ., dockerfile: services/identity/Dockerfile}
+    image: ${IMAGE_PREFIX:-asa_}identity:${IMAGE_TAG:-latest}
+    env_file: [{path: config/identity.env, required: false}]
+    environment:
+      <<: *common
+      DATABASE_URL: postgresql+asyncpg://asa_identity:${IDENTITY_DB_PASSWORD:?run scripts/init_env.sh}@postgres:5432/asa_identity
+      JWT_SECRET: ${JWT_SECRET:?run scripts/init_env.sh}
+      SMTP_HOST:
+      SMTP_PORT:
+      SMTP_USERNAME:
+      SMTP_PASSWORD:
+      SMTP_FROM:
+    depends_on: &stores
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  # Documents, chat, quizzes, exams, the lecturer's bank, speaking practice.
+  study:
+    <<: *study
+    volumes: ["study_models:/home/app/.cache/huggingface"]     # Whisper
+    depends_on:
+      <<: *stores
+      minio-setup: {condition: service_completed_successfully}
+
+  # Writes the progress of the document index into the catalog.
+  study-worker:
+    <<: *study
+    command: celery -A app.document_index.status_worker:app worker -Q document-status-v1 -n document-status@%h --concurrency=1 --loglevel=WARNING
+    depends_on:
+      study: {condition: service_healthy}
+    healthcheck: {disable: true}
+
+  # Grade 1-5 lessons, class tests, family reports.
+  learning:
+    <<: *service
+    build: {context: ., dockerfile: services/learning/Dockerfile}
+    image: ${IMAGE_PREFIX:-asa_}learning:${IMAGE_TAG:-latest}
+    env_file: [{path: config/learning.env, required: false}]
+    environment: *learning-env
+    depends_on:
+      <<: *stores
+      minio-setup: {condition: service_completed_successfully}
+
+  # Programming exercises. The API also calls the judge, when the board imports or generates a problem.
+  practice:
+    <<: *practice
+    depends_on: *stores
+
+  # Judges submissions, apart from document indexing so a long PDF never delays a verdict.
+  practice-worker:
+    <<: *practice
+    command: celery -A app.worker worker -Q practice -n practice@%h --loglevel=info --concurrency=${PRACTICE_WORKER_CONCURRENCY:-4}
+    depends_on:
+      practice: {condition: service_healthy}
+      judge: {condition: service_healthy}
+    healthcheck: {disable: true}
+
+  # Reads, embeds and searches documents. Private: only the study service calls it.
+  document-index:
+    <<: *index
+    depends_on:
+      postgres: {condition: service_healthy}
+      qdrant: {condition: service_healthy}
+
+  # Each process loads its own embedding model (0.3-1 GB of RAM); recycling releases what large PDFs held.
+  document-index-worker:
+    <<: *index
+    command: python -m app.worker worker -Q document-index-v1 -n document-index@%h --loglevel=INFO --concurrency=${INGEST_WORKER_CONCURRENCY:-2} --max-tasks-per-child=20
+    depends_on:
+      document-index: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      minio-setup: {condition: service_completed_successfully}
+    healthcheck: {disable: true}
+
+  # Runs untrusted code (submissions, AI-written solutions) inside nsjail.
+  # - The image holds only services/judge; its only secret is JUDGE_TOKEN.
+  # - Attached only to judge_net, which is internal: no route to the internet, Postgres, Redis or MinIO.
+  # - Privileged: nsjail creates user/PID/mount/network namespaces and maps the sandbox uid (99999). Sandboxed programs
+  #   never run as root and see a read-only /usr + /lib, a tmpfs /tmp, no /proc and no network.
+  #   After every deploy:  docker compose exec judge python -m judge.selftest
   judge:
-    build:
-      context: ./backend-ai
-      dockerfile: Dockerfile.judge
-    image: asa_judge:latest
-    container_name: asa_judge
+    build: ./services/judge
+    image: ${IMAGE_PREFIX:-asa_}judge:${IMAGE_TAG:-latest}
     privileged: true
     read_only: true
-    tmpfs:
-      - /tmp:size=512m,mode=1777
+    tmpfs: ["/tmp:size=512m,mode=1777"]
     environment:
-      JUDGE_TOKEN: ${JUDGE_TOKEN:?Set JUDGE_TOKEN in .env (e.g. openssl rand -hex 32)}
+      JUDGE_TOKEN: ${JUDGE_TOKEN:?run scripts/init_env.sh}
       JUDGE_MAX_PARALLEL: ${JUDGE_MAX_PARALLEL:-4}
     networks: [judge_net]
     pids_limit: 1024
     mem_limit: 4g
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0) if urllib.request.urlopen('http://localhost:8080/health', timeout=3).status == 200 else sys.exit(1)"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 10s
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8080/health', timeout=4)"]
+
+  # Periodic RAGAS evaluation (services/study/app/rag/eval_scheduler.py), only with the "eval" profile:
+  #   docker compose --profile eval up -d        or COMPOSE_PROFILES=eval in .env
+  #   docker compose exec ragas-eval python -m app.rag.eval_scheduler --once      # now, without waiting
+  #   docker compose cp ragas-eval:/home/app/eval_results ./eval_results          # the reports
+  ragas-eval:
+    <<: *study
+    build: {context: ., dockerfile: services/study/Dockerfile, target: eval}
+    image: ${IMAGE_PREFIX:-asa_}study_eval:${IMAGE_TAG:-latest}
+    profiles: [eval]
+    command: python -u -m app.rag.eval_scheduler
+    environment:
+      <<: *study-env
+      RAGAS_OUTPUT_DIR: /home/app/eval_results
+      RAGAS_JUDGE_PROVIDER:
+      RAGAS_JUDGE_MODEL:
+      RAGAS_JUDGE_BASE_URL:
+      RAGAS_JUDGE_API_KEY:
+      RAGAS_MAX_WORKERS:
+      RAGAS_TIMEOUT_S:
+      RAGAS_SCHEDULE_HOUR:
+      RAGAS_SCHEDULE_INTERVAL_H:
+      RAGAS_SCHEDULE_TZ:
+      RAGAS_RUN_ON_START:
+      RAGAS_JOB_TIMEOUT_H:
+      RAGAS_EVAL_SET:
+      RAGAS_EVAL_ARGS:
+      RAGAS_KIDS_EVAL_SET:
+      RAGAS_KIDS_EVAL_ARGS:
+    volumes:
+      - ./services/study/eval:/app/eval:ro
+      - eval_results:/home/app/eval_results
+    depends_on:
+      study: {condition: service_healthy}
+      document-index: {condition: service_healthy}
+    healthcheck: {disable: true}
 
   frontend:
     build: ./frontend
-    container_name: asa_frontend
+    image: ${IMAGE_PREFIX:-asa_}frontend:${IMAGE_TAG:-latest}
     env_file: ./frontend/.env.local
     depends_on:
-      backend-ai:
-        condition: service_healthy
-    ports:
-      - "5173:5173"
+      gateway: {condition: service_healthy}
+    ports: ["${FRONTEND_PORT:-5173}:5173"]
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
@@ -235,16 +271,117 @@ services:
       retries: 10
       start_period: 15s
 
+  # --- Stores: reachable from this machine only ---
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-asa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-asa_password}
+      POSTGRES_DB: ${POSTGRES_DB:-asa_db}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?run scripts/init_env.sh}
+      STUDY_DB_PASSWORD: ${STUDY_DB_PASSWORD:?run scripts/init_env.sh}
+      LEARNING_DB_PASSWORD: ${LEARNING_DB_PASSWORD:?run scripts/init_env.sh}
+      PRACTICE_DB_PASSWORD: ${PRACTICE_DB_PASSWORD:?run scripts/init_env.sh}
+      INDEX_DB_PASSWORD: ${INDEX_DB_PASSWORD:?run scripts/init_env.sh}
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      # Runs by itself on an empty volume; docs/architecture.md explains an existing one.
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-asa} -d ${POSTGRES_DB:-asa_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Queues and events live here, so it is written to disk (AOF).
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-lru"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    volumes: ["redis_data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    networks: [index_store]
+    ports: ["127.0.0.1:${QDRANT_PORT:-6333}:6333"]
+    environment:
+      QDRANT__SERVICE__MAX_REQUEST_SIZE_MB: 128
+    volumes: ["qdrant_data:/qdrant/storage"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/6333'"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: dhi.io/minio:latest
+    command: server /data --console-address :9001
+    environment: &minio-root
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports: ["127.0.0.1:${MINIO_PORT:-9000}:9000", "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"]
+    volumes: ["minio_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/9000'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  # Runs once at each start: the buckets, and one MinIO account per service with access to its own bucket only.
+  minio-setup:
+    image: ${IMAGE_PREFIX:-asa_}study:${IMAGE_TAG:-latest}
+    build: {context: ., dockerfile: services/study/Dockerfile, target: service}
+    command: python /setup/create_accounts.py
+    environment:
+      <<: *minio-root
+      STUDY_BUCKET: ${MINIO_BUCKET:-asa-documents}
+      LEARNING_BUCKET: ${LEARNING_MINIO_BUCKET:-asa-exam-papers}
+      STUDY_MINIO_SECRET: ${STUDY_MINIO_SECRET:?run scripts/init_env.sh}
+      LEARNING_MINIO_SECRET: ${LEARNING_MINIO_SECRET:?run scripts/init_env.sh}
+      INDEX_MINIO_SECRET: ${INDEX_MINIO_SECRET:?run scripts/init_env.sh}
+    volumes: ["./infra/minio:/setup:ro"]
+    depends_on:
+      minio: {condition: service_healthy}
+
+  # Moves the data of the old single database here: sh ops/split_database/run.sh
+  split-database:
+    image: ${IMAGE_PREFIX:-asa_}study:${IMAGE_TAG:-latest}
+    build: {context: ., dockerfile: services/study/Dockerfile, target: service}
+    profiles: [tools]
+    environment:
+      IDENTITY_DSN: postgresql://asa_identity:${IDENTITY_DB_PASSWORD}@postgres:5432/asa_identity
+      STUDY_DSN: postgresql://asa_study:${STUDY_DB_PASSWORD}@postgres:5432/asa_study
+      LEARNING_DSN: postgresql://asa_learning:${LEARNING_DB_PASSWORD}@postgres:5432/asa_learning
+      PRACTICE_DSN: postgresql://asa_practice:${PRACTICE_DB_PASSWORD}@postgres:5432/asa_practice
+      INDEX_DSN: postgresql://asa_index:${INDEX_DB_PASSWORD}@postgres:5432/asa_index
+      MINIO_ADMIN_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ADMIN_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      STUDY_BUCKET: ${MINIO_BUCKET:-asa-documents}
+      LEARNING_BUCKET: ${LEARNING_MINIO_BUCKET:-asa-exam-papers}
+    volumes: ["./ops:/ops:ro", "./services:/services:ro"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      minio-setup: {condition: service_completed_successfully}
+
 networks:
   default: {}
+  index_store: {}
   judge_net:
     internal: true
 
 volumes:
   pg_data:
+  redis_data:
   qdrant_data:
-  frontend_node_modules:
   minio_data:
   onnx_models:
   hf_cache:
+  study_models:
   eval_results:
+  frontend_node_modules:
