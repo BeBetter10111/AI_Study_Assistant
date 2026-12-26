@@ -1,7 +1,7 @@
 """Check the security configuration at startup.
 
 ``JWT_SECRET`` defaults to ``change-me``. If the environment variable is forgotten, anyone can sign a valid token
-for ANY user (including reading other people's documents) — so the backend refuses to start instead of running
+for ANY user (including reading other people's documents) — so the service refuses to start instead of running
 silently with a secret that everyone knows.
 """
 from __future__ import annotations
