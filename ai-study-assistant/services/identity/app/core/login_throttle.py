@@ -74,8 +74,8 @@ class LoginThrottle:
 
                 self._client = aioredis.from_url(
                     settings.redis_url,
-                    socket_timeout=settings.semantic_cache_timeout_s,
-                    socket_connect_timeout=settings.semantic_cache_timeout_s,
+                    socket_timeout=settings.login_throttle_redis_timeout_s,
+                    socket_connect_timeout=settings.login_throttle_redis_timeout_s,
                     health_check_interval=0,
                 )
             self._client_loop = loop
