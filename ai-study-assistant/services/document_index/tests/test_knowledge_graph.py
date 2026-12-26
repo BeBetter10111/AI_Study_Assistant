@@ -5,8 +5,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.kids.library import readable_document_clause
-from app.models.models import Base, Document, KGEdge, KGNode, User
+from app.models import Base, KGEdge, KGNode
 from app.rag import knowledge_graph as kg
 from app.rag.chunking import ChunkData
 
@@ -34,37 +33,32 @@ def test_extract_skips_summary_chunks():
     assert all(t.chunk_index == 1 for t in graph.triples)
 
 
-def test_format_facts_block():
-    assert kg.format_facts_block([]) == ""
-    block = kg.format_facts_block(["A --is_a--> B"])
-    assert "Knowledge-graph relations" in block
-    assert "A --is_a--> B" in block
-
-
-def test_facts_respect_current_library_scope(monkeypatch):
+def test_facts_and_mindmap_only_use_the_published_revisions(monkeypatch):
     owner_id = uuid.uuid4()
-    learner = User(id=owner_id, role="Staff", grade_level=6, textbook_series="ket_noi")
+    readable, other = uuid.uuid4(), uuid.uuid4()
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     monkeypatch.setattr(settings, "kg_enabled", True)
-    monkeypatch.setattr(kg, "_get_sync_engine", lambda: engine)
+    monkeypatch.setattr(kg, "index_engine", lambda: engine)
 
     try:
         with Session(engine) as db:
-            for series, name in (("ket_noi", "allowed"), ("chan_troi", "outside")):
-                document_id, source_id, target_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+            for name, document_id, revision in (("allowed", readable, 2), ("old", readable, 1), ("outside", other, 1)):
+                source_id, target_id = uuid.uuid4(), uuid.uuid4()
                 db.add_all([
-                    Document(id=document_id, owner_id=owner_id, filename=f"{name}.md", is_library=True,
-                             grade_level=6, textbook_series=series),
                     KGNode(id=source_id, owner_id=owner_id, document_id=document_id, name="Fraction",
-                           norm_name="fraction"),
-                    KGNode(id=target_id, owner_id=owner_id, document_id=document_id, name=name, norm_name=name),
-                    KGEdge(owner_id=owner_id, document_id=document_id, source_id=source_id, target_id=target_id),
+                           norm_name="fraction", index_revision=revision),
+                    KGNode(id=target_id, owner_id=owner_id, document_id=document_id, name=name, norm_name=name,
+                           index_revision=revision),
+                    KGEdge(owner_id=owner_id, document_id=document_id, source_id=source_id, target_id=target_id,
+                           index_revision=revision),
                 ])
             db.commit()
 
-        facts = kg.facts_for_query("fraction", owner_id, hops=1, document_scope=readable_document_clause(learner))
+        facts = kg.facts_for_query("fraction", [(readable, 2)], hops=1)
         assert facts == ["Fraction --related_to--> allowed"]
+        graph = kg.mindmap_for_document(str(readable), str(owner_id), 2)
+        assert {n["name"] for n in graph["nodes"]} == {"Fraction", "allowed"}
     finally:
         engine.dispose()
 
