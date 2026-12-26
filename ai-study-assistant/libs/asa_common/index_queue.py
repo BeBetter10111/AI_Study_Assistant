@@ -1,11 +1,13 @@
+"""Signed Celery messages between the study service (commands) and the document index (status events)."""
 import hashlib
 import hmac
 import json
+from functools import lru_cache
 
 from celery import Celery
 
-from app.config import settings
-from app.document_index.contracts import (
+from asa_common.config import settings
+from asa_common.index_contracts import (
     COMMAND_QUEUE,
     COMMAND_TASK,
     PROBE_TASK,
@@ -14,14 +16,24 @@ from app.document_index.contracts import (
     STATUS_TASK,
 )
 
-transport_options = {
-    "visibility_timeout": settings.celery_visibility_timeout_s,
-    "socket_connect_timeout": 3,
-    "socket_timeout": 3,
-}
+# Redis message priorities: 0 is consumed first. Shared library textbooks jump ahead of personal uploads.
+PRIORITY_LIBRARY = 0
+PRIORITY_PERSONAL = 6
 
-publisher = Celery("document_index_publisher", broker=settings.redis_url, set_as_current=False)
-publisher.conf.broker_transport_options = transport_options
+
+def _transport_options() -> dict:
+    return {
+        "visibility_timeout": settings.celery_visibility_timeout_s,
+        "socket_connect_timeout": 3,
+        "socket_timeout": 3,
+    }
+
+
+@lru_cache(maxsize=1)
+def publisher() -> Celery:
+    app = Celery("document_index_publisher", broker=settings.redis_url, set_as_current=False)
+    app.conf.broker_transport_options = _transport_options()
+    return app
 
 
 def _signature(task: str, message: dict) -> str:
@@ -43,13 +55,13 @@ def verified_message(task: str, envelope: dict) -> dict:
 def publish(task: str, message: dict, priority: int = 0) -> None:
     queue = STATUS_QUEUE if task == STATUS_TASK else COMMAND_QUEUE
     envelope = {"message": message, "signature": _signature(task, message)}
-    publisher.send_task(task, args=[envelope], queue=queue, priority=priority, retry=False, ignore_result=True)
+    publisher().send_task(task, args=[envelope], queue=queue, priority=priority, retry=False, ignore_result=True)
 
 
 def worker_app(name: str) -> Celery:
     app = Celery(name, broker=settings.redis_url)
     app.conf.update(
-        broker_transport_options=transport_options,
+        broker_transport_options=_transport_options(),
         task_acks_late=True,
         task_reject_on_worker_lost=True,
         task_ignore_result=True,
