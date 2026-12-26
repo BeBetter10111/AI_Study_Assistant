@@ -4,15 +4,18 @@ Automatically scores faithfulness, answer_relevancy, context_precision, context_
 (+ factual_correctness) and measures retrieval/generation latency on a dedicated question set.
 
 ```bash
-# 1. Create backend-ai/eval/eval_set.jsonl from eval_set.example.jsonl
+# 1. Create services/study/eval/eval_set.jsonl from eval_set.example.jsonl
 #    (question, ground_truth, document_id = UUID of an uploaded document)
-# 2. Run inside the backend container (Ollama + Qdrant must be running)
-docker compose exec backend-ai python -m app.rag.evaluation eval/eval_set.jsonl --tag hybrid
-docker compose exec backend-ai python -m app.rag.evaluation eval/eval_set.jsonl --alpha 1.0 --tag dense-only
-docker compose exec backend-ai python -m app.rag.evaluation eval/eval_set.jsonl --no-rerank --tag no-rerank
+# 2. The stack and the LLM server must be running
+run="docker compose --profile eval run --rm ragas-eval python -m app.rag.evaluation eval/eval_set.jsonl"
+$run --tag hybrid
+$run --alpha 1.0 --tag dense-only
 ```
 
-JSON + CSV reports are written to `backend-ai/eval_results/`. By default the judge is the Ollama model
+To compare without the re-ranker, set `RAG_RERANK_ENABLED=false` in `config/document_index.env`, restart `document-index`
+and use another tag.
+
+JSON + CSV reports are written to the `eval_results` volume. By default the judge is the Ollama model
 in use; prefer a stronger model via `RAGAS_JUDGE_MODEL` (or
 `RAGAS_JUDGE_PROVIDER=openai` + `RAGAS_JUDGE_BASE_URL` for an OpenAI-compatible server).
 A 3B model used as the judge often yields many `failed` rows and unreliable scores.
