@@ -1,4 +1,4 @@
-"""HTTP API of the judge — runs in the ``judge`` container (see ``Dockerfile.judge``).
+"""HTTP API of the judge — runs in the ``judge`` container (see ``services/judge/Dockerfile``).
 
     POST /v1/execute   (header X-Judge-Token)
         {"language": "python", "source": "...", "tests": [{"id": "1", "input": "..."}],
