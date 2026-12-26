@@ -33,7 +33,8 @@ The LLM runs on an Ollama or vLLM server that the services call over HTTP.
 
 ## Getting started
 
-You need Docker with Compose 2.24 or later and a running LLM server.
+You need Docker with Compose 2.24 or later and a running LLM server. The MinIO image comes from Docker Hardened Images: run
+`docker login dhi.io` once with a free Docker account, or name another image in `MINIO_IMAGE`.
 
 1. Create the secrets in `.env`:
 
