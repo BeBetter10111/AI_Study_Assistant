@@ -1,13 +1,16 @@
-"""Chat wiring for multi-domain retrieval: query expansion, legal article completion, tool routes."""
+"""Chat wiring for multi-domain retrieval: query expansion, tool routes."""
 import json
+import uuid
 
 import pytest
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 
 import app.api.endpoints.chat as chat_module
 from app.agent.tools import math_tool
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.rag import query_expansion
+from tests.fakes import searching
 
 PW = "firstpassword1"
 HIT = {
@@ -51,7 +54,7 @@ async def test_stream_passes_expansion_terms_to_search(app_client, monkeypatch):
         seen.update(kw)
         return [HIT]
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream)
     res = await app_client.post("/api/chat/query/stream", headers=headers,
                                 json={"question": "Liều dùng Panadol cho trẻ em?"})
@@ -67,47 +70,28 @@ async def test_non_stream_query_also_expands(app_client, monkeypatch):
         seen.update(kw)
         return [HIT]
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response", lambda **k: "Answer [1]")
     res = await app_client.post("/api/chat/query", headers=headers, json={"question": "Tác dụng phụ của Advil?"})
     assert res.status_code == 200, res.text
     assert "ibuprofen" in [t.lower() for t in seen["expansion_terms"]]
 
 
-def test_search_hits_completes_legal_articles(monkeypatch):
-    legal_hit = {**HIT, "article_key": "2:5"}
-    sibling = {**HIT, "chunk_index": 1, "article_key": "2:5", "expanded": True}
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [legal_hit])
-    monkeypatch.setattr(chat_module.vector_store, "expand_legal_articles",
-                        lambda hits, **kwargs: [*hits, sibling])
-    hits = chat_module._search_hits("Điều 5 quy định gì?", 4, None, "owner")
-    assert [h["chunk_index"] for h in hits] == [0, 1]
-
-
-def test_search_hits_skips_expansion_when_nothing_found(monkeypatch):
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [])
-
-    def boom(*a, **k):
-        raise AssertionError("must not be called without hits")
-
-    monkeypatch.setattr(chat_module.vector_store, "expand_legal_articles", boom)
-    assert chat_module._search_hits("q", 4, None, "owner") == []
-
-
-def test_search_hits_survives_expansion_failure(monkeypatch):
+async def test_search_survives_expansion_failure(monkeypatch):
     seen = {}
 
     def search(**kw):
         seen.update(kw)
         return [HIT]
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
 
     def boom(_q):
         raise RuntimeError("linker down")
 
     monkeypatch.setattr(chat_module, "expand_query", boom)
-    assert chat_module._search_hits("Panadol", 4, None, "owner") == [HIT]
+    user = Principal(id=uuid.uuid4(), username="reader")
+    assert await chat_module._search(user, "Panadol", 4, None) == [{**HIT, "index_revision": 1}]
     assert seen["expansion_terms"] == []
 
 
@@ -118,7 +102,7 @@ async def test_math_question_uses_sympy_tool_without_retrieval(app_client, monke
     def no_search(**kw):
         raise AssertionError("tool-only answers must not hit the vector store")
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", no_search)
+    searching(monkeypatch, no_search)
     res = await app_client.post("/api/chat/query", headers=headers, json={"question": "Tính 12 * 12"})
     assert res.status_code == 200, res.text
     body = res.json()
