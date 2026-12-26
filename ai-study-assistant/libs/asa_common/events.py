@@ -1,0 +1,189 @@
+"""Events between services: a transactional outbox, one Redis Stream, one consumer group per service.
+
+* The sender adds an outbox row in the SAME transaction as the change it announces (``emit``); ``relay_forever``
+  publishes it. A crash in between only delays the event.
+* Delivery is at least once. The receiver records the event id in the same transaction as the handler's changes, so
+  a repeated delivery does nothing. A failing handler leaves the event pending, and it is tried again later.
+"""
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
+
+from sqlalchemy import JSON, Column, DateTime, String, Uuid, select
+
+from asa_common.config import settings
+
+logger = logging.getLogger(__name__)
+RETRY_IDLE_MS = 30_000
+STREAM_MAX_LENGTH = 100_000
+
+USER_DELETED = "user.deleted"          # {"user_id"}
+CLASS_DELETED = "class.deleted"        # {"class_id"}
+CHILD_TURN = "child.turn"              # {"user_id", "intent"}
+CHILD_SAFETY = "child.safety"          # {"user_id", "category", "linked": has a parent}: never the words
+
+AfterCommit = Optional[Callable[[], Awaitable[None]]]
+Handler = Callable[[Any, Dict], Awaitable[AfterCommit]]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def event_tables(base) -> Tuple[type, type]:
+    """The two bookkeeping tables, in the calling service's own metadata: (EventOutbox, ProcessedEvent)."""
+
+    class EventOutbox(base):
+        __tablename__ = "event_outbox"
+        id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+        type = Column(String(64), nullable=False)
+        payload = Column(JSON, nullable=False)
+        created_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+        published_at = Column(DateTime(timezone=True), nullable=True)
+
+    class ProcessedEvent(base):
+        __tablename__ = "processed_events"
+        id = Column(Uuid, primary_key=True)
+        processed_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+
+    return EventOutbox, ProcessedEvent
+
+
+def _signature(event_id: str, kind: str, payload: str) -> str:
+    if not settings.events_signing_key:
+        raise RuntimeError("Set EVENTS_SIGNING_KEY for events between services")
+    message = "\n".join((event_id, kind, payload)).encode()
+    return hmac.new(settings.events_signing_key.encode(), message, hashlib.sha256).hexdigest()
+
+
+def encode(event_id, kind: str, payload: Dict) -> Dict[str, str]:
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return {"id": str(event_id), "type": kind, "payload": body, "signature": _signature(str(event_id), kind, body)}
+
+
+def decode(fields: Dict[str, str]) -> Tuple[uuid.UUID, str, Dict]:
+    expected = _signature(fields["id"], fields["type"], fields["payload"])
+    if not hmac.compare_digest(expected, fields.get("signature", "")):
+        raise ValueError("Invalid event signature")
+    return uuid.UUID(fields["id"]), fields["type"], json.loads(fields["payload"])
+
+
+def redis_client():
+    import redis.asyncio as aioredis
+
+    return aioredis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=3)
+
+
+class Relay:
+    """Publishes the outbox. ``wake()`` after a commit sends at once instead of at the next poll."""
+
+    def __init__(self, sessions: Callable, outbox: type, client=None):
+        self.sessions, self.outbox, self.client = sessions, outbox, client
+        self._wake = asyncio.Event()
+
+    def emit(self, db, kind: str, **payload) -> None:
+        """Queue an event in the caller's transaction (the caller commits)."""
+        db.add(self.outbox(type=kind, payload={k: str(v) if isinstance(v, uuid.UUID) else v
+                                              for k, v in payload.items()}))
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    async def publish_once(self) -> int:
+        self.client = self.client or redis_client()
+        async with self.sessions() as db:
+            rows = (await db.scalars(
+                select(self.outbox).where(self.outbox.published_at.is_(None))
+                .order_by(self.outbox.created_at).limit(100).with_for_update(skip_locked=True)
+            )).all()
+            for row in rows:
+                await self.client.xadd(settings.events_stream, encode(row.id, row.type, row.payload),
+                                       maxlen=STREAM_MAX_LENGTH, approximate=True)
+                row.published_at = _now()
+            await db.commit()
+            return len(rows)
+
+    async def forever(self) -> None:
+        while True:
+            self._wake.clear()
+            try:
+                if await self.publish_once():
+                    continue
+            except Exception as exc:  # noqa: BLE001 - Redis or the database may be restarting
+                logger.warning("Event publishing is delayed (%s)", type(exc).__name__)
+            try:
+                await asyncio.wait_for(self._wake.wait(), settings.events_poll_interval_s)
+            except asyncio.TimeoutError:
+                pass
+
+
+class Consumer:
+    def __init__(self, group: str, sessions: Callable, processed: type, handlers: Dict[str, Handler], client=None):
+        self.group, self.sessions, self.processed = group, sessions, processed
+        self.handlers, self.client = handlers, client
+        self.name = uuid.uuid4().hex
+
+    async def handle(self, fields: Dict[str, str]) -> None:
+        event_id, kind, payload = decode(fields)
+        handler = self.handlers.get(kind)
+        if handler is None:
+            return
+        async with self.sessions() as db:
+            if await db.get(self.processed, event_id) is not None:
+                return
+            db.add(self.processed(id=event_id))
+            await db.flush()
+            after = await handler(db, payload)
+            await db.commit()
+        if after is not None:
+            try:
+                await after()
+            except Exception:  # noqa: BLE001 - e.g. files: their own sweep removes what is left
+                logger.exception("Cleanup after event %s (%s) failed", event_id, kind)
+
+    async def ensure_group(self) -> None:
+        import redis
+
+        self.client = self.client or redis_client()
+        try:
+            await self.client.xgroup_create(settings.events_stream, self.group, id="0", mkstream=True)
+        except redis.ResponseError as exc:
+            if "BUSYGROUP" not in str(exc):
+                raise
+
+    async def _process(self, messages) -> None:
+        for message_id, fields in messages:
+            if fields:
+                try:
+                    await self.handle(fields)
+                except ValueError as exc:
+                    logger.error("Dropped a malformed event %s: %s", message_id, exc)
+                except Exception:  # noqa: BLE001 - stays pending; reclaimed after RETRY_IDLE_MS
+                    logger.exception("Event %s failed in %s; it will be retried", message_id, self.group)
+                    continue
+            await self.client.xack(settings.events_stream, self.group, message_id)
+
+    async def read_once(self, block_ms: Optional[int] = 5000, retry_idle_ms: int = RETRY_IDLE_MS) -> None:
+        stale = await self.client.xautoclaim(settings.events_stream, self.group, self.name, retry_idle_ms, count=20)
+        await self._process(stale[1])
+        for _stream, messages in await self.client.xreadgroup(
+                self.group, self.name, {settings.events_stream: ">"}, count=50, block=block_ms) or []:
+            await self._process(messages)
+
+    async def forever(self) -> None:
+        ready = False
+        while True:
+            try:
+                if not ready:
+                    await self.ensure_group()
+                    ready = True
+                await self.read_once()
+            except Exception as exc:  # noqa: BLE001 - Redis may be restarting
+                ready = False
+                logger.warning("Event consumer %s is waiting for Redis (%s)", self.group, type(exc).__name__)
+                await asyncio.sleep(3)
