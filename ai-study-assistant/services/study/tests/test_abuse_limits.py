@@ -4,31 +4,31 @@ import asyncio
 import json
 import threading
 import time
-import types
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
+from asa_common.concurrency import LLM_BUSY, USER_BUSY, ConcurrencyGate, gate
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
+from asa_common.request_limits import UploadSizeLimitMiddleware
 from sqlalchemy import func, select
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-import app.api.endpoints.auth as auth_module
 import app.api.endpoints.chat as chat_module
 import app.api.endpoints.documents as docs_module
 import app.api.endpoints.quiz as quiz_module
 import app.core.database as coredb
 from app.api.endpoints.chat import QueryRequest
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core import conversation_store
-from app.core.concurrency import LLM_BUSY, USER_BUSY, ConcurrencyGate, gate
-from app.core.login_throttle import LoginThrottle
-from app.core.request_limits import UploadSizeLimitMiddleware
-from app.models.models import ChatMessage, Conversation, Document
+from app.document_index import catalog
+from app.models import ChatMessage, Conversation, Document
+from tests.fakes import searching
 
 PW = "firstpassword1"
 HIT = {
@@ -109,7 +109,7 @@ def test_gate_global_llm_cap_and_zero_means_unlimited(monkeypatch):
 async def test_stream_returns_429_with_retry_after_when_user_has_too_many_requests(app_client, monkeypatch):
     headers, uid = await _login(app_client)
     monkeypatch.setattr(settings, "max_concurrent_requests_per_user", 2)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
     held = [gate.try_acquire_user(uid), gate.try_acquire_user(uid)]
 
@@ -127,7 +127,7 @@ async def test_other_users_are_not_blocked_by_one_busy_user(app_client, monkeypa
     a, a_id = await _login(app_client, "alice")
     b, _ = await _login(app_client, "bobby")
     monkeypatch.setattr(settings, "max_concurrent_requests_per_user", 1)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
     lease = gate.try_acquire_user(a_id)
 
@@ -140,7 +140,7 @@ async def test_llm_slots_exhausted_gives_busy_error_that_is_not_saved_or_cached(
     headers, uid = await _login(app_client)
     conv = (await app_client.post("/api/conversations", headers=headers, json={})).json()
     monkeypatch.setattr(settings, "max_concurrent_generations", 1)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
     taken = gate.try_acquire_llm()
 
@@ -165,7 +165,7 @@ async def test_cached_answers_are_served_even_when_llm_slots_are_full(app_client
     monkeypatch.setattr(settings, "semantic_cache_enabled", True)
     monkeypatch.setattr(chat_module, "semantic_cache", cache)
     headers, _ = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
     assert _events(await _ask(app_client, headers))[-1]["data"]["cached"] is False
 
@@ -180,8 +180,7 @@ async def test_cached_answers_are_served_even_when_llm_slots_are_full(app_client
 @pytest.mark.parametrize("how", ["finish", "llm_error", "client_disconnect", "search_error"])
 async def test_leases_are_always_returned(monkeypatch, how):
     """The user + LLM slots must be returned in EVERY outcome, even when the client disconnects midway."""
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks",
-                        (lambda **k: (_ for _ in ()).throw(RuntimeError("qdrant down"))) if how == "search_error"
+    searching(monkeypatch, (lambda **k: (_ for _ in ()).throw(RuntimeError("qdrant down"))) if how == "search_error"
                         else (lambda **k: [HIT]))
 
     def llm(prompt, system_prompt, *a, **k):
@@ -198,7 +197,7 @@ async def test_leases_are_always_returned(monkeypatch, how):
     request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b"",
                        "client": ("t", 1), "server": ("t", 80)})
     response = await chat_module.query_stream(request, QueryRequest(question="What is a class?"),
-                                              types.SimpleNamespace(id=uuid.UUID(uid)))
+                                              Principal(id=uuid.UUID(uid), username="reader"))
     body = response.body_iterator
     if how == "client_disconnect":
         async for chunk in body:
@@ -219,20 +218,20 @@ async def test_leases_are_always_returned(monkeypatch, how):
 
 async def test_unstarted_response_leaks_nothing(monkeypatch):
     """The client disconnects before the stream starts: events() never runs => no slot is held yet."""
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     uid = str(uuid.uuid4())
     request = Request({"type": "http", "method": "POST", "path": "/", "headers": [], "query_string": b"",
                        "client": ("t", 1), "server": ("t", 80)})
     await chat_module.query_stream(request, QueryRequest(question="What is a class?"),
-                                   types.SimpleNamespace(id=uuid.UUID(uid)))
+                                   Principal(id=uuid.UUID(uid), username="reader"))
     assert gate.user_in_flight(uid) == 0 and gate.llm_in_flight() == 0
 
 
 async def test_query_and_quiz_endpoints_also_respect_the_limits(app_client, monkeypatch):
     headers, uid = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response", lambda **k: "Answer [1]")
-    monkeypatch.setattr(quiz_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(quiz_module.llm_engine, "generate_structured_output",
                         lambda **k: {"questions": [{"question": "Q?", "options": ["a", "b"], "correct_index": 0,
                                                     "explanation": "e"}]})
@@ -288,8 +287,7 @@ def minio(monkeypatch):
     fake = FakeMinio()
     queued = []
     monkeypatch.setattr(docs_module, "minio_client", fake)
-    monkeypatch.setattr(docs_module, "task_process_document",
-                        types.SimpleNamespace(apply_async=lambda args=(), kwargs=None, **opts: queued.append(tuple(args))))
+    monkeypatch.setattr(catalog, "publish", lambda name, *_: queued.append(name))
     fake.queued = queued
     return fake
 
@@ -440,89 +438,6 @@ async def test_middleware_cuts_chunked_bodies_without_content_length():
 
 
 # =====================================================================================
-# 3) Per-account login soft lock
-# =====================================================================================
-@pytest.fixture
-def throttle(monkeypatch):
-    fakeredis = pytest.importorskip("fakeredis")
-    server = fakeredis.FakeServer()
-    t = LoginThrottle(client_factory=lambda: fakeredis.FakeAsyncRedis(server=server))
-    monkeypatch.setattr(auth_module, "login_throttle", t)
-    monkeypatch.setattr(settings, "login_fail_threshold", 3)
-    monkeypatch.setattr(settings, "login_fail_window_s", 600)
-    monkeypatch.setattr(settings, "login_soft_lock_interval_s", 2)
-    return t
-
-
-async def _try_login(client, identifier, password):
-    return await client.post("/api/auth/login", json={"identifier": identifier, "password": password})
-
-
-async def test_under_the_threshold_nothing_is_throttled(app_client, throttle):
-    await _login(app_client)
-    for _ in range(2):
-        assert (await _try_login(app_client, "alice", "wrong-password")).status_code == 401
-    assert (await _try_login(app_client, "alice", PW)).status_code == 200
-
-
-async def test_soft_lock_allows_one_attempt_per_interval_and_never_checks_blocked_ones(app_client, throttle):
-    await _login(app_client)
-    for _ in range(3):                                                     # Reach the threshold.
-        assert (await _try_login(app_client, "alice", "wrong-password")).status_code == 401
-
-    assert (await _try_login(app_client, "alice", "wrong-again")).status_code == 401   # First allowed attempt.
-    blocked = await _try_login(app_client, "alice", PW)                    # Correct password, BUT currently blocked.
-    assert blocked.status_code == 429                                      # => No correctness oracle when blocked.
-    assert 1 <= int(blocked.headers["retry-after"]) <= 2
-    assert "Too many failed attempts" in blocked.json()["detail"]
-
-    await asyncio.sleep(2.1)
-    ok = await _try_login(app_client, "alice", PW)                         # After the wait period, the account owner can log in.
-    assert ok.status_code == 200
-    for _ in range(4):                                                     # A successful login clears the counter.
-        assert (await _try_login(app_client, "alice", PW)).status_code == 200
-
-
-async def test_throttle_is_per_account_and_ignores_case_and_spaces(app_client, throttle):
-    await _login(app_client, "alice")
-    await _login(app_client, "bobby")
-    for ident in ("alice", "ALICE", "  Alice "):                            # Same account despite different casing/spacing.
-        await _try_login(app_client, ident, "wrong-password")
-    await _try_login(app_client, "alice", "wrong-password")                  # Allowed attempt.
-    assert (await _try_login(app_client, "Alice", PW)).status_code == 429
-    assert (await _try_login(app_client, "bobby", PW)).status_code == 200    # Another account is unaffected.
-
-
-async def test_unknown_accounts_are_throttled_the_same_way(app_client, throttle):
-    for _ in range(3):
-        assert (await _try_login(app_client, "ghost", "whatever-pass")).status_code == 401
-    await _try_login(app_client, "ghost", "whatever-pass")
-    assert (await _try_login(app_client, "ghost", "whatever-pass")).status_code == 429   # Do not reveal which accounts exist.
-
-
-async def test_throttle_works_without_redis_and_can_be_disabled(app_client, monkeypatch):
-    class Broken:
-        async def get(self, *a, **k):
-            raise ConnectionError("redis is down")
-
-        def pipeline(self, *a, **k):
-            raise ConnectionError("redis is down")
-
-    t = LoginThrottle(client_factory=Broken)
-    monkeypatch.setattr(auth_module, "login_throttle", t)
-    monkeypatch.setattr(settings, "login_fail_threshold", 2)
-    monkeypatch.setattr(settings, "login_soft_lock_interval_s", 30)
-    await _login(app_client)
-    for _ in range(2):
-        assert (await _try_login(app_client, "alice", "wrong-password")).status_code == 401
-    await _try_login(app_client, "alice", "wrong-password")
-    assert (await _try_login(app_client, "alice", PW)).status_code == 429     # Still protected when Redis is unavailable.
-
-    monkeypatch.setattr(settings, "login_fail_threshold", 0)                 # 0 = disabled.
-    assert (await _try_login(app_client, "alice", PW)).status_code == 200
-
-
-# =====================================================================================
 # 5) Conversations: reuse empty conversations, clean up, and enforce limits
 # =====================================================================================
 async def _create_conv(client, headers, document_id=None):
@@ -591,23 +506,19 @@ async def test_stale_empty_conversations_are_purged_but_real_ones_are_kept(app_c
         assert await s.get(Conversation, kept_id) is not None
 
 
-async def test_startup_sweep_runs_in_lifespan(app_client, monkeypatch):
+async def test_startup_sweep(app_client, monkeypatch):
     import app.main as m
 
-    owner = uuid.uuid4()
-    old = datetime.now(timezone.utc) - timedelta(days=3)
+    async def migrated(*_):
+        return None
+
+    monkeypatch.setattr(m, "ensure_schema", migrated)
     async with coredb.async_session() as s:
-        from app.models.models import User
-        s.add(User(id=owner, username="sweeper", email="s@example.com", hashed_password="x"))
-        await s.flush()
-        c = Conversation(owner_id=owner, title="", created_at=old)
+        c = Conversation(owner_id=uuid.uuid4(), title="", created_at=datetime.now(timezone.utc) - timedelta(days=3))
         s.add(c)
         await s.commit()
         cid = c.id
-    monkeypatch.setattr(settings, "jwt_secret", "z" * 48)
-    monkeypatch.setattr(settings, "auto_migrate_schema", False)
-    async with m.lifespan(m.app):
-        pass
+    await m.startup()
     async with coredb.async_session() as s:
         assert await s.get(Conversation, cid) is None
 
@@ -637,7 +548,7 @@ async def test_messages_per_conversation_cap(app_client, monkeypatch):
         searches["n"] += 1
         return [HIT]
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
     assert _events(await _ask(app_client, headers, conversation_id=conv["id"]))[-1]["type"] == "result"
 
