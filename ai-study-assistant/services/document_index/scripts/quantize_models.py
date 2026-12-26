@@ -1,11 +1,11 @@
 """Export the embedding model + re-ranker to ONNX, quantize to INT8, and MEASURE the difference from the original.
 
-Run ONCE (inside the backend container; network access is required to download models from Hugging Face):
+Run ONCE (inside the document index container; network access is required to download models from Hugging Face):
 
-    docker compose exec backend-ai python -m scripts.quantize_models
+    docker compose exec document-index python -m scripts.quantize_models
 
-Results are stored in ``models/onnx/<model-name>/`` (inside the ./backend-ai volume, so they persist after restart).
-The backend uses the ONNX version when its files exist; delete that directory (or set RAG_ONNX_ENABLED=false) to
+Results are stored in ``models/onnx/<model-name>/`` (a named volume, so they persist after a restart).
+The service uses the ONNX version when its files exist; delete that directory (or set RAG_ONNX_ENABLED=false) to
 fall back to PyTorch.
 
 The script does more than "export files": it compares the INT8 version with the original PyTorch version using
@@ -353,7 +353,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         results.append(process("reranker", args.reranker_model, out_root, args))
 
     if all(results):
-        print("\nDone. Restart the backend to use the INT8 version (docker compose restart backend-ai celery-worker).")
+        print("\nDone. Restart to use the INT8 version (docker compose restart document-index document-index-worker).")
         print("You should re-upload documents so the vectors in Qdrant use the same embedding version as the queries.")
         return 0
     print("\nWARNING: some model failed the quality threshold. Do NOT use that INT8 version "
