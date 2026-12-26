@@ -2,14 +2,14 @@
 import uuid
 
 import pytest
+from asa_common.rate_limiter import limiter
 from sqlalchemy import select
 
 import app.core.database as coredb
 from app.api.endpoints import kids_writing
-from app.api.security.rate_limiter import limiter
 from app.kids import skill_report
 from app.kids import writing as wr
-from app.models.models import SkillAttempt
+from app.models import SkillAttempt
 
 PW = "firstpassword1"
 GOOD = ("Nhà em có một con mèo tên là Mướp. Bộ lông của nó màu vàng óng. Mướp thích ăn cá kho. "
