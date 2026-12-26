@@ -9,13 +9,14 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import ClassExam, ClassExamAdvice, ClassExamAttempt, User
+from app.kids import family
+from app.models import ClassExam, ClassExamAdvice, ClassExamAttempt
 from app.school import advice, paper
 
 logger = logging.getLogger(__name__)
 
 
-async def record_attempt(db: AsyncSession, exam: ClassExam, pupil: User, items: Sequence[Mapping[str, Any]],
+async def record_attempt(db: AsyncSession, exam: ClassExam, pupil: Any, items: Sequence[Mapping[str, Any]],
                          answers: Mapping[str, Any], *, started_at: Optional[datetime],
                          submitted_at: datetime) -> Tuple[ClassExamAttempt, Dict[str, Any], bool]:
     """Grade ``answers`` and add the attempt (the caller commits). Stars and advice for
@@ -30,7 +31,7 @@ async def record_attempt(db: AsyncSession, exam: ClassExam, pupil: User, items: 
                                started_at=started_at, submitted_at=submitted_at)
     db.add(attempt)
     if first:
-        pupil.kid_stars = (pupil.kid_stars or 0) + sum(1 for p in graded["per_item"] if p["correct"])
+        await family.add_stars(db, pupil.id, sum(1 for p in graded["per_item"] if p["correct"]))
         await add_advice(db, attempt)
     return attempt, graded, first
 
