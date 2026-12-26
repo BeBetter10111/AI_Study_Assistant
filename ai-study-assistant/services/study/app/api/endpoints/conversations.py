@@ -4,18 +4,18 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.conversation_store import DEFAULT_TITLE, parse_uuid, purge_stale_empty
-from app.kids.family import family_member_ids
 from app.kids.library import readable_document_clause
-from app.models.models import ChatMessage, Conversation, Document, User
+from app.models import ChatMessage, Conversation, Document
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -70,7 +70,7 @@ def _message_out(msg: ChatMessage) -> MessageOut:
                       intent=msg.intent, cached=bool(msg.cached), created_at=msg.created_at)
 
 
-async def _owned(db: AsyncSession, conversation_id: str, user: User) -> Conversation:
+async def _owned(db: AsyncSession, conversation_id: str, user: Principal) -> Conversation:
     cid = parse_uuid(conversation_id)
     conv = None
     if cid is not None:
@@ -85,7 +85,7 @@ async def _owned(db: AsyncSession, conversation_id: str, user: User) -> Conversa
 @router.get("", response_model=List[ConversationOut])
 @limiter.limit("120/minute")
 async def list_conversations(
-    request: Request, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
+    request: Request, db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)
 ):
     """Newest first. Conversations with no messages yet (just created, nothing sent) are hidden."""
     has_messages = exists().where(ChatMessage.conversation_id == Conversation.id)
@@ -104,7 +104,7 @@ async def create_conversation(
     request: Request,
     payload: CreateConversationRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     document_id = None
     if payload.document_id:
@@ -115,7 +115,7 @@ async def create_conversation(
                 # Own document, or a library textbook of the learner's grade.
                 select(Document.id).where(
                     Document.id == doc_uuid,
-                    readable_document_clause(current_user, await family_member_ids(db, current_user)),
+                    readable_document_clause(current_user),
                 )
             )).first()
         if owned is None:
@@ -166,7 +166,7 @@ async def get_conversation(
     request: Request,
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     conv = await _owned(db, conversation_id, current_user)
     messages = (await db.execute(
@@ -182,7 +182,7 @@ async def rename_conversation(
     conversation_id: str,
     payload: RenameConversationRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     conv = await _owned(db, conversation_id, current_user)
     title = " ".join(payload.title.split())
@@ -200,7 +200,7 @@ async def delete_conversation(
     request: Request,
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     conv = await _owned(db, conversation_id, current_user)
     # Delete messages explicitly (do not rely on ON DELETE CASCADE) for consistent behavior across databases.
