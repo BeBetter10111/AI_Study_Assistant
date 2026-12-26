@@ -3,15 +3,15 @@ import threading
 from typing import Optional
 
 import httpx
+from asa_common.concurrency import too_busy, user_request
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 
 from app.agent.tools import language_tool
 from app.api.dependencies import get_current_user
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.core.concurrency import too_busy, user_request
-from app.models.models import User
 from app.speech import analysis, transcriber
 
 logger = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ def _grammar(text: str, language: str):
 
 
 @router.get("/status")
-async def speech_status(current_user: User = Depends(get_current_user)):
+async def speech_status(current_user: Principal = Depends(get_current_user)):
     return {
         "enabled": settings.stt_enabled, "available": transcriber.is_available(),
         "model": settings.whisper_model, "max_seconds": settings.stt_max_audio_seconds,
@@ -97,7 +97,7 @@ async def speech_status(current_user: User = Depends(get_current_user)):
 @limiter.limit("12/minute")
 async def transcribe(
     request: Request, file: UploadFile = File(...), language: str = Form(default="auto"),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     lang = _check_language(language)
     audio = await _read_audio(file)
@@ -110,7 +110,7 @@ async def transcribe(
 @limiter.limit("12/minute")
 async def practice(
     request: Request, file: UploadFile = File(...), language: str = Form(default="auto"),
-    reference_text: str = Form(default="", max_length=2000), current_user: User = Depends(get_current_user),
+    reference_text: str = Form(default="", max_length=2000), current_user: Principal = Depends(get_current_user),
 ):
     """Transcribe a recording and return fluency metrics, WER against an optional reference, grammar, and tips."""
     lang = _check_language(language)
