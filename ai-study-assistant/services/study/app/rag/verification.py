@@ -28,9 +28,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
+from asa_common.text import STOPWORDS, fold_diacritics, words
 
 from app.config import settings
-from app.rag.hybrid import _STOPWORDS, _words, fold_diacritics
 
 logger = logging.getLogger(__name__)
 
@@ -101,9 +101,9 @@ class VerificationResult:
 def _content_tokens(text: str) -> List[str]:
     """Accent-folded content words (stopwords and 1-char tokens removed)."""
     out = []
-    for w in _words(text.lower()):
+    for w in words(text.lower()):
         f = fold_diacritics(w)
-        if len(f) > 1 and f not in _STOPWORDS and w not in _STOPWORDS:
+        if len(f) > 1 and f not in STOPWORDS and w not in STOPWORDS:
             out.append(f)
     return out
 
@@ -153,9 +153,9 @@ def _lex_recall(claim_tokens: Sequence[str], window_tokens: set) -> float:
 
 
 def _default_embed(texts: Sequence[str]) -> np.ndarray:
-    from app.rag import vector_store as vs
+    from app.document_index import client
 
-    return np.asarray(vs._get_embedding_model().encode(list(texts)), dtype=np.float32)
+    return np.asarray(client.embed_texts(list(texts)), dtype=np.float32)
 
 
 def _unit(matrix: np.ndarray) -> np.ndarray:
