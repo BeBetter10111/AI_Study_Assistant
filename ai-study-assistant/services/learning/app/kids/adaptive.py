@@ -33,7 +33,7 @@ from sqlalchemy import select
 from app.core import database as coredb
 from app.kids import word_problems as wp
 from app.kids import worksheet as ws
-from app.models.models import SkillAttempt
+from app.models import SkillAttempt
 
 logger = logging.getLogger(__name__)
 
