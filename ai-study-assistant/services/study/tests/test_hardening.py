@@ -3,7 +3,6 @@ import time
 import uuid
 
 import pytest
-from jose import jwt as _jwt
 
 from app.agent.router import classify_intent_keywords
 from app.agent.tools import math_tool
@@ -17,7 +16,7 @@ async def _user(client, name):
                             json={"username": name, "email": f"{name}@example.com", "password": PW})
     assert res.status_code == 201, res.text
     token = res.json()["access_token"]
-    return {"Authorization": f"Bearer {token}"}, _jwt.get_unverified_claims(token)["sub"]
+    return {"Authorization": f"Bearer {token}"}, token      # the fake identity service's token is the user id
 
 
 def _submit(client, headers, quiz_id):
@@ -97,10 +96,10 @@ def test_context_is_fenced_and_cannot_close_its_own_block():
 
 # ---- rate limits on read endpoints ----------------------------------------------------------------------
 async def test_read_endpoints_are_rate_limited(app_client, monkeypatch):
-    from app.api.security.rate_limiter import limiter
+    from asa_common.rate_limiter import limiter
 
     headers, _ = await _user(app_client, "rl1")
-    monkeypatch.setattr(limiter, "enabled", True)   # keyed per user (JWT sub), so other tests are unaffected
+    monkeypatch.setattr(limiter, "enabled", True)   # keyed per user , so other tests are unaffected
     codes = [(await app_client.get("/api/documents", headers=headers)).status_code for _ in range(125)]
     assert codes[:120] == [200] * 120
     assert 429 in codes[120:]
