@@ -17,6 +17,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
+from asa_common import moderation
+from asa_common.concurrency import gate
+from asa_common.education import grade_of
+from asa_common.llm_engine import llm_engine
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -25,13 +31,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
-from app.api.security.rate_limiter import limiter
-from app.core.concurrency import gate
-from app.core.llm_engine import llm_engine
 from app.kids import family as kid_family
-from app.kids import grade_of, moderation
 from app.kids import writing as wr
-from app.models.models import SkillAttempt, User
+from app.models import SkillAttempt
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -89,7 +91,7 @@ class DoneOut(BaseModel):
     safety: Optional[str]
 
 
-def _prompt_for(learner: User, prompt_id: str) -> wr.Prompt:
+def _prompt_for(learner: Principal, prompt_id: str) -> wr.Prompt:
     allowed = {p.id: p for p in wr.prompts_for_grade(grade_of(learner))}
     prompt = allowed.get(prompt_id)
     if prompt is None:
@@ -101,11 +103,11 @@ def _checks_out(rv: wr.Review) -> List[CheckOut]:
     return [CheckOut(code=c.code, title=c.title, ok=c.ok, notes=list(c.notes), tip=c.tip) for c in rv.checks]
 
 
-async def _screen(text: str, learner: User) -> Optional[moderation.ModerationResult]:
+async def _screen(text: str, learner: Principal) -> Optional[moderation.ModerationResult]:
     flagged = moderation.check_input(text)
     if flagged is not None:   # category only: the child's words are never logged
         logger.warning("Child-safety event: %s (writing) user=%s", flagged.category, learner.id)
-        await kid_family.record_safety(learner.id, flagged.category, repeat_after=ALERT_REPEAT_AFTER)
+        await kid_family.record_safety(learner, flagged.category, ALERT_REPEAT_AFTER)
     return flagged
 
 
@@ -127,7 +129,7 @@ def _ask_model(prompt: wr.Prompt, text: str, grade: int) -> Tuple[Optional[str],
 
 
 @router.get("/writing/prompts", response_model=List[WritingPromptOut])
-async def writing_prompts(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+async def writing_prompts(db: AsyncSession = Depends(get_db), learner: Principal = Depends(require_learner)):
     since = datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)
     rows = (await db.execute(
         select(SkillAttempt.question, SkillAttempt.is_correct)
@@ -150,7 +152,7 @@ async def writing_prompts(db: AsyncSession = Depends(get_db), learner: User = De
 
 @router.post("/writing/check", response_model=FeedbackOut)
 @limiter.limit("10/minute")
-async def writing_check(request: Request, payload: WritingIn, learner: User = Depends(require_learner)):
+async def writing_check(request: Request, payload: WritingIn, learner: Principal = Depends(require_learner)):
     prompt = _prompt_for(learner, payload.prompt)
     flagged = await _screen(payload.text, learner)
     if flagged is not None and flagged.category in _SERIOUS:
@@ -181,7 +183,7 @@ async def writing_check(request: Request, payload: WritingIn, learner: User = De
 @router.post("/writing/done", response_model=DoneOut)
 @limiter.limit("10/minute")
 async def writing_done(request: Request, payload: WritingIn, db: AsyncSession = Depends(get_db),
-                       learner: User = Depends(require_learner)):
+                       learner: Principal = Depends(require_learner)):
     prompt = _prompt_for(learner, payload.prompt)
     flagged = await _screen(payload.text, learner)
     if flagged is not None and flagged.category in _SERIOUS:
