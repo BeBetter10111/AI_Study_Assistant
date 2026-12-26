@@ -1,10 +1,9 @@
 """Automatic RAG evaluation with RAGAS.
 
-Usage (from backend-ai/, backend + Qdrant + Ollama running, documents uploaded):
+Usage (in the ragas-eval container, see docs/evaluation.md; documents uploaded):
 
     python -m app.rag.evaluation eval/eval_set.jsonl --tag hybrid-a0.7
     python -m app.rag.evaluation eval/eval_set.jsonl --alpha 1.0 --tag dense-only
-    python -m app.rag.evaluation eval/eval_set.jsonl --no-rerank --tag no-rerank
 
 Dataset: JSON-lines (or a JSON list). One object per question:
     question      (required)  alias: user_input
@@ -23,15 +22,19 @@ are importable and unit-testable without them.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import csv
 import json
 import logging
 import math
 import statistics
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+
+from asa_common.principal import Principal
 
 from app.config import settings
 
@@ -174,20 +177,20 @@ def build_judge_llm():
 
 
 def build_embeddings():
-    """RAGAS-wrapped embeddings: reuse the app's multilingual model (no extra download)."""
+    """RAGAS-wrapped embeddings: the document index's multilingual model."""
     from langchain_core.embeddings import Embeddings
     from ragas.embeddings import LangchainEmbeddingsWrapper
 
-    from app.rag.vector_store import _get_embedding_model
+    from app.document_index import client
 
-    class _AppEmbeddings(Embeddings):
+    class _IndexEmbeddings(Embeddings):
         def embed_documents(self, texts: List[str]) -> List[List[float]]:
-            return _get_embedding_model().encode(texts, show_progress_bar=False).tolist()
+            return client.embed_texts(texts)
 
         def embed_query(self, text: str) -> List[float]:
-            return _get_embedding_model().encode(text).tolist()
+            return client.embed_texts([text])[0]
 
-    return LangchainEmbeddingsWrapper(_AppEmbeddings())
+    return LangchainEmbeddingsWrapper(_IndexEmbeddings())
 
 
 def _relevancy_metric(examples: Sequence[tuple]) -> Any:
@@ -230,11 +233,21 @@ def build_metrics(names: Sequence[str], has_reference: bool, relevancy_examples:
 
 
 # -------------------------------------------------------------- pipeline runner
+# Searches every document, like an administrator.
+EVALUATOR = Principal(id=uuid.UUID(int=0), username="evaluation", role="admin")
+_loop = asyncio.new_event_loop()     # one loop for the whole run: database connections belong to their loop
+
+
+def wait_for(coroutine):
+    return _loop.run_until_complete(coroutine)
+
+
 def run_pipeline(item: Dict[str, Any], top_k: int, alpha: Optional[float]) -> Dict[str, Any]:
     """Run the production RAG path (hybrid search -> prompt -> LLM) for one question."""
+    from asa_common.llm_engine import llm_engine
+
     from app.api.endpoints.chat import _build_prompts, _classify_intent
-    from app.core.llm_engine import llm_engine
-    from app.rag.vector_store import vector_store
+    from app.document_index import client
 
     question = item["question"]
     intent = _classify_intent(question)
@@ -242,9 +255,7 @@ def run_pipeline(item: Dict[str, Any], top_k: int, alpha: Optional[float]) -> Di
         intent = "qa"
 
     t0 = time.perf_counter()
-    hits = vector_store.search_similar_chunks(
-        query=question, limit=top_k, document_id=item.get("document_id"), alpha=alpha
-    )
+    hits = wait_for(client.search(EVALUATOR, question, top_k, item.get("document_id"), policy="manage", alpha=alpha))
     retrieval_ms = (time.perf_counter() - t0) * 1000
     if not hits:
         return {"response": _NO_ANSWER, "retrieved_contexts": [],
@@ -329,10 +340,7 @@ def run_evaluation(
             "n_without_retrieval": len(items) - len(judged_idx),
             "llm_backend": settings.llm_backend, "answer_model": settings.ollama_model_name,
             "judge": judge_info(),
-            "retrieval": {"top_k": top_k, "fetch_k": settings.rag_fetch_k,
-                          "alpha": settings.rag_hybrid_alpha if alpha is None else alpha,
-                          "rrf_k": settings.rag_rrf_k, "rerank_enabled": settings.rag_rerank_enabled,
-                          "reranker": settings.rag_reranker_model, "rerank_weight": settings.rag_rerank_weight},
+            "retrieval": {"top_k": top_k, "alpha": alpha},     # alpha None = the index's own setting
         },
         "summary": summarize(rows, metric_cols),
         "latency": {"retrieval": latency_stats([r["retrieval_ms"] for r in rows if r["retrieval_ms"] is not None]),
@@ -348,7 +356,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--document-id", help="Default document_id for rows that have none")
     ap.add_argument("--top-k", type=int, default=4)
     ap.add_argument("--alpha", type=float, help="Dense weight override (1.0 dense only, 0.0 BM25 only)")
-    ap.add_argument("--no-rerank", action="store_true", help="Disable the cross-encoder for this run")
     ap.add_argument("--metrics", nargs="+", choices=METRIC_NAMES, help="Default: all that apply")
     ap.add_argument("--limit", type=int, help="Only evaluate the first N questions")
     ap.add_argument("--tag", default="", help="Label for the report file name")
@@ -356,9 +363,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    if args.no_rerank:
-        settings.rag_rerank_enabled = False
-
     items = load_dataset(args.dataset)[: args.limit]
     for it in items:
         it["document_id"] = it["document_id"] or args.document_id
