@@ -18,6 +18,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import (
     APIRouter,
     Depends,
@@ -35,13 +37,13 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import accounts
+from app.accounts import SchoolClass
 from app.api.dependencies import get_db, require_teacher
-from app.api.endpoints.school_admin import class_out
 from app.api.exam_papers import receive
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.kids import elo, reading, skill_report
-from app.models.models import ClassExam, ClassExamAdvice, ClassExamAttempt, ClassExamPaper, SchoolClass, User
+from app.kids import elo, family, reading, skill_report
+from app.models import ClassExam, ClassExamAdvice, ClassExamAttempt, ClassExamPaper
 from app.school import advice, curriculum, generation, jobs, paper, photo, stats
 from app.school import blueprint as bp
 from app.school.attempts import add_advice, record_attempt
@@ -131,12 +133,12 @@ class PaperIn(BaseModel):
 
 
 # --- helpers ---------------------------------------------------------------------------------------------------------
-async def my_class(db: AsyncSession, teacher: User) -> SchoolClass:
-    cls = (await db.execute(select(SchoolClass).where(SchoolClass.teacher_id == teacher.id))).scalar_one_or_none()
-    if cls is None:
+async def my_class(teacher: Principal) -> SchoolClass:
+    found = await accounts.classes(teacher_id=teacher.id)
+    if not found:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="Thầy/cô chưa được phân công lớp. Hãy liên hệ quản trị viên.")
-    return cls
+    return found[0]
 
 
 async def _exam(db: AsyncSession, cls: SchoolClass, exam_id: str) -> ClassExam:
@@ -217,12 +219,6 @@ def _pick_passage(cls: SchoolClass, subject: str, term: str) -> Optional[Dict[st
     return {"id": p.id, "title": p.title, "text": p.text}
 
 
-async def _roster(db: AsyncSession, cls: SchoolClass) -> List[Dict[str, Any]]:
-    pupils = (await db.execute(select(User).where(User.school_class_id == cls.id)
-                               .order_by(User.full_name))).scalars().all()
-    return [{"id": str(u.id), "name": u.full_name or u.username, "avatar": u.avatar} for u in pupils]
-
-
 def attempt_dict(a: ClassExamAttempt) -> Dict[str, Any]:
     return {"exam_id": str(a.exam_id), "student_id": str(a.student_id), "score": a.score,
             "per_item": _loads(a.per_item_json, []), "submitted_at": a.submitted_at}
@@ -230,17 +226,15 @@ def attempt_dict(a: ClassExamAttempt) -> Dict[str, Any]:
 
 # --- class and curriculum --------------------------------------------------------------------------------------------
 @router.get("/class")
-async def get_my_class(db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
-    out = await class_out(db, cls, students=True)
-    out["ai_subjects"] = [code for code in curriculum.SUBJECTS if curriculum.has_scope(cls.grade, code)]
-    return out
+async def get_my_class(db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
+    return {**cls.data, "ai_subjects": [code for code in curriculum.SUBJECTS if curriculum.has_scope(cls.grade, code)]}
 
 
 @router.get("/curriculum")
 async def get_curriculum(subject: Subject, term: Term, db: AsyncSession = Depends(get_db),
-                         teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+                         teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     if not curriculum.has_scope(cls.grade, subject):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail=f"Chưa có dữ liệu chương trình môn này cho lớp {cls.grade}.")
@@ -250,8 +244,8 @@ async def get_curriculum(subject: Subject, term: Term, db: AsyncSession = Depend
 
 # --- tests -----------------------------------------------------------------------------------------------------------
 @router.get("/exams")
-async def list_exams(db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def list_exams(db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exams = (await db.execute(select(ClassExam).where(ClassExam.class_id == cls.id)
                               .order_by(ClassExam.created_at.desc()))).scalars().all()
     attempts = (await db.execute(select(ClassExamAttempt.exam_id, ClassExamAttempt.student_id)
@@ -270,8 +264,8 @@ async def list_exams(db: AsyncSession = Depends(get_db), teacher: User = Depends
 
 @router.post("/exams", status_code=status.HTTP_201_CREATED)
 async def create_exam(payload: ExamCreate, db: AsyncSession = Depends(get_db),
-                      teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+                      teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     if not curriculum.has_scope(cls.grade, payload.subject):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"Chưa có dữ liệu chương trình môn này cho lớp {cls.grade}.")
@@ -285,19 +279,19 @@ async def create_exam(payload: ExamCreate, db: AsyncSession = Depends(get_db),
     db.add(exam)
     await db.commit()
     if payload.mode == "ai":
-        jobs.submit_blueprint(exam.id)
+        jobs.submit_blueprint(exam.id, cls.grade)
     return exam_detail(exam, cls)
 
 
 @router.get("/exams/{exam_id}")
-async def get_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def get_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     return exam_detail(await _exam(db, cls, exam_id), cls)
 
 
 @router.delete("/exams/{exam_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def delete_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     if exam.status in BUSY:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="AI đang làm việc với đề này, đợi một chút.")
@@ -311,9 +305,9 @@ async def delete_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher:
 
 @router.post("/exams/{exam_id}/blueprint/generate")
 async def generate_blueprint(exam_id: str, db: AsyncSession = Depends(get_db),
-                             teacher: User = Depends(require_teacher)):
+                             teacher: Principal = Depends(require_teacher)):
     """Start (or, after a failure, restart) the AI blueprint. A new proposal after one exists goes via reject."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "draft", what="nhờ AI lập ma trận")
     if _ai_left(exam) <= 0:
@@ -322,14 +316,14 @@ async def generate_blueprint(exam_id: str, db: AsyncSession = Depends(get_db),
     exam.status = "blueprint_pending"
     exam.job_error = None
     await db.commit()
-    jobs.submit_blueprint(exam.id)
+    jobs.submit_blueprint(exam.id, cls.grade)
     return exam_detail(exam, cls)
 
 
 @router.post("/exams/{exam_id}/blueprint/reject")
 async def reject_blueprint(exam_id: str, payload: RejectRequest, db: AsyncSession = Depends(get_db),
-                           teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+                           teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "blueprint_ready", what="yêu cầu lập lại ma trận")
     if jobs.settings_of(exam).get("blueprint_by") == "teacher":
@@ -342,7 +336,7 @@ async def reject_blueprint(exam_id: str, payload: RejectRequest, db: AsyncSessio
     if _ai_left(exam) > 0:
         exam.status = "blueprint_pending"
         await db.commit()
-        jobs.submit_blueprint(exam.id)
+        jobs.submit_blueprint(exam.id, cls.grade)
     else:
         exam.status = "draft"            # no AI tries left: the teacher writes it, starting from the last proposal
         exam.origin = "manual"
@@ -352,9 +346,9 @@ async def reject_blueprint(exam_id: str, payload: RejectRequest, db: AsyncSessio
 
 @router.put("/exams/{exam_id}/blueprint")
 async def save_blueprint(exam_id: str, payload: BlueprintIn, db: AsyncSession = Depends(get_db),
-                         teacher: User = Depends(require_teacher)):
+                         teacher: Principal = Depends(require_teacher)):
     """The teacher's own blueprint (or edits of the AI's). Saved even with problems; approving needs none."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, *EDITABLE_BLUEPRINT, what="sửa ma trận")
     raw = [r.model_dump() for r in payload.rows]
@@ -378,8 +372,8 @@ async def save_blueprint(exam_id: str, payload: BlueprintIn, db: AsyncSession = 
 
 @router.post("/exams/{exam_id}/blueprint/approve")
 async def approve_blueprint(exam_id: str, db: AsyncSession = Depends(get_db),
-                            teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+                            teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "blueprint_ready", what="duyệt ma trận")
     errors = bp.validate(_loads(exam.blueprint_json, []), _scope(cls, exam))
@@ -391,22 +385,22 @@ async def approve_blueprint(exam_id: str, db: AsyncSession = Depends(get_db),
 
 
 @router.post("/exams/{exam_id}/paper/generate")
-async def generate_paper(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def generate_paper(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "blueprint_approved", "paper_ready", what="sinh đề")
     exam.status = "generating"
     exam.job_error = None
     await db.commit()
-    jobs.submit_paper(exam.id)
+    jobs.submit_paper(exam.id, cls.grade)
     return exam_detail(exam, cls)
 
 
 @router.put("/exams/{exam_id}/paper")
 async def save_paper(exam_id: str, payload: PaperIn, db: AsyncSession = Depends(get_db),
-                     teacher: User = Depends(require_teacher)):
+                     teacher: Principal = Depends(require_teacher)):
     """The teacher writes or edits the questions; each goes back through the same checks as the AI's."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "blueprint_approved", "paper_ready", what="sửa đề")
     rows = _loads(exam.blueprint_json, [])
@@ -436,8 +430,8 @@ async def save_paper(exam_id: str, payload: PaperIn, db: AsyncSession = Depends(
 
 
 @router.post("/exams/{exam_id}/publish")
-async def publish_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def publish_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "paper_ready", what="giao đề")
     items = (_loads(exam.paper_json, {}) or {}).get("items") or []
@@ -454,8 +448,8 @@ async def publish_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher
 
 
 @router.post("/exams/{exam_id}/close")
-async def close_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def close_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "published", what="đóng đề")
     exam.status = "closed"
@@ -464,8 +458,8 @@ async def close_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: 
 
 
 @router.post("/exams/{exam_id}/reopen")
-async def reopen_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def reopen_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "closed", what="mở lại đề")
     exam.status = "published"
@@ -475,8 +469,8 @@ async def reopen_exam(exam_id: str, db: AsyncSession = Depends(get_db), teacher:
 
 @router.get("/exams/{exam_id}/export")
 async def export_exam(exam_id: str, answers: bool = Query(default=True), db: AsyncSession = Depends(get_db),
-                      teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+                      teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     rows = _loads(exam.blueprint_json, None)
     doc = _loads(exam.paper_json, None)
@@ -511,64 +505,68 @@ async def _paper(db: AsyncSession, exam: ClassExam, paper_id: str, *, lock: bool
     return row
 
 
+async def _pupil(student_id: uuid.UUID) -> Principal:
+    pupil = (await accounts.people([student_id])).get(student_id)
+    if pupil is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy học sinh.")
+    return pupil
+
+
 def _need_waiting(row: ClassExamPaper) -> None:
     if row.status not in photo.WAITING:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bài này đã được xử lý rồi.")
 
 
-def paper_out(row: ClassExamPaper, pupil: Optional[User], score: Optional[float] = None) -> Dict[str, Any]:
+def paper_out(row: ClassExamPaper, pupil: Optional[Principal], score: Optional[float] = None) -> Dict[str, Any]:
     read = _loads(row.read_json, {})
     return {"id": str(row.id), "student_id": str(row.student_id),
-            "name": (pupil.full_name or pupil.username) if pupil else "", "avatar": pupil.avatar if pupil else None,
+            "name": accounts.display_name(pupil) if pupil else "", "avatar": pupil.avatar if pupil else None,
             "status": row.status, "photos": len(photo.keys_of(row)), "job_error": row.job_error, "score": score,
             "unclear": sum(1 for a in read.values() if a.get("unclear")),
             "created_at": row.created_at.isoformat() if row.created_at else None}
 
 
 @router.get("/exams/{exam_id}/papers")
-async def list_papers(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def list_papers(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
-    rows = (await db.execute(select(ClassExamPaper, User, ClassExamAttempt.score)
-                             .join(User, User.id == ClassExamPaper.student_id)
+    rows = (await db.execute(select(ClassExamPaper, ClassExamAttempt.score)
                              .outerjoin(ClassExamAttempt, ClassExamAttempt.id == ClassExamPaper.attempt_id)
                              .where(ClassExamPaper.exam_id == exam.id).order_by(ClassExamPaper.created_at))).all()
-    return [paper_out(row, pupil, score) for row, pupil, score in rows]
+    pupils = await accounts.people(row.student_id for row, _ in rows)
+    return [paper_out(row, pupils.get(row.student_id), score) for row, score in rows]
 
 
 @router.post("/exams/{exam_id}/papers", status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit("200/hour")
 async def upload_paper(request: Request, exam_id: str, student_id: str = Form(...),
                        files: List[UploadFile] = File(...), db: AsyncSession = Depends(get_db),
-                       teacher: User = Depends(require_teacher)):
+                       teacher: Principal = Depends(require_teacher)):
     """Hand in a pupil's paper for them, also after the test has closed (sheets collected in class)."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     _need(exam, "published", "closed", what="nộp bài làm trên giấy")
-    try:
-        pupil = await db.get(User, uuid.UUID(student_id))
-    except ValueError:
-        pupil = None
-    if pupil is None or pupil.school_class_id != cls.id:
+    if student_id.lower() not in {r["id"] for r in cls.roster}:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy học sinh trong lớp.")
+    pupil = await _pupil(uuid.UUID(student_id))
     return paper_out(await receive(db, exam, pupil, files), pupil)
 
 
 @router.get("/exams/{exam_id}/papers/{paper_id}")
 async def get_paper(exam_id: str, paper_id: str, db: AsyncSession = Depends(get_db),
-                    teacher: User = Depends(require_teacher)):
+                    teacher: Principal = Depends(require_teacher)):
     """The answers as read. The key is left out so that it does not steer what the teacher sees in the photo."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     row = await _paper(db, exam, paper_id)
-    return {**paper_out(row, await db.get(User, row.student_id)), "read": _loads(row.read_json, {}),
+    return {**paper_out(row, await _pupil(row.student_id)), "read": _loads(row.read_json, {}),
             "items": paper.public_items(photo.items_of(exam))}
 
 
 @router.get("/exams/{exam_id}/papers/{paper_id}/photos/{number}")
 async def get_paper_photo(exam_id: str, paper_id: str, number: int, db: AsyncSession = Depends(get_db),
-                          teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+                          teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     row = await _paper(db, await _exam(db, cls, exam_id), paper_id)
     keys = photo.keys_of(row)
     if not 1 <= number <= len(keys):
@@ -582,9 +580,9 @@ async def get_paper_photo(exam_id: str, paper_id: str, number: int, db: AsyncSes
 
 @router.post("/exams/{exam_id}/papers/{paper_id}/confirm")
 async def confirm_paper(exam_id: str, paper_id: str, payload: ConfirmPaper, db: AsyncSession = Depends(get_db),
-                        teacher: User = Depends(require_teacher)):
+                        teacher: Principal = Depends(require_teacher)):
     """Grade the answers the teacher checked. The attempt counts from when the photos were handed in."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     items = photo.items_of(exam)
     answers: Dict[str, Any] = {}
@@ -596,9 +594,10 @@ async def confirm_paper(exam_id: str, paper_id: str, payload: ConfirmPaper, db: 
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 detail=f"Câu {no} chưa có câu trả lời hợp lệ. Hãy nhập hoặc đánh dấu bỏ trống.")
         answers[no] = clean
+    pupil = await _pupil((await _paper(db, exam, paper_id)).student_id)     # asked before any row is locked
     row = await _paper(db, exam, paper_id, lock=True)      # a second click waits here, then finds it graded
     _need_waiting(row)
-    pupil = (await db.execute(select(User).where(User.id == row.student_id).with_for_update())).scalar_one()
+    await family.profile(db, pupil.id, lock=True)          # two papers of one pupil: only one is the first attempt
     attempt, graded, first = await record_attempt(db, exam, pupil, items, answers, started_at=None,
                                               submitted_at=row.created_at)
     await db.flush()
@@ -611,24 +610,26 @@ async def confirm_paper(exam_id: str, paper_id: str, payload: ConfirmPaper, db: 
 
 @router.post("/exams/{exam_id}/papers/{paper_id}/return")
 async def return_paper(exam_id: str, paper_id: str, db: AsyncSession = Depends(get_db),
-                       teacher: User = Depends(require_teacher)):
+                       teacher: Principal = Depends(require_teacher)):
     """Ask for new photos (blurred, cut off, wrong sheet)."""
-    cls = await my_class(db, teacher)
-    row = await _paper(db, await _exam(db, cls, exam_id), paper_id, lock=True)
+    cls = await my_class(teacher)
+    exam = await _exam(db, cls, exam_id)
+    pupil = await _pupil((await _paper(db, exam, paper_id)).student_id)
+    row = await _paper(db, exam, paper_id, lock=True)
     _need_waiting(row)
     row.status, row.reviewed_at = "returned", _now()
     await db.commit()
-    return paper_out(row, await db.get(User, row.student_id))
+    return paper_out(row, pupil)
 
 
 # --- statistics ------------------------------------------------------------------------------------------------------
 @router.get("/exams/{exam_id}/stats")
-async def exam_statistics(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    cls = await my_class(db, teacher)
+async def exam_statistics(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
     items = (_loads(exam.paper_json, {}) or {}).get("items") or []
     attempts = (await db.execute(select(ClassExamAttempt).where(ClassExamAttempt.exam_id == exam.id))).scalars().all()
-    roster = await _roster(db, cls)
+    roster = cls.roster
     ids = {r["id"] for r in roster}
     data = [attempt_dict(a) for a in attempts if str(a.student_id) in ids]
     return {"exam": exam_summary(exam, cls), **stats.exam_stats(items, roster, data)}
@@ -648,11 +649,11 @@ async def _without_advice(db: AsyncSession, exam: ClassExam, pupils: set) -> Lis
 
 
 @router.get("/exams/{exam_id}/advice")
-async def exam_advice(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
+async def exam_advice(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
     """One advice per pupil who took the test, those who need the most help first."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
-    roster = {r["id"]: r for r in await _roster(db, cls)}
+    roster = {r["id"]: r for r in cls.roster}
     rows = (await db.execute(select(ClassExamAdvice, ClassExamAttempt.score)
                              .join(ClassExamAttempt, ClassExamAttempt.id == ClassExamAdvice.attempt_id)
                              .where(ClassExamAdvice.exam_id == exam.id))).all()
@@ -670,8 +671,8 @@ async def exam_advice(exam_id: str, db: AsyncSession = Depends(get_db), teacher:
 
 
 @router.post("/exams/{exam_id}/advice/seen", status_code=status.HTTP_204_NO_CONTENT)
-async def advice_seen(exam_id: str, db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
-    exam = await _exam(db, await my_class(db, teacher), exam_id)
+async def advice_seen(exam_id: str, db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
+    exam = await _exam(db, await my_class(teacher), exam_id)
     await db.execute(update(ClassExamAdvice).where(ClassExamAdvice.exam_id == exam.id,
                                                    ClassExamAdvice.seen_at.is_(None)).values(seen_at=_now()))
     await db.commit()
@@ -680,11 +681,11 @@ async def advice_seen(exam_id: str, db: AsyncSession = Depends(get_db), teacher:
 @router.post("/exams/{exam_id}/advice/generate")
 @limiter.limit("20/minute")
 async def generate_advice(request: Request, exam_id: str, db: AsyncSession = Depends(get_db),
-                          teacher: User = Depends(require_teacher)):
+                          teacher: Principal = Depends(require_teacher)):
     """Write the advice missing for attempts already graded."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     exam = await _exam(db, cls, exam_id)
-    missing = await _without_advice(db, exam, {r["id"] for r in await _roster(db, cls)})
+    missing = await _without_advice(db, exam, {r["id"] for r in cls.roster})
     added = 0
     for attempt in missing:
         added += await add_advice(db, attempt)
@@ -695,10 +696,10 @@ async def generate_advice(request: Request, exam_id: str, db: AsyncSession = Dep
 
 
 @router.get("/stats/mastery")
-async def class_mastery(db: AsyncSession = Depends(get_db), teacher: User = Depends(require_teacher)):
+async def class_mastery(db: AsyncSession = Depends(get_db), teacher: Principal = Depends(require_teacher)):
     """Each pupil's Elo mastery per practice topic (app/kids/elo.py); only topics where some pupil has enough answers."""
-    cls = await my_class(db, teacher)
-    roster = await _roster(db, cls)
+    cls = await my_class(teacher)
+    roster = cls.roster
     codes = [code for _, code in elo.grade_topics(cls.grade)]
     by_pupil = await elo.mastery_many(db, [uuid.UUID(r["id"]) for r in roster], codes)
     return stats.mastery_table(roster, [(c, skill_report.skill_label(c)) for c in codes], by_pupil)
@@ -706,16 +707,16 @@ async def class_mastery(db: AsyncSession = Depends(get_db), teacher: User = Depe
 
 @router.get("/stats/students")
 async def class_statistics(semester: Optional[int] = Query(None, ge=1, le=2), db: AsyncSession = Depends(get_db),
-                           teacher: User = Depends(require_teacher)):
+                           teacher: Principal = Depends(require_teacher)):
     """Scores of every pupil on every published test; ``semester`` 1/2 keeps that semester's tests only (the same
     tests the admin's ranking counts)."""
-    cls = await my_class(db, teacher)
+    cls = await my_class(teacher)
     query = select(ClassExam).where(ClassExam.class_id == cls.id, ClassExam.status.in_(("published", "closed")))
     if semester is not None:
         query = query.where(ClassExam.term.in_(stats.SEMESTER_TERMS[semester]))
     exams = (await db.execute(query.order_by(ClassExam.published_at))).scalars().all()
     attempts = (await db.execute(select(ClassExamAttempt).where(
         ClassExamAttempt.exam_id.in_([e.id for e in exams] or [uuid.uuid4()])))).scalars().all()
-    roster = await _roster(db, cls)
+    roster = cls.roster
     return stats.class_table([{"id": str(e.id), "title": e.title} for e in exams], roster,
                              [attempt_dict(a) for a in attempts])
