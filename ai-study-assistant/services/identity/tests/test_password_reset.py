@@ -1,13 +1,12 @@
 """Forgot-password flow: forgot -> verify code -> reset -> log in again."""
-import uuid
 from datetime import timedelta
 
 import pytest
 from sqlalchemy import update
 
-import app.api.dependencies as deps
+import app.core.database as coredb
 from app.api.endpoints import auth as auth_module
-from app.models.models import PasswordResetToken
+from app.models import PasswordResetToken
 
 OLD_PW = "oldpassword1"
 NEW_PW = "brandnewpass2"
@@ -36,12 +35,8 @@ async def _register(client, email=EMAIL, username="resetuser"):
 
 
 async def _protected_call(client, token):
-    """Call an endpoint that requires login (quiz submit); 401 if the token is rejected."""
-    return await client.post(
-        f"/api/quiz/{uuid.uuid4()}/submit",
-        headers={"Authorization": f"Bearer {token}"},
-        json={"is_correct": True, "response_time_s": 5, "hints_used": 0},
-    )
+    """Call an endpoint that requires login; 401 if the token is rejected."""
+    return await client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
 
 
 async def _forgot(client, email=EMAIL):
@@ -128,7 +123,7 @@ async def test_expired_code_rejected(app_client, sent):
     await _register(app_client)
     await _forgot(app_client)
     code = sent[0][1]
-    async with deps.async_session() as db:
+    async with coredb.async_session() as db:
         await db.execute(
             update(PasswordResetToken).values(expires_at=auth_module._now() - timedelta(minutes=1))
         )
