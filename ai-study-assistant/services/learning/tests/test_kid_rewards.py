@@ -4,12 +4,13 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
+from asa_common.rate_limiter import limiter
 from sqlalchemy import update
 
 import app.core.database as coredb
-from app.api.security.rate_limiter import limiter
 from app.kids import family, rewards
-from app.models.models import Flashcard, KidActivity, SkillAttempt, User
+from app.kids.family import stars_of
+from app.models import Flashcard, KidActivity, KidProfile, SkillAttempt
 from tests.family_fixtures import bearer, linked_child
 
 PW = "parentpassword1"
@@ -88,7 +89,7 @@ async def test_three_right_in_a_row_gives_bonus_stars_once(app_client):
     again = (await app_client.get("/api/kids/rewards", headers=child)).json()
     assert again["new"] == [] and again["stars"] == data["stars"]
     async with coredb.async_session() as s:
-        assert (await s.get(User, uuid.UUID(kid["id"]))).kid_stars == data["stars"]
+        assert (await s.get(KidProfile, uuid.UUID(kid["id"]))).stars == data["stars"]
 
 
 async def test_streak_of_three_days(app_client):
@@ -121,7 +122,7 @@ async def test_adults_cannot_read_kid_rewards(app_client):
 # --- Every star is counted on the server (kept after a reload, seen by the parent) -------------------------------
 async def _stars(child_id):
     async with coredb.async_session() as s:
-        return (await s.get(User, uuid.UUID(child_id))).kid_stars
+        return await stars_of(s, uuid.UUID(child_id))
 
 
 async def test_practice_session_star_is_saved(app_client):
