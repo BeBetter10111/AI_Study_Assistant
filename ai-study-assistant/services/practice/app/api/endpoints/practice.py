@@ -18,6 +18,10 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from asa_common.concurrency import gate
+from asa_common.principal import InvalidToken, Principal, authenticate, is_admin
+from asa_common.rate_limiter import limiter
+from asa_common.streaming import HEARTBEAT, SSE_KEEPALIVE, Done, run_with_heartbeat
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -25,19 +29,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import InvalidToken, get_current_user, get_db, is_admin, user_from_token
-from app.api.security.rate_limiter import limiter
+from app.api.dependencies import get_current_user, get_db
 from app.config import settings
 from app.core import database as coredb
-from app.core.concurrency import gate
-from app.core.streaming import HEARTBEAT, SSE_KEEPALIVE, Done, run_with_heartbeat
-from app.document_index import client as index_client
-from app.models.models import (
+from app.models import (
     HintRequest,
     Problem,
     ProblemTest,
     Submission,
-    User,
     UserBadge,
     UserProblemSolve,
 )
@@ -70,7 +69,7 @@ def _loads(raw: Optional[str], default: Any = None) -> Any:
         return default
 
 
-async def _visible_problem(db: AsyncSession, slug: str, user: User) -> Problem:
+async def _visible_problem(db: AsyncSession, slug: str, user: Principal) -> Problem:
     problem = (await db.execute(select(Problem).where(Problem.slug == slug))).scalar_one_or_none()
     # Drafts are visible to the board only (so they can test them before publishing).
     if problem is None or (problem.status != "published" and not is_admin(user)):
@@ -78,7 +77,7 @@ async def _visible_problem(db: AsyncSession, slug: str, user: User) -> Problem:
     return problem
 
 
-async def _owned_submission(db: AsyncSession, submission_id: str, user: User) -> Submission:
+async def _owned_submission(db: AsyncSession, submission_id: str, user: Principal) -> Submission:
     try:
         sid = uuid.UUID(submission_id)
     except ValueError as exc:
@@ -98,7 +97,7 @@ async def _max_hint_level(db: AsyncSession, user_id, problem_id) -> int:
 
 def enqueue_judge(submission_id: str) -> None:
     """Push the judging job onto the `practice` queue. Split out as a function so tests can replace it."""
-    from app.worker.practice_tasks import task_judge_submission
+    from app.worker import task_judge_submission
 
     task_judge_submission.apply_async(args=[submission_id], queue=settings.practice_queue)
 
@@ -121,7 +120,7 @@ async def list_problems(
     difficulty: Optional[str] = Query(default=None, pattern=r"^(easy|medium|hard)$"),
     topic: Optional[str] = Query(default=None, max_length=40),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: Principal = Depends(get_current_user),
 ):
     query = select(Problem).where(Problem.status == "published")
     if difficulty:
@@ -171,7 +170,7 @@ class ProblemDetail(BaseModel):
 
 
 @router.get("/problems/{slug}", response_model=ProblemDetail)
-async def get_problem(slug: str, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def get_problem(slug: str, db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     problem = await _visible_problem(db, slug, current_user)
     samples = (await db.execute(
         select(ProblemTest).where(ProblemTest.problem_id == problem.id, ProblemTest.is_sample.is_(True))
@@ -208,7 +207,7 @@ class SubmitResponse(BaseModel):
 @router.post("/problems/{slug}/submissions", response_model=SubmitResponse, status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit("12/minute")
 async def submit(request: Request, slug: str, payload: SubmitRequest, db: AsyncSession = Depends(get_db),
-                 current_user: User = Depends(get_current_user)):
+                 current_user: Principal = Depends(get_current_user)):
     if not payload.code.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Code cannot be empty.")
     if len(payload.code.encode("utf-8")) > settings.practice_max_code_bytes:
@@ -251,7 +250,7 @@ class SubmissionItem(BaseModel):
 
 @router.get("/problems/{slug}/submissions", response_model=List[SubmissionItem])
 async def my_submissions(slug: str, db: AsyncSession = Depends(get_db),
-                         current_user: User = Depends(get_current_user)):
+                         current_user: Principal = Depends(get_current_user)):
     problem = await _visible_problem(db, slug, current_user)
     rows = (await db.execute(
         select(Submission).where(Submission.user_id == current_user.id, Submission.problem_id == problem.id)
@@ -271,11 +270,10 @@ def _free_diagnosis(diagnosis: Optional[Dict]) -> Optional[Dict]:
 
 async def _read_hint(hint: HintRequest, diagnosis: Dict) -> dict:
     content, source = hint.content, hint.source
-    if index_client.scoped_reads_enabled() and hint.level <= 2:
+    if hint.level <= 2:
         sources = hint.index_sources or {}
         if sources:
-            current = await index_client.published(hint.user_id, policy="owner", candidates=sources)
-            stale = current != sources
+            stale = await materials.current_sources(hint.user_id, sources) != sources
         else:
             stale = materials.CITATION_HEADING in content
         if stale:
@@ -285,7 +283,7 @@ async def _read_hint(hint: HintRequest, diagnosis: Dict) -> dict:
 
 @router.get("/submissions/{submission_id}")
 async def get_submission(submission_id: str, db: AsyncSession = Depends(get_db),
-                         current_user: User = Depends(get_current_user)):
+                         current_user: Principal = Depends(get_current_user)):
     sub = await _owned_submission(db, submission_id, current_user)
     problem = await db.get(Problem, sub.problem_id)
     results = _loads(sub.results_json, {}) or {}
@@ -332,7 +330,7 @@ def _sse(payload: Dict[str, Any]) -> str:
 
 
 def _llm_call(prompt: str, system_prompt: str) -> str:
-    from app.core.llm_engine import llm_engine
+    from asa_common.llm_engine import llm_engine
 
     return llm_engine.generate_rag_response_strict(prompt, system_prompt, temperature=0.3,
                                                    max_tokens=settings.practice_hint_max_tokens)
@@ -341,7 +339,7 @@ def _llm_call(prompt: str, system_prompt: str) -> str:
 @router.post("/submissions/{submission_id}/hints")
 @limiter.limit("20/minute")
 async def request_hint(request: Request, submission_id: str, payload: HintRequestBody,
-                       db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+                       db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     sub = await _owned_submission(db, submission_id, current_user)
     if sub.status != "done" or sub.verdict in NO_HINT_VERDICTS:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Hints are available for failed submissions.")
@@ -388,10 +386,7 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
             yield step("material", "Search your documents", "running")
             try:
                 query = materials.build_query(problem.title, problem.topics, diagnosis)
-                raw = await materials.search_materials(user_id, query)
-                if raw:
-                    async with coredb.async_session() as session:
-                        found = await materials.attach_filenames(session, user_id, raw)
+                found = await materials.search_materials(user_id, query)
             except Exception:  # noqa: BLE001 - a hint never fails because of the material search
                 logger.warning("Material lookup failed", exc_info=True)
             yield step("material", "Search your documents", "done",
@@ -432,7 +427,7 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
         async with coredb.async_session() as session:
             hint = HintRequest(submission_id=sub.id, user_id=user_id, problem_id=problem_id, level=level,
                                content=produced.content, source=produced.source,
-                               index_sources=index_client.source_revisions(found))
+                               index_sources=materials.source_revisions(found))
             session.add(hint)
             try:
                 await session.commit()
@@ -451,20 +446,20 @@ async def request_hint(request: Request, submission_id: str, payload: HintReques
 # ------------------------------------------------------------------------------------------------------------
 
 @router.get("/me/stats")
-async def my_stats(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def my_stats(db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     stats = await gamification.get_stats(db, current_user.id)
     return {**stats, "level": await practice_level.current_level(db, current_user.id)}
 
 
 @router.get("/me/level")
-async def my_level(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def my_level(db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     """Coding level adjusted by RL + the next problem to try for that level."""
     info = await practice_level.current_level(db, current_user.id)
     return {**info, "recommended": await practice_level.recommend(db, current_user.id, info["level"])}
 
 
 @router.get("/badges")
-async def badge_catalog(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def badge_catalog(db: AsyncSession = Depends(get_db), current_user: Principal = Depends(get_current_user)):
     earned = dict((await db.execute(
         select(UserBadge.code, UserBadge.awarded_at).where(UserBadge.user_id == current_user.id))).all())
     return [{"code": code, **meta, "earned": code in earned,
@@ -485,12 +480,11 @@ async def practice_ws(websocket: WebSocket):
     await websocket.accept()
     try:
         first = await asyncio.wait_for(websocket.receive_json(), timeout=WS_AUTH_TIMEOUT_S)
-        async with coredb.async_session() as session:
-            user = await user_from_token(str((first or {}).get("token", "")), session)
+        user = await authenticate(str((first or {}).get("token", "")))
     except (asyncio.TimeoutError, InvalidToken, ValueError, WebSocketDisconnect, AttributeError):
         await _close_quietly(websocket, 4401)
         return
-    except Exception:  # noqa: BLE001 - e.g. database unavailable: close cleanly, the client falls back to polling
+    except Exception:  # noqa: BLE001 - e.g. identity service unavailable: close cleanly, the client falls back to polling
         logger.warning("practice websocket auth failed", exc_info=True)
         await _close_quietly(websocket, 1011)
         return
