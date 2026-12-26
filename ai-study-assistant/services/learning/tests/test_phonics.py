@@ -3,8 +3,8 @@ import unicodedata
 import uuid
 
 import pytest
+from asa_common.rate_limiter import limiter
 
-from app.api.security.rate_limiter import limiter
 from app.kids import grammar, phonics, reading, skill_report, spelling, tv_practice
 
 PW = "firstpassword1"
