@@ -1,5 +1,6 @@
 """Streak / badges (Vietnam time, idempotent) and the RL-adjusted coding level."""
 import json
+import types
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -7,11 +8,11 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
-from app.models.models import Base, HintRequest, Problem, Submission, User, UserBadge, UserPracticeLevel
+from app.models import Base, HintRequest, Problem, Submission, UserBadge, UserPracticeLevel
 from app.practice import clock
 from app.practice import level as practice_level
 from app.practice.gamification import award_for_accepted, displayed_streak, earned_badges, next_streak
-from app.rl.reward import compute_practice_reward
+from app.practice.reward import compute_practice_reward
 from tests.practice_fixtures import _sqlite_savepoint_fix
 
 D = date(2026, 11, 20)
@@ -75,12 +76,8 @@ def db(tmp_path):
     engine.dispose()
 
 
-def _user(db):
-    u = User(username=f"u{uuid.uuid4().hex[:6]}", email=f"{uuid.uuid4().hex[:6]}@x.io", hashed_password="x",
-             role="Student")
-    db.add(u)
-    db.flush()
-    return u
+def _user(_db):
+    return types.SimpleNamespace(id=uuid.uuid4())
 
 
 def _problem(db, difficulty="easy", status="published"):
