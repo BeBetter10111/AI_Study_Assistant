@@ -1,0 +1,7 @@
+# Added to docker-compose.yml by tests/e2e/run.sh.
+services:
+  fake-llm:
+    image: python:3.11-slim
+    init: true
+    command: python /e2e/fake_llm.py
+    volumes: ["./tests/e2e:/e2e:ro"]
