@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 import app.core.database as coredb
-from app.models.models import ClassExamAdvice, ClassExamAttempt
+from app.models import ClassExamAdvice, ClassExamAttempt
 from app.school import advice, jobs, photo
 from app.school.curriculum import OUTCOMES
 from tests.test_school_api import PW, _login, _pupil, _register
