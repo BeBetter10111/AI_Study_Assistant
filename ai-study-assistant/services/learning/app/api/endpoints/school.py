@@ -1,4 +1,4 @@
-"""Pupils of a school class: sign in with class code + name + PIN, take the class practice tests.
+"""Pupils of a school class take the class practice tests. (Signing in belongs to the identity service.)
 
 The answer key, the marking guide and the explanations never leave the server before a pupil submits; grading is
 done here (``app.school.paper.grade``). A test done on paper is sent as photos and graded once the teacher has
@@ -10,17 +10,16 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
-from app.api.endpoints.auth import _create_access_token
-from app.api.endpoints.family import check_pin
 from app.api.exam_papers import receive
-from app.api.security.rate_limiter import limiter
-from app.models.models import ClassExam, ClassExamAttempt, ClassExamPaper, SchoolClass, User
+from app.models import ClassExam, ClassExamAttempt, ClassExamPaper
 from app.school import curriculum, jobs, paper
 from app.school.attempts import record_attempt
 
@@ -38,62 +37,19 @@ def _aware(dt: Optional[datetime]) -> Optional[datetime]:
     return dt
 
 
-class ClassCode(BaseModel):
-    class_code: str = Field(min_length=4, max_length=12)
-
-
-class ClassLogin(ClassCode):
-    student_id: str = Field(max_length=64)
-    pin: str = Field(max_length=8)
-
-
 class Submission(BaseModel):
     answers: Dict[str, Any] = Field(default_factory=dict)
     started_at: Optional[datetime] = None
 
 
-async def _class_by_code(db: AsyncSession, code: str) -> SchoolClass:
-    cls = (await db.execute(select(SchoolClass).where(SchoolClass.join_code == code.strip().upper())))\
-        .scalar_one_or_none()
-    if cls is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mã lớp chưa đúng. Em nhờ cô giáo xem lại nhé!")
-    return cls
-
-
-async def require_pupil(current_user: User = Depends(get_current_user)) -> User:
+async def require_pupil(current_user: Principal = Depends(get_current_user)) -> Principal:
     if current_user.school_class_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="School pupils only.")
     return current_user
 
 
-# --- sign-in ---------------------------------------------------------------------------------------------------------
-@router.post("/class-login/profiles")
-@limiter.limit("30/minute")
-async def class_profiles(request: Request, payload: ClassCode, db: AsyncSession = Depends(get_db)):
-    cls = await _class_by_code(db, payload.class_code)
-    pupils = (await db.execute(select(User).where(User.school_class_id == cls.id)
-                               .order_by(User.full_name))).scalars().all()
-    return {"class_name": cls.name, "class_code": cls.join_code,
-            "students": [{"id": str(u.id), "name": u.full_name or u.username, "avatar": u.avatar} for u in pupils]}
-
-
-@router.post("/class-login")
-@limiter.limit("10/minute")
-async def class_login(request: Request, payload: ClassLogin, db: AsyncSession = Depends(get_db)):
-    cls = await _class_by_code(db, payload.class_code)
-    try:
-        sid = uuid.UUID(payload.student_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.") from exc
-    pupil = await db.get(User, sid)
-    if pupil is None or pupil.school_class_id != cls.id or not pupil.pin_hash:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
-    await check_pin(db, pupil, payload.pin)
-    return {"access_token": _create_access_token(str(pupil.id)), "token_type": "bearer"}
-
-
 # --- tests -----------------------------------------------------------------------------------------------------------
-async def _visible_exam(db: AsyncSession, pupil: User, exam_id: str) -> ClassExam:
+async def _visible_exam(db: AsyncSession, pupil: Principal, exam_id: str) -> ClassExam:
     try:
         eid = uuid.UUID(exam_id)
     except ValueError as exc:
@@ -117,8 +73,7 @@ def _is_open(exam: ClassExam) -> bool:
 
 
 @router.get("/exams")
-async def my_exams(db: AsyncSession = Depends(get_db), pupil: User = Depends(require_pupil)):
-    cls = await db.get(SchoolClass, pupil.school_class_id)
+async def my_exams(db: AsyncSession = Depends(get_db), pupil: Principal = Depends(require_pupil)):
     exams = (await db.execute(select(ClassExam).where(ClassExam.class_id == pupil.school_class_id,
                                                       ClassExam.status.in_(VISIBLE))
                               .order_by(ClassExam.published_at.desc()))).scalars().all()
@@ -132,7 +87,7 @@ async def my_exams(db: AsyncSession = Depends(get_db), pupil: User = Depends(req
     out = []
     for e in exams:
         scores = by_exam.get(e.id, [])
-        subj = curriculum.subject(cls.grade, e.subject) if cls else None
+        subj = curriculum.subject(pupil.grade_level, e.subject)
         out.append({"id": str(e.id), "title": e.title, "subject": e.subject,
                     "subject_title": subj.title if subj else e.subject,
                     "questions": len(_doc(e).get("items") or []), "duration_min": e.duration_min,
@@ -143,7 +98,7 @@ async def my_exams(db: AsyncSession = Depends(get_db), pupil: User = Depends(req
 
 
 @router.get("/exams/{exam_id}")
-async def get_exam(exam_id: str, db: AsyncSession = Depends(get_db), pupil: User = Depends(require_pupil)):
+async def get_exam(exam_id: str, db: AsyncSession = Depends(get_db), pupil: Principal = Depends(require_pupil)):
     exam = await _visible_exam(db, pupil, exam_id)
     doc = _doc(exam)
     return {"id": str(exam.id), "title": exam.title, "subject": exam.subject, "duration_min": exam.duration_min,
@@ -152,7 +107,7 @@ async def get_exam(exam_id: str, db: AsyncSession = Depends(get_db), pupil: User
 
 @router.post("/exams/{exam_id}/submit")
 async def submit_exam(exam_id: str, payload: Submission, db: AsyncSession = Depends(get_db),
-                      pupil: User = Depends(require_pupil)):
+                      pupil: Principal = Depends(require_pupil)):
     exam = await _visible_exam(db, pupil, exam_id)
     if not _is_open(exam):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Bài này đã đóng rồi em nhé.")
@@ -170,7 +125,7 @@ async def submit_exam(exam_id: str, payload: Submission, db: AsyncSession = Depe
 @router.post("/exams/{exam_id}/photos", status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit("20/hour")
 async def submit_photos(request: Request, exam_id: str, files: List[UploadFile] = File(...),
-                        db: AsyncSession = Depends(get_db), pupil: User = Depends(require_pupil)):
+                        db: AsyncSession = Depends(get_db), pupil: Principal = Depends(require_pupil)):
     """Hand in a test done on paper: 1–4 photos."""
     exam = await _visible_exam(db, pupil, exam_id)
     if not _is_open(exam):
@@ -180,7 +135,7 @@ async def submit_photos(request: Request, exam_id: str, files: List[UploadFile] 
 
 
 @router.get("/exams/{exam_id}/photos")
-async def photo_status(exam_id: str, db: AsyncSession = Depends(get_db), pupil: User = Depends(require_pupil)):
+async def photo_status(exam_id: str, db: AsyncSession = Depends(get_db), pupil: Principal = Depends(require_pupil)):
     """The latest paper: waiting, to be photographed again, or graded (with the same review as an on-screen test)."""
     exam = await _visible_exam(db, pupil, exam_id)
     row = (await db.execute(select(ClassExamPaper).where(ClassExamPaper.exam_id == exam.id,
@@ -198,7 +153,7 @@ async def photo_status(exam_id: str, db: AsyncSession = Depends(get_db), pupil: 
 
 
 @router.get("/exams/{exam_id}/attempts")
-async def my_attempts(exam_id: str, db: AsyncSession = Depends(get_db), pupil: User = Depends(require_pupil)):
+async def my_attempts(exam_id: str, db: AsyncSession = Depends(get_db), pupil: Principal = Depends(require_pupil)):
     exam = await _visible_exam(db, pupil, exam_id)
     rows = (await db.execute(select(ClassExamAttempt).where(ClassExamAttempt.exam_id == exam.id,
                                                             ClassExamAttempt.student_id == pupil.id)
