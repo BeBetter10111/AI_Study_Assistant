@@ -53,9 +53,11 @@ class _FakeStore:
         self.client = self
 
     def upsert_chunks(self, chunks, document_id):
+        self.document_id = document_id
         assert [c.content for c in chunks] == ["dừng", "đi"]
 
-    def search_similar_chunks(self, **_):
+    def search_similar_chunks(self, *, published, **_):
+        assert published == {self.document_id: 0}
         return self.hits
 
     def delete_collection(self, name):
