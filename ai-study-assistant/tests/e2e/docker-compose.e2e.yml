@@ -5,3 +5,8 @@ services:
     init: true
     command: python /e2e/fake_llm.py
     volumes: ["./tests/e2e:/e2e:ro"]
+
+  # Can be pulled without an account, which CI needs. It does not run as root, but a new volume belongs to root.
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    user: "0"
