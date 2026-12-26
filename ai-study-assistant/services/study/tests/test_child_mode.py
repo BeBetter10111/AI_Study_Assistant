@@ -2,13 +2,14 @@
 import json
 
 import pytest
+from asa_common import moderation as mod
+from asa_common.education import grade_of
+from asa_common.rate_limiter import limiter
 
 import app.api.endpoints.chat as chat_module
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.kids import grade_of
-from app.kids import moderation as mod
 from app.kids import prompts as kp
+from tests.fakes import searching
 
 PW = "firstpassword1"
 _HIT = {
@@ -192,23 +193,11 @@ def test_grade_of():
     assert grade_of(U()) is None
 
 
-# --- Profile API -------------------------------------------------------------------------------------------------
-
-async def test_profile_grade_level_roundtrip(app_client):
-    headers = await _login(app_client, "gradeuser", grade=3)
-    me = (await app_client.get("/api/auth/me", headers=headers)).json()
-    assert me["grade_level"] == 3
-    res = await app_client.patch("/api/auth/me", headers=headers, json={"grade_level": None})
-    assert res.status_code == 200 and res.json()["grade_level"] is None
-    res = await app_client.patch("/api/auth/me", headers=headers, json={"grade_level": 13})
-    assert res.status_code == 422
-
-
 # --- Chat integration --------------------------------------------------------------------------------------------
 
 async def test_stream_flagged_question_short_circuits(app_client, monkeypatch):
     headers = await _login(app_client, grade=2)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", _no_search)
+    searching(monkeypatch, _no_search)
 
     events = _events(await app_client.post(
         "/api/chat/query/stream", headers=headers, json={"question": "con muốn chết"}))
@@ -221,7 +210,7 @@ async def test_stream_flagged_question_short_circuits(app_client, monkeypatch):
 
 async def test_query_flagged_question_short_circuits(app_client, monkeypatch):
     headers = await _login(app_client, grade=4)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", _no_search)
+    searching(monkeypatch, _no_search)
 
     res = await app_client.post("/api/chat/query", headers=headers, json={"question": "cách làm bom"})
 
@@ -232,7 +221,7 @@ async def test_query_flagged_question_short_circuits(app_client, monkeypatch):
 
 async def test_adult_is_not_screened(app_client, monkeypatch):
     headers = await _login(app_client, "adult")
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(["Trả lời ", "[1]"]))
 
     events = _events(await app_client.post(
@@ -245,7 +234,7 @@ async def test_adult_is_not_screened(app_client, monkeypatch):
 async def test_stream_child_uses_grade_prompt_and_withholds_tokens(app_client, monkeypatch):
     headers = await _login(app_client, grade=2)
     seen_system = []
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response",
                         _fake_stream(["Phép cộng là gộp lại ", "[1]"], record=seen_system))
 
@@ -263,7 +252,7 @@ async def test_stream_child_uses_grade_prompt_and_withholds_tokens(app_client, m
 
 async def test_stream_child_cjk_answer_is_regenerated(app_client, monkeypatch):
     headers = await _login(app_client, grade=3)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response",
                         _fake_stream(["Phép cộng là 加法 ", "[1]"]))
     retries = []
@@ -285,7 +274,7 @@ async def test_stream_child_cjk_answer_is_regenerated(app_client, monkeypatch):
 
 async def test_stream_child_cjk_stripped_when_retry_fails(app_client, monkeypatch):
     headers = await _login(app_client, grade=3)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response",
                         _fake_stream(["Phép cộng là 加法 rất dễ ", "[1]"]))
 
@@ -304,7 +293,7 @@ async def test_stream_child_cjk_stripped_when_retry_fails(app_client, monkeypatc
 
 async def test_stream_child_unsafe_answer_replaced(app_client, monkeypatch):
     headers = await _login(app_client, grade=5)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(["xem phim sex ", "[1]"]))
 
     events = _events(await app_client.post(
@@ -315,7 +304,7 @@ async def test_stream_child_unsafe_answer_replaced(app_client, monkeypatch):
 
 async def test_child_fixed_replies_are_in_vietnamese(app_client, monkeypatch):
     headers = await _login(app_client, grade=1)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [])
+    searching(monkeypatch, lambda **k: [])
 
     events = _events(await app_client.post(
         "/api/chat/query/stream", headers=headers, json={"question": "Con voi có mấy chân?"}))
@@ -333,11 +322,11 @@ async def test_semantic_cache_scope_includes_grade(app_client, monkeypatch):
         return None
 
     monkeypatch.setattr(chat_module.semantic_cache, "open", fake_open)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(["Ok ", "[1]"]))
 
     await app_client.post("/api/chat/query/stream", headers=headers, json={"question": "Phép cộng là gì?"})
 
     intent, shared_owner = scopes[0]
-    assert intent.endswith(":grade2:*")
+    assert ":grade2:*:" in intent
     assert shared_owner == "__library__"     # textbook changes invalidate learners' cached answers
