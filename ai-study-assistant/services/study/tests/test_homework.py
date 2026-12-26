@@ -5,14 +5,15 @@ from fractions import Fraction
 from types import SimpleNamespace as Msg
 
 import pytest
+from asa_common.rate_limiter import limiter
 
 import app.api.endpoints.chat as chat_module
 from app.agent.tools.math_tool import MathResult
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.kids import homework as hw
 from app.rl import agent
 from app.rl.reward import compute_kid_reward
+from tests.fakes import searching
 
 PW = "firstpassword1"
 
@@ -232,7 +233,7 @@ def llm(monkeypatch):
         return state["replies"].pop(0) if state["replies"] else "Đề bài cho biết gì, và hỏi gì nhỉ?"
 
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response_strict", strict)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [])
+    searching(monkeypatch, lambda **k: [])
     return state
 
 
@@ -331,7 +332,7 @@ def counted(monkeypatch):
         state["kwargs"].append(k)
         return state["replies"].pop(0) if state["replies"] else "Đề bài cho biết gì, và hỏi gì nhỉ?"
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response_strict", strict)
     return state
 
