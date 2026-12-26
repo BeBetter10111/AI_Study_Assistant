@@ -1,13 +1,9 @@
-"""Bring the Postgres schema up to date at backend start-up by applying ``scripts/migrations/*.sql``.
+"""Bring a service's database up to date at start-up by applying its ``migrations/*.sql`` in file-name order.
 
-Single source of DDL: the migration files. The same files, in file-name order, also initialise an empty Postgres
-volume (docker-compose mounts the directory into ``/docker-entrypoint-initdb.d``) and can be run by hand when
-``AUTO_MIGRATE_SCHEMA=false``. This module holds no table definitions of its own.
-
-Why it runs at every start: an existing database does not get new columns/tables by itself; without them EVERY
-``users`` query fails with ``UndefinedColumnError`` -> HTTP 500 on sign-up and login. Every statement in the
-migration files is idempotent (``IF NOT EXISTS`` / ``IF EXISTS``) and never deletes user data, so running them
-repeatedly is safe. Each statement runs on its own: one failing statement is logged and does not block the rest.
+The migration files are the single source of DDL. Every statement must be idempotent (``IF NOT EXISTS`` /
+``IF EXISTS``) and must not delete user data, because all files run again at every start. Each statement runs on its
+own, so all problems are logged, and then a failure stops the start: a service must not run on a schema it does not
+know.
 """
 import logging
 from pathlib import Path
@@ -19,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 _LOCK_KEY = 727_274_001  # Advisory lock: prevent multiple backend instances from running this concurrently at startup.
 
-MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "scripts" / "migrations"
 
 
 def split_sql(sql: str) -> list[str]:
@@ -81,12 +76,12 @@ def split_sql(sql: str) -> list[str]:
     return statements
 
 
-def migration_files(directory: Path = MIGRATIONS_DIR) -> list[Path]:
+def migration_files(directory: Path) -> list[Path]:
     """All migration files, in the order they must run (file name)."""
     return sorted(directory.glob("*.sql"), key=lambda p: p.name)
 
 
-def migration_statements(directory: Path = MIGRATIONS_DIR) -> list[tuple[str, str]]:
+def migration_statements(directory: Path) -> list[tuple[str, str]]:
     """``(file name, statement)`` for every statement of every migration file, in order."""
     files = migration_files(directory)
     if not files:
@@ -115,12 +110,12 @@ async def _run(conn, sql: str, what: str) -> bool:
         return False
 
 
-async def ensure_schema(engine: AsyncEngine) -> list[str]:
+async def ensure_schema(engine: AsyncEngine, directory: Path) -> list[str]:
     """Bring the database to the schema the code expects. Returns the list of changes that were applied."""
     if engine.dialect.name != "postgresql":
         return []
 
-    statements = migration_statements()
+    statements = migration_statements(directory)
     async with engine.connect() as raw:
         conn = await raw.execution_options(isolation_level="AUTOCOMMIT")
         await conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": _LOCK_KEY})
@@ -135,7 +130,7 @@ async def ensure_schema(engine: AsyncEngine) -> list[str]:
             await conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _LOCK_KEY})
 
     if failed:
-        logger.warning("Schema upgrade: %d of %d statement(s) failed (see warnings above).", failed, len(statements))
+        raise RuntimeError(f"Schema upgrade: {failed} of {len(statements)} statement(s) failed (see warnings above)")
     changes = [f"created table {t}" for t in sorted(after.keys() - before.keys())]
     changes += [
         f"added column {t}.{c}"
