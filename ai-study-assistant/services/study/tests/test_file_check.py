@@ -5,14 +5,14 @@ import zipfile
 
 import fitz
 import pytest
+from asa_common import file_check
+from asa_common.rate_limiter import limiter
 
 import app.api.endpoints.documents as docs_module
 import app.core.database as coredb
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.models.models import Document
-from app.rag import file_check, ingestion
-from app.worker.tasks import failure_reason
+from app.document_index import catalog
+from app.models import Document
 
 PW = "firstpassword1"
 
@@ -88,26 +88,6 @@ def test_check_rewinds_the_file():
     assert f.tell() == 0
 
 
-def test_worker_extraction_raises_the_same_reason(tmp_path):
-    path = tmp_path / "cut.pdf"
-    path.write_bytes(_cut_off_pdf())
-    with pytest.raises(file_check.UnreadableDocument, match="damaged or incomplete"):
-        ingestion.extract_and_chunk(str(path), "application/pdf")
-
-
-# --- failure reasons -------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("exc,expected", [
-    (file_check.UnreadableDocument(file_check.PDF_DAMAGED), file_check.PDF_DAMAGED),
-    (ValueError("No valid chunks created after processing the document."), "No text could be extracted"),
-    (ValueError("Unsupported file format: x"), "not supported"),
-    (TimeoutError("timed out"), "timed out"),
-    (RuntimeError("Qdrant upsert: timed out"), "timed out"),
-    (KeyError("boom"), "Processing failed (KeyError)"),
-])
-def test_failure_reason(exc, expected):
-    assert expected in failure_reason(exc)
-
-
 # --- upload endpoint + document list ---------------------------------------------------------------------------------
 @pytest.fixture
 def uploads(monkeypatch):
@@ -115,19 +95,8 @@ def uploads(monkeypatch):
     monkeypatch.setattr(settings, "upload_check_readable", True)
     queued = []
 
-    class FakeMinio:
-        def bucket_exists(self, *a, **k):
-            return True
-
-        def make_bucket(self, *a, **k):
-            pass
-
-        def put_object(self, *a, **k):
-            pass
-
-    monkeypatch.setattr(docs_module, "minio_client", FakeMinio())
-    monkeypatch.setattr(docs_module.task_process_document, "apply_async",
-                        lambda *a, **k: queued.append((a, k)), raising=False)
+    monkeypatch.setattr(docs_module, "_store_object", lambda *a: queued.append(a))
+    monkeypatch.setattr(catalog, "publish", lambda *a: None)
     return queued
 
 
