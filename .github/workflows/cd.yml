@@ -7,7 +7,7 @@ name: CD
 #   secrets    STAGING_HOST, STAGING_USER, STAGING_SSH_KEY, PROD_HOST, PROD_USER, PROD_SSH_KEY
 #   variables  STAGING_URL, PROD_URL (the address of the gateway), VITE_API_BASE_URL (<PROD_URL>/api, built into the web app)
 #   environment "production" with "Required reviewers": GitHub waits for their approval
-# On the server: /opt/myapp/.env. scripts/deploy.sh does the rest.
+# On the server: /opt/myapp/.env, and `docker login dhi.io` once for the MinIO image. scripts/deploy.sh does the rest.
 
 on:
   push:
