@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Any, Optional
 
 
 class SchoolStage(StrEnum):
@@ -16,3 +17,11 @@ def school_stage_for(grade: int | None) -> SchoolStage | None:
     if grade <= 9:
         return SchoolStage.LOWER_SECONDARY
     return SchoolStage.UPPER_SECONDARY
+
+
+def grade_of(user: Any) -> Optional[int]:
+    """The learner's grade (1–12) when child mode applies, else None."""
+    grade = getattr(user, "grade_level", None)
+    if isinstance(grade, int) and 1 <= grade <= 12:
+        return grade
+    return None
