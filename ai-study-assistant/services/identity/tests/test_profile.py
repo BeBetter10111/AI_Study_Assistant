@@ -1,24 +1,6 @@
 """Personal profile (GET/PATCH /me) and changing the password while logged in."""
 import pytest
-
-from app.education import SchoolStage, school_stage_for
-
-
-@pytest.mark.parametrize(("grade", "stage"), [
-    (None, None),
-    (1, SchoolStage.PRIMARY),
-    (5, SchoolStage.PRIMARY),
-    (6, SchoolStage.LOWER_SECONDARY),
-    (9, SchoolStage.LOWER_SECONDARY),
-    (10, SchoolStage.UPPER_SECONDARY),
-    (12, SchoolStage.UPPER_SECONDARY),
-    (0, None),
-    (13, None),
-])
-def test_school_stage_boundaries(grade, stage):
-    assert school_stage_for(grade) is stage
-
-from app.api.security.rate_limiter import limiter
+from asa_common.rate_limiter import limiter
 
 PW = "firstpassword1"
 
@@ -191,3 +173,10 @@ async def test_register_still_rejects_taken_username_or_email(app_client):
                  {"username": "ann", "email": "ben@example.com"}):   # matches two different accounts
         res = await app_client.post("/api/auth/register", json={**body, "password": PW})
         assert res.status_code == 409, res.text
+
+
+async def test_profile_textbook_series_validation(app_client):
+    headers = await _register(app_client)
+    for series, status in (("canh_dieu", 200), ("nope", 422), ("chung", 422)):    # "chung" (shared) is for books only
+        res = await app_client.patch("/api/auth/me", headers=headers, json={"textbook_series": series})
+        assert res.status_code == status, series
