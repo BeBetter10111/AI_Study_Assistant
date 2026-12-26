@@ -5,32 +5,29 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from asa_common.rate_limiter import limiter
+from asa_common.textbooks import SERIES as LIBRARY_SERIES
+from asa_common.textbooks import SHARED_SERIES
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core.email import send_password_reset_email
 from app.core.login_throttle import login_throttle
-from app.kids.library import SERIES as LIBRARY_SERIES
-from app.kids.library import SHARED_SERIES
-from app.models.models import PasswordResetToken, User
+from app.core.passwords import MAX_PASSWORD_LENGTH, pwd_context
+from app.models import PasswordResetToken, User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 _DUMMY_HASH = pwd_context.hash("timing-equalisation-only")
-
-MAX_PASSWORD_LENGTH = 72
 
 PUBLIC_SELF_REGISTER_ROLE = "Student"
 
@@ -43,7 +40,7 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=MAX_PASSWORD_LENGTH)
     # School grade 1–12 (child mode in chat; grade 1–5 also gets the kids screen); null = adult learner.
     grade_level: Optional[int] = Field(default=None, ge=1, le=12)
-    # Textbook series of the learner's school (app.kids.library.SERIES); only kept when a grade is given.
+    # Textbook series of the learner's school (asa_common.textbooks.SERIES); only kept when a grade is given.
     textbook_series: Optional[str] = Field(default=None, max_length=32)
 
 
@@ -179,9 +176,8 @@ class UserProfile(BaseModel):
     # Family accounts (app/api/endpoints/family.py): a child account is managed by a parent.
     is_child: bool = False
     avatar: Optional[str] = None
-    kid_stars: int = 0
     daily_limit_min: Optional[int] = None
-    # Pupil of a primary-school class (app/school): signs in with the class code; sees the class tests.
+    # Pupil of a primary-school class: signs in with the class code; sees the class tests.
     school_class_id: Optional[uuid.UUID] = None
 
     model_config = {"from_attributes": True}
@@ -194,9 +190,9 @@ class UpdateProfileRequest(BaseModel):
     username: Optional[str] = Field(default=None, max_length=150)
     full_name: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=30)
-    # School grade 1–12; null = adult learner. Any grade turns on child mode in chat (app/kids).
+    # School grade 1–12; null = adult learner. Any grade turns on child mode in chat.
     grade_level: Optional[int] = Field(default=None, ge=1, le=12)
-    # Textbook series of the learner's school (app.kids.library.SERIES); null = any series of their grade.
+    # Textbook series of the learner's school (asa_common.textbooks.SERIES); null = any series of their grade.
     textbook_series: Optional[str] = Field(default=None, max_length=32)
 
 
