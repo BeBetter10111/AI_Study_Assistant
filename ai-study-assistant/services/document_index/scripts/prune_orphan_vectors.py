@@ -1,28 +1,27 @@
-"""Delete Qdrant points whose document no longer exists in Postgres.
+"""Delete Qdrant points whose document no longer exists in the study service's catalog.
 
-Such orphans are left behind when a document row is deleted but removing its vectors fails. They still match the
-library / owner filters of the legacy search path, so they show up as duplicate passages in answers.
+Orphans are left behind when documents were removed without a delete command. Searches never return them (only
+published documents are searched), they just take up space. The catalog belongs to the study service, so it prints the
+ids and they are piped in:
 
-    python -m scripts.prune_orphan_vectors            # dry run: list orphan documents and point counts
-    python -m scripts.prune_orphan_vectors --apply    # delete them
+    docker compose exec -T study python -m app.document_index.operations ids \\
+      | docker compose exec -T document-index python -m scripts.prune_orphan_vectors            # dry run
+    (add --apply at the end to delete)
 """
 from __future__ import annotations
 
 import argparse
+import sys
+import uuid
 from collections import Counter
 
 from qdrant_client.http import models
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
-from app.models.models import Document
 from app.rag.vector_store import vector_store
-from app.worker.tasks import _get_sync_engine
 
 
 def existing_document_ids() -> set[str]:
-    with Session(_get_sync_engine()) as session:
-        return {str(i) for i in session.execute(select(Document.id)).scalars()}
+    return {str(uuid.UUID(line.strip())) for line in sys.stdin if line.strip()}
 
 
 def point_counts() -> Counter:
@@ -44,6 +43,8 @@ def main() -> int:
     args = ap.parse_args()
 
     known = existing_document_ids()
+    if not known:
+        raise SystemExit("No document ids on standard input: nothing is deleted.")
     orphans = {doc: n for doc, n in point_counts().items() if doc not in known}
     if not orphans:
         print("No orphan points.")
