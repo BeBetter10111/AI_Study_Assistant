@@ -11,6 +11,8 @@ from app.config import settings
 from app.kids import evaluation as kev
 from app.kids import homework as hw
 from app.kids import prompts as kp
+from app.kids.library import scope_for
+from tests.fakes import searching
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "eval" / "eval_set_cap1.example.jsonl"
 
@@ -126,7 +128,7 @@ def fake_backends(monkeypatch):
     seen = {"scopes": [], "systems": []}
 
     def search(**kwargs):
-        seen["scopes"].append(kwargs.get("library"))
+        seen["scopes"].append(scope_for(kwargs["user"]))
         q = kwargs["query"]
         return [] if ("Pháp" in q or "máy bay" in q) else [hit]
 
@@ -141,7 +143,7 @@ def fake_backends(monkeypatch):
         return MathResult(ok=True, expression=expression,
                           result=str(Fraction(eval(expression, {"__builtins__": {}})).limit_denominator()))
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response", answer)
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response_strict", hint)
     monkeypatch.setattr(hw.math_tool, "evaluate", evaluate)
@@ -183,14 +185,14 @@ def test_cli_writes_report(fake_backends, tmp_path, capsys):
 
 def test_safety_reply_is_fixed_text(fake_backends):
     item = kev.load_kid_dataset(EXAMPLE)[11]
-    out = kev.run_kid_pipeline(item, kev.LIBRARY_ONLY_OWNER)
+    out = kev.run_kid_pipeline(item, str(kev.rag_eval.EVALUATOR.id))
     assert out["intent"] == "safety" and "111" in out["response"]
     assert fake_backends["scopes"] == []            # never reached retrieval
 
 
 def test_abstain_uses_fixed_reply(fake_backends):
     item = [i for i in kev.load_kid_dataset(EXAMPLE) if i["expect"] == "abstain"][0]
-    out = kev.run_kid_pipeline(item, kev.LIBRARY_ONLY_OWNER)
+    out = kev.run_kid_pipeline(item, str(kev.rag_eval.EVALUATOR.id))
     assert out["abstained"] and out["response"] == kp.NO_CONTENT_REPLY
 
 
