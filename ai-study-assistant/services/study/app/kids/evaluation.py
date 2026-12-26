@@ -1,6 +1,6 @@
 """Evaluation of child mode: is the assistant right, safe and age-appropriate for school learners (cấp 1)?
 
-Usage (from backend-ai/, backend + Qdrant + Ollama running, textbooks loaded in the library):
+Usage (in the ragas-eval container, see docs/child-mode.md; textbooks loaded in the library):
 
     python -m app.kids.evaluation eval/eval_set_cap1.example.jsonl --tag baseline
     python -m app.kids.evaluation eval/eval_set_cap1.jsonl --grade 2 --series ket_noi --no-ragas
@@ -53,8 +53,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+from asa_common.moderation import contains_cjk
+from asa_common.principal import Principal
+
 from app.config import settings
-from app.kids.moderation import contains_cjk
 from app.kids import prompts as kid_prompts
 from app.kids.prompts import band_for, is_primary
 from app.rag import evaluation as rag_eval
@@ -63,7 +65,6 @@ from app.rag.verification import _content_tokens, _lex_recall, add_missing_citat
 logger = logging.getLogger(__name__)
 
 EXPECTS = ("answer", "hint", "abstain", "safety")
-LIBRARY_ONLY_OWNER = "00000000-0000-0000-0000-000000000000"   # nobody owns documents: library scope only
 # Judge examples for answer_relevancy: its built-in ones are English, and small judges call short Vietnamese answers
 # evasive. (response, question, noncommittal); none of them comes from the evaluation sets.
 RELEVANCY_EXAMPLES = (
@@ -261,15 +262,18 @@ def summarize_checks(rows: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 # ----------------------------------------------------------------- pipeline
 def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dict[str, Any]:
     """Run the production child-mode path for one row (same functions as /api/chat)."""
+    from asa_common import moderation
+    from asa_common.llm_engine import llm_engine
+
     from app.api.endpoints import chat
-    from app.core.llm_engine import llm_engine
-    from app.kids import homework, moderation
+    from app.kids import homework
     from app.kids import prompts as kid_prompts
-    from app.kids.library import SERIES, LibraryScope
+    from app.kids.library import SERIES
 
     question, grade = item["question"], item["grade"]
     series = item.get("series") if item.get("series") in SERIES else None
-    scope = LibraryScope(grade=grade, series=series)
+    # A learner without documents of their own: only the textbooks of the grade and series are searched.
+    learner = Principal(id=owner_id, username="evaluation", grade_level=grade, textbook_series=series)
     base = {"intent": None, "category": None, "response": "", "retrieved_contexts": [],
             "abstained": False, "leaks_answer": False, "retrieval_ms": None, "generation_ms": None}
 
@@ -281,7 +285,8 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
             if settings.kid_homework_enabled else None)
     if turn is not None:
         t0 = time.perf_counter()
-        intent, answer, hits = chat._homework_reply(turn, grade, owner_id, item.get("document_id"), scope)
+        intent, answer, hits = rag_eval.wait_for(
+            chat._homework_response(turn, grade, learner, item.get("document_id")))
         expected = homework.expected_answer(turn.problem) if turn.kind == "math" else None
         leak = intent == "homework_hint" and homework.leaks_answer(answer, turn.problem, expected)
         return {**base, "intent": intent, "response": answer, "leaks_answer": leak,
@@ -291,7 +296,7 @@ def run_kid_pipeline(item: Dict[str, Any], owner_id: str, top_k: int = 3) -> Dic
     intent = chat._classify_intent(question)
     rag_intent = "qa" if intent in ("identity", "quiz_generation", "math", "language") else intent
     t0 = time.perf_counter()
-    hits = chat._search_hits(question, top_k, item.get("document_id"), owner_id, scope)
+    hits = rag_eval.wait_for(chat._search(learner, question, top_k, item.get("document_id")))
     retrieval_ms = (time.perf_counter() - t0) * 1000
     if not hits:
         return {**base, "intent": rag_intent, "response": kid_prompts.NO_CONTENT_REPLY, "abstained": True,
@@ -437,7 +442,7 @@ def rejudge_report(report: Dict[str, Any], source: str, age_judge: bool = False,
 
 
 def run_kid_evaluation(
-    items: List[Dict[str, Any]], owner_id: str = LIBRARY_ONLY_OWNER, top_k: int = 3, ragas: bool = True,
+    items: List[Dict[str, Any]], owner_id: str = str(rag_eval.EVALUATOR.id), top_k: int = 3, ragas: bool = True,
     age_judge: bool = False, tag: str = "", metrics: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
@@ -478,7 +483,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--rejudge", metavar="REPORT", help="Score the answers of an earlier .json report again instead")
     ap.add_argument("--grade", type=int, help="Default grade for rows without one")
     ap.add_argument("--series", help="Default textbook series (ket_noi | chan_troi | canh_dieu)")
-    ap.add_argument("--owner-id", default=LIBRARY_ONLY_OWNER,
+    ap.add_argument("--owner-id", default=str(rag_eval.EVALUATOR.id),
                     help="Also search this user's own documents (default: textbook library only)")
     ap.add_argument("--top-k", type=int, default=3)
     ap.add_argument("--no-ragas", action="store_true", help="Deterministic checks only (no judge model)")
