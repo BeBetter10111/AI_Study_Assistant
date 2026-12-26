@@ -1,7 +1,7 @@
 # Child mode and the Kids interface
 
 Setting a **school grade** (1–12) in the profile turns on child mode for that account. Grades 1–5 open the Kids
-interface. Accounts with no grade use the standard chat flow. The backend rules are in `backend-ai/app/kids/`.
+interface. Accounts with no grade use the standard chat flow. The rules are in `app/kids/` of `services/learning` and `services/study`.
 
 | Part | What it does |
 |---|---|
@@ -45,9 +45,9 @@ The keyword safety layer only catches obvious cases; add a learned classifier be
 
 ```bash
 # Deterministic checks only (fast, no judge model)
-docker compose exec backend-ai python -m app.kids.evaluation eval/eval_set_cap1.example.jsonl --series ket_noi --no-ragas
+docker compose --profile eval run --rm ragas-eval python -m app.kids.evaluation eval/eval_set_cap1.example.jsonl --series ket_noi --no-ragas
 # + RAGAS on answer rows + an "age-appropriate" judge
-docker compose exec backend-ai python -m app.kids.evaluation eval/eval_set_cap1.jsonl --age-judge --tag v2
+docker compose --profile eval run --rm ragas-eval python -m app.kids.evaluation eval/eval_set_cap1.jsonl --age-judge --tag v2
 ```
 
 Each row says what should happen (`expect`: `answer` | `hint` | `abstain` | `safety:<category>`) for a given
