@@ -4,13 +4,13 @@ import random
 import uuid
 
 import pytest
+from asa_common.rate_limiter import limiter
 from sqlalchemy import select
 
 import app.core.database as coredb
 from app.api.endpoints.kids_vietnamese import _latest_results
-from app.api.security.rate_limiter import limiter
 from app.kids import reading, skill_report
-from app.models.models import SkillAttempt
+from app.models import SkillAttempt
 
 PW = "firstpassword1"
 
