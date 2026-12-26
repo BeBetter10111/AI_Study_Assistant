@@ -7,28 +7,31 @@ import uuid
 from typing import Literal
 
 import httpx
+from asa_common.index_contracts import (
+    DocumentRef,
+    Embedding,
+    EmbeddingRead,
+    Embeddings,
+    EmbeddingsRead,
+    FactsRead,
+    GraphRead,
+    Search,
+)
+from asa_common.principal import is_admin
 from pydantic import BaseModel
 from sqlalchemy import select, true
-from starlette.concurrency import run_in_threadpool
 
-from app.api.dependencies import is_admin
 from app.config import settings
 from app.core import database
-from app.document_index.contracts import DocumentRef, Embedding, EmbeddingRead, FactsRead, GraphRead, Search
-from app.kids.family import family_member_ids
 from app.kids.library import readable_document_clause
-from app.models.models import Document, User
+from app.models import Document
 
 logger = logging.getLogger(__name__)
-Scope = Literal["study", "owner", "mindmap"]
+Scope = Literal["study", "owner", "manage"]    # manage: administrators get every document
 
 
 class IndexUnavailable(RuntimeError):
     pass
-
-
-def scoped_reads_enabled() -> bool:
-    return bool(settings.index_jobs_enabled or settings.index_relay_enabled or settings.index_service_url)
 
 
 async def _call(path: str, payload: BaseModel | None = None) -> dict:
@@ -60,8 +63,9 @@ def _document_uuid(document_id) -> uuid.UUID | None:
         return None
 
 
-async def published(user_id, document_id=None, *, policy: Scope = "study", candidates=None) -> dict[str, int]:
-    """Read the current authorized/published revisions with a fresh catalog transaction."""
+async def published(user, document_id=None, *, policy: Scope = "study", candidates=None) -> dict[str, int]:
+    """Ready documents ``user`` (a ``Principal``; for policy "owner" its ``id`` is enough) may read, with their current
+    revision. Always read afresh: a document may be deleted or replaced while a request runs."""
     condition = select(Document.id, Document.index_revision).where(Document.status == "embedded")
     if document_id is not None:
         doc_uuid = _document_uuid(document_id)
@@ -77,13 +81,11 @@ async def published(user_id, document_id=None, *, policy: Scope = "study", candi
 
     async with database.async_session() as db:
         if policy == "owner":
-            clause = Document.owner_id == user_id
+            clause = Document.owner_id == user.id
+        elif policy == "manage" and is_admin(user):
+            clause = true()
         else:
-            user = await db.get(User, user_id)
-            if user is None:
-                return {}
-            clause = (true() if policy == "mindmap" and is_admin(user)
-                      else readable_document_clause(user, await family_member_ids(db, user)))
+            clause = readable_document_clause(user)
         return {str(doc_id): revision for doc_id, revision in (await db.execute(condition.where(clause))).all()}
 
 
@@ -103,89 +105,78 @@ def _refs(documents: dict[str, int]) -> list[DocumentRef]:
 
 
 async def search(
-    user_id, query: str, limit: int, document_id=None, *, policy: Scope = "study",
+    user, query: str, limit: int, document_id=None, *, policy: Scope = "study",
     expansion_terms: list[str] | None = None, expand_articles: bool = False,
+    alpha: float | None = None,
 ) -> list[dict]:
-    scope = await published(user_id, document_id, policy=policy)
+    scope = await published(user, document_id, policy=policy)
     if not scope or not query.strip():
         return []
     refs = _refs(scope)
     hits = []
     limit = min(100, max(1, limit))
-    if settings.index_service_url:
-        try:
-            for offset in range(0, len(refs), 5000):
-                data = await _call("/v1/search", Search(
-                    documents=refs[offset:offset + 5000], query=query, limit=limit,
-                    expansion_terms=[term[:256] for term in (expansion_terms or [])[:32]],
-                    expand_articles=expand_articles,
-                ))
-                hits.extend(hit for hit in data.get("hits", []) if isinstance(hit, dict))
-        except IndexUnavailable:
-            return []
-    else:
-        from app.rag.vector_store import vector_store
-
-        hits = await run_in_threadpool(
-            vector_store.search_similar_chunks, query=query, limit=limit, expansion_terms=expansion_terms,
-            published=scope,
-        )
-        if expand_articles:
-            hits = await run_in_threadpool(vector_store.expand_legal_articles, hits, published=scope)
-            hits = await run_in_threadpool(vector_store.expand_textbook_continuations, hits, published=scope)
-    current = await published(user_id, document_id, policy=policy, candidates=source_revisions(hits))
+    try:
+        for offset in range(0, len(refs), 5000):
+            data = await _call("/v1/search", Search(
+                documents=refs[offset:offset + 5000], query=query, limit=limit,
+                expansion_terms=[term[:256] for term in (expansion_terms or [])[:32]],
+                expand_articles=expand_articles, alpha=alpha,
+            ))
+            hits.extend(hit for hit in data.get("hits", []) if isinstance(hit, dict))
+    except IndexUnavailable:
+        return []
+    current = await published(user, document_id, policy=policy, candidates=source_revisions(hits))
     valid = [hit for hit in hits if hit.get("document_id") in current
              and type(hit.get("index_revision")) is int
              and current[hit["document_id"]] == scope.get(hit["document_id"]) == hit["index_revision"]]
-    if not settings.index_service_url or len(refs) <= 5000:
+    if len(refs) <= 5000:
         return valid
     return sorted(valid, key=lambda hit: hit.get("score", 0.0), reverse=True)[:limit]
 
 
-async def facts(user_id, query: str, hits: list[dict]) -> list[str]:
+async def facts(user, query: str, hits: list[dict]) -> list[str]:
     revisions = source_revisions(hits)
-    current = await published(user_id, candidates=revisions)
+    current = await published(user, candidates=revisions)
     scope = {doc: rev for doc, rev in revisions.items() if current.get(doc) == rev}
     if not scope:
         return []
-    if settings.index_service_url:
-        try:
-            data = await _call("/v1/facts", FactsRead(query=query, documents=_refs(scope)))
-        except IndexUnavailable:
-            return []
-        facts = data.get("facts", [])
-    else:
-        from app.rag import knowledge_graph
-
-        facts = await run_in_threadpool(
-            knowledge_graph.facts_for_query, query, owner_id=None,
-            published=[(uuid.UUID(doc), rev) for doc, rev in scope.items()],
-        )
-    current = await published(user_id, candidates=scope)
+    try:
+        data = await _call("/v1/facts", FactsRead(query=query, documents=_refs(scope)))
+    except IndexUnavailable:
+        return []
+    facts = data.get("facts", [])
+    current = await published(user, candidates=scope)
     return facts if current == scope else []
 
 
-async def mindmap(user_id, document_id, owner_id) -> dict:
-    scope = await published(user_id, document_id, policy="mindmap")
+async def mindmap(user, document_id, owner_id) -> dict:
+    scope = await published(user, document_id, policy="manage")
     if not scope or owner_id is None:
         return {}
     ref = _refs(scope)[0]
-    if settings.index_service_url:
-        try:
-            data = await _call("/v1/mindmap", GraphRead(document=ref, owner_id=owner_id))
-        except IndexUnavailable:
-            return {}
-        if data.get("document") != ref.model_dump(mode="json"):
-            return {}
-        graph = data.get("graph", {})
-    else:
-        from app.rag import knowledge_graph
-
-        graph = await run_in_threadpool(
-            knowledge_graph.mindmap_for_document, str(document_id), str(owner_id), index_revision=ref.revision,
-        )
-    current = await published(user_id, document_id, policy="mindmap")
+    try:
+        data = await _call("/v1/mindmap", GraphRead(document=ref, owner_id=owner_id))
+    except IndexUnavailable:
+        return {}
+    if data.get("document") != ref.model_dump(mode="json"):
+        return {}
+    graph = data.get("graph", {})
+    current = await published(user, document_id, policy="manage")
     return graph if current == scope else {}
+
+
+def embed_texts(texts: list[str]) -> list[list[float]]:
+    """Normalised vectors; blocking, for code that already runs in a worker thread (answer verification)."""
+    try:
+        response = httpx.post(
+            f"{settings.index_service_url}/v1/embeddings", timeout=settings.index_http_timeout_s, trust_env=False,
+            headers={"Authorization": f"Bearer {settings.index_service_token}"},
+            json=EmbeddingsRead(texts=[text[:8192] for text in texts]).model_dump(mode="json"),
+        )
+        response.raise_for_status()
+        return Embeddings.model_validate(response.json()).vectors
+    except (httpx.HTTPError, ValueError) as exc:
+        raise IndexUnavailable("Document index temporarily unavailable") from exc
 
 
 async def embedding(query: str) -> Embedding:
