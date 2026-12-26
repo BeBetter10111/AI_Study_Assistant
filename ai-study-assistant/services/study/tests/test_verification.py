@@ -3,11 +3,12 @@ import json
 
 import numpy as np
 import pytest
+from asa_common.rate_limiter import limiter
 
 import app.api.endpoints.chat as chat_module
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.rag import verification as v
+from tests.fakes import searching
 
 HITS = [
     {"content": "Stack là cấu trúc dữ liệu LIFO. Phần tử được thêm vào và lấy ra từ đỉnh. "
@@ -146,7 +147,7 @@ async def test_stream_result_carries_confidence_and_unsupported_claims(app_clien
     monkeypatch.setattr(settings, "semantic_cache_enabled", False)
     monkeypatch.setattr(settings, "verification_use_embeddings", False)
     headers = await _login(app_client, "ver1")
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: HITS)
+    searching(monkeypatch, lambda **k: HITS)
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(BAD))
     res = await app_client.post("/api/chat/query/stream", headers=headers, json={"question": "Stack là gì?"})
     events = [json.loads(line[5:]) for line in res.text.split("\n\n") if line.startswith("data:")]
@@ -161,7 +162,7 @@ async def test_non_stream_query_includes_confidence(app_client, monkeypatch):
     monkeypatch.setattr(settings, "semantic_cache_enabled", False)
     monkeypatch.setattr(settings, "verification_use_embeddings", False)
     headers = await _login(app_client, "ver2")
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: HITS)
+    searching(monkeypatch, lambda **k: HITS)
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response", lambda **k: GOOD)
     res = await app_client.post("/api/chat/query", headers=headers, json={"question": "Stack là gì?"})
     assert res.status_code == 200, res.text
@@ -174,7 +175,7 @@ async def test_verification_can_be_switched_off(app_client, monkeypatch):
     monkeypatch.setattr(settings, "semantic_cache_enabled", False)
     monkeypatch.setattr(settings, "verification_enabled", False)
     headers = await _login(app_client, "ver3")
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: HITS)
+    searching(monkeypatch, lambda **k: HITS)
     monkeypatch.setattr(chat_module.llm_engine, "generate_rag_response", lambda **k: GOOD)
     body = (await app_client.post("/api/chat/query", headers=headers, json={"question": "Stack là gì?"})).json()
     assert body["confidence"] is None and body["confidence_label"] is None
