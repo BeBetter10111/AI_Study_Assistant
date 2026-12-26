@@ -19,7 +19,6 @@ except PyMuPDF and httpx.
 """
 from __future__ import annotations
 
-import base64
 import importlib.util
 import logging
 import os
@@ -31,6 +30,7 @@ import threading
 from typing import Dict, Iterable, List, Optional, Protocol, Sequence, Tuple
 
 import httpx
+from asa_common.vlm import VLMClient, clean_markdown
 
 from app.config import settings
 
@@ -158,14 +158,7 @@ class PageMarkdownExtractor(Protocol):
         ...
 
 
-_FENCE_RE = re.compile(r"^\s*```(?:markdown|md|latex)?\s*\n(.*?)\n\s*```\s*$", re.DOTALL | re.IGNORECASE)
 _VLM_CONSECUTIVE_TIMEOUT_LIMIT = 2
-
-
-def _clean_markdown(text: str) -> str:
-    text = (text or "").strip()
-    m = _FENCE_RE.match(text)
-    return (m.group(1) if m else text).strip()
 
 
 VLM_PROMPT = (
@@ -184,7 +177,7 @@ VLM_PROMPT = (
 )
 
 
-class VLMExtractor:
+class VLMExtractor(VLMClient):
     """Page image -> Markdown/LaTeX with a vision-language model (Qwen2-VL, Qwen2.5-VL, ...).
 
     Also describes figures (``[Hình: ...]``), so it is used for picture pages, not only math pages.
@@ -193,64 +186,15 @@ class VLMExtractor:
     name = "vlm"
     describes_images = True
 
-    def __init__(self, provider: Optional[str] = None, base_url: Optional[str] = None,
-                 model: Optional[str] = None, api_key: Optional[str] = None,
-                 timeout_s: Optional[float] = None, dpi: Optional[int] = None):
-        self.provider = (provider or settings.vlm_provider).strip().lower()
-        default_url = settings.ollama_base_url if self.provider == "ollama" else "https://api.openai.com"
-        self.base_url = (base_url or settings.vlm_base_url or default_url).rstrip("/")
-        self.model = model or settings.vlm_model
-        self.api_key = api_key or settings.vlm_api_key
-        self.timeout_s = timeout_s or settings.vlm_timeout_s
+    def __init__(self, *args, dpi: Optional[int] = None, **kwargs):
+        super().__init__(*args, **kwargs)
         self.dpi = dpi or settings.vlm_dpi
 
-    def _request(self, image_b64: str, prompt: str = VLM_PROMPT, mime: str = "image/png",
-                 schema: Optional[dict] = None) -> Tuple[str, dict, dict]:
-        """(url, json payload, headers) for one image — separated for testing. ``schema``: ask for JSON."""
-        if self.provider == "ollama":
-            return (
-                f"{self.base_url}/api/chat",
-                {
-                    "model": self.model,
-                    "messages": [{"role": "user", "content": prompt, "images": [image_b64]}],
-                    "stream": False,
-                    "options": {"temperature": 0, "num_ctx": settings.vlm_num_ctx},
-                    **({"format": schema} if schema else {}),
-                },
-                {},
-            )
-        url = self.base_url if self.base_url.endswith("/v1") else f"{self.base_url}/v1"
-        return (
-            f"{url}/chat/completions",
-            {
-                "model": self.model,
-                "temperature": 0,
-                "messages": [{
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_b64}"}},
-                    ],
-                }],
-                **({"response_format": {"type": "json_object"}} if schema else {}),
-            },
-            {"Authorization": f"Bearer {self.api_key}"},
-        )
-
-    def _parse(self, data: dict) -> str:
-        if self.provider == "ollama":
-            return data.get("message", {}).get("content", "")
-        return data["choices"][0]["message"]["content"]
+    def _request(self, image_b64: str, prompt: str = VLM_PROMPT, *args, **kwargs):
+        return super()._request(image_b64, prompt, *args, **kwargs)
 
     def transcribe_png(self, png_bytes: bytes) -> str:
         return self.ask(png_bytes, VLM_PROMPT)
-
-    def ask(self, image: bytes, prompt: str, mime: str = "image/png", schema: Optional[dict] = None) -> str:
-        """The model's reply to ``prompt`` about one image."""
-        url, payload, headers = self._request(base64.b64encode(image).decode("ascii"), prompt, mime, schema)
-        response = httpx.post(url, json=payload, headers=headers, timeout=self.timeout_s)
-        response.raise_for_status()
-        return _clean_markdown(self._parse(response.json()))
 
     def extract(self, file_path: str, page_indices: Sequence[int]) -> Dict[int, str]:
         import fitz
@@ -326,7 +270,7 @@ class MarkerExtractor:
         text, _, _ = text_from_rendered(converter(file_path))
         pages = split_paginated_markdown(text)
         wanted = set(page_indices)
-        return {k: _clean_markdown(v) for k, v in pages.items() if k in wanted}
+        return {k: clean_markdown(v) for k, v in pages.items() if k in wanted}
 
 
 class NougatExtractor:
@@ -355,7 +299,7 @@ class NougatExtractor:
                     mmd = os.path.join(tmp, f"{stem}.mmd")
                     if os.path.exists(mmd):
                         with open(mmd, "r", encoding="utf-8", errors="replace") as fh:
-                            text = _clean_markdown(fh.read())
+                            text = clean_markdown(fh.read())
                         if text and "[MISSING_PAGE" not in text:
                             out[idx] = text
                 except Exception as exc:  # noqa: BLE001
