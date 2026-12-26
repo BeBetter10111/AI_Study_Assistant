@@ -16,13 +16,13 @@ import json
 import logging
 from typing import Dict, List, Optional
 
+from asa_common.levels import DIFFICULTY_LEVELS, next_index
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.models.models import HintRequest, Problem, Submission, UserPracticeLevel, UserProblemSolve
-from app.rl.agent import DIFFICULTY_LEVELS, next_index
-from app.rl.reward import compute_practice_reward
+from app.models import HintRequest, Problem, Submission, UserPracticeLevel, UserProblemSolve
+from app.practice.reward import compute_practice_reward
 
 logger = logging.getLogger(__name__)
 
