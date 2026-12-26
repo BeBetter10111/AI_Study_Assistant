@@ -3,7 +3,7 @@ import asyncio
 import threading
 import time
 
-from app.core.streaming import HEARTBEAT, Done, aiter_blocking, run_with_heartbeat
+from asa_common.streaming import HEARTBEAT, Done, aiter_blocking, run_with_heartbeat
 
 
 async def _wait_closed(src, timeout=3.0):
