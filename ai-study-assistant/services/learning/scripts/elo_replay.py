@@ -1,7 +1,7 @@
 """Rebuild the Elo ratings (app/kids/elo.py) from every stored answer, and report how well Elo predicts them.
 
-    docker compose exec backend-ai python -m scripts.elo_replay --dry-run   # only the report
-    docker compose exec backend-ai python -m scripts.elo_replay             # report + replace table elo_ratings
+    docker compose exec learning python -m scripts.elo_replay --dry-run   # only the report
+    docker compose exec learning python -m scripts.elo_replay             # report + replace table elo_ratings
 
 The answers of the kids' question banks (``skill_attempts`` with ``source`` = a bank name: phonics, math, english,
 spelling, words, reading) are replayed in time order. Before each answer both models predict it:
@@ -16,6 +16,7 @@ Without ``--dry-run`` the table ``elo_ratings`` is emptied and filled with the r
 ratings would be had Elo been running from the first answer).
 """
 import argparse
+import asyncio
 import math
 import sys
 from collections import defaultdict
@@ -24,9 +25,9 @@ from typing import List, Sequence, Tuple
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core import database as coredb
 from app.kids import elo
-from app.models.models import EloRating, SkillAttempt
-from app.worker.tasks import _get_sync_engine
+from app.models import EloRating, SkillAttempt
 
 BANKS = elo.banks()
 
@@ -60,47 +61,55 @@ def replay(rows: Sequence[Tuple[object, str, str, str, bool]]):
     return ratings, elo_pairs, base_pairs
 
 
+def report_and_replace(session: Session, dry_run: bool) -> int:
+    raw = session.execute(
+        select(SkillAttempt.user_id, SkillAttempt.source, SkillAttempt.skill, SkillAttempt.question,
+               SkillAttempt.is_correct)
+        .where(SkillAttempt.source.in_(list(BANKS)))
+        .order_by(SkillAttempt.created_at, SkillAttempt.id)
+    ).all()
+    rows = [(u, src, skill, q, bool(ok)) for u, src, skill, q, ok in raw if q in BANKS[src].items]
+    skipped = len(raw) - len(rows)
+    if not rows:
+        print("No bank answers to replay.")
+        return 0
+
+    ratings, elo_pairs, base_pairs = replay(rows)
+    learners = len({r[0] for r in rows})
+    print(f"Answers replayed: {len(rows)} from {learners} learner(s)"
+          + (f" ({skipped} skipped: question no longer in its bank)" if skipped else ""))
+    print(f"Right answers: {sum(r[4] for r in rows) / len(rows):.0%}")
+    print(f"{'model':10} {'log-loss':>9} {'AUC':>6}")
+    for name, pairs in (("Elo", elo_pairs), ("baseline", base_pairs)):
+        print(f"{name:10} {log_loss(pairs):9.3f} {auc(pairs):6.3f}")
+    items = [(k, v) for (kind, k), v in ratings.table.items() if kind == elo.ITEM]
+    print(f"Ratings: {len(ratings.table) - len(items)} learner-topic, {len(items)} question")
+    for label, chosen in (("hardest", sorted(items, key=lambda kv: -kv[1].rating)[:5]),
+                          ("easiest", sorted(items, key=lambda kv: kv[1].rating)[:5])):
+        print(f"  {label}: " + ", ".join(f"{k} ({v.rating:+.2f}, {v.n} answers)" for k, v in chosen))
+
+    if dry_run:
+        print("Dry run: elo_ratings not changed.")
+        return 0
+    session.execute(delete(EloRating))
+    session.add_all(EloRating(kind=kind, key=key, rating=v.rating, n=v.n)
+                    for (kind, key), v in ratings.table.items())
+    session.commit()
+    print(f"elo_ratings replaced: {len(ratings.table)} rows.")
+    return 0
+
+
+async def run(dry_run: bool) -> int:
+    async with coredb.async_session() as session:
+        return await session.run_sync(report_and_replace, dry_run)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="only print the report; leave elo_ratings alone")
     args = parser.parse_args(argv)
 
-    with Session(_get_sync_engine()) as session:
-        raw = session.execute(
-            select(SkillAttempt.user_id, SkillAttempt.source, SkillAttempt.skill, SkillAttempt.question,
-                   SkillAttempt.is_correct)
-            .where(SkillAttempt.source.in_(list(BANKS)))
-            .order_by(SkillAttempt.created_at, SkillAttempt.id)
-        ).all()
-        rows = [(u, src, skill, q, bool(ok)) for u, src, skill, q, ok in raw if q in BANKS[src].items]
-        skipped = len(raw) - len(rows)
-        if not rows:
-            print("No bank answers to replay.")
-            return 0
-
-        ratings, elo_pairs, base_pairs = replay(rows)
-        learners = len({r[0] for r in rows})
-        print(f"Answers replayed: {len(rows)} from {learners} learner(s)"
-              + (f" ({skipped} skipped: question no longer in its bank)" if skipped else ""))
-        print(f"Right answers: {sum(r[4] for r in rows) / len(rows):.0%}")
-        print(f"{'model':10} {'log-loss':>9} {'AUC':>6}")
-        for name, pairs in (("Elo", elo_pairs), ("baseline", base_pairs)):
-            print(f"{name:10} {log_loss(pairs):9.3f} {auc(pairs):6.3f}")
-        items = [(k, v) for (kind, k), v in ratings.table.items() if kind == elo.ITEM]
-        print(f"Ratings: {len(ratings.table) - len(items)} learner-topic, {len(items)} question")
-        for label, chosen in (("hardest", sorted(items, key=lambda kv: -kv[1].rating)[:5]),
-                              ("easiest", sorted(items, key=lambda kv: kv[1].rating)[:5])):
-            print(f"  {label}: " + ", ".join(f"{k} ({v.rating:+.2f}, {v.n} answers)" for k, v in chosen))
-
-        if args.dry_run:
-            print("Dry run: elo_ratings not changed.")
-            return 0
-        session.execute(delete(EloRating))
-        session.add_all(EloRating(kind=kind, key=key, rating=v.rating, n=v.n)
-                        for (kind, key), v in ratings.table.items())
-        session.commit()
-        print(f"elo_ratings replaced: {len(ratings.table)} rows.")
-    return 0
+    return asyncio.run(run(args.dry_run))
 
 
 if __name__ == "__main__":
