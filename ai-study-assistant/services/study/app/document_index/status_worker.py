@@ -1,13 +1,17 @@
+"""Applies status events of the document index to the catalog (Compose service ``study-worker``):
+
+    celery -A app.document_index.status_worker worker -Q document-status-v1
+"""
 from functools import lru_cache
 
+from asa_common.index_contracts import STATUS_TASK, Event
+from asa_common.index_queue import verified_message, worker_app
 from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.document_index.catalog import invalidate, project_event
-from app.document_index.contracts import STATUS_TASK, Event
-from app.document_index.queue import verified_message, worker_app
 
 app = worker_app("study_catalog_status")
 
