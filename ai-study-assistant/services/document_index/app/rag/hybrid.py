@@ -13,21 +13,10 @@
 from __future__ import annotations
 
 import hashlib
-import re
-import unicodedata
 from collections import Counter
 from typing import Any, Dict, Hashable, List, Sequence, Tuple
 
-_WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
-
-_STOPWORDS = frozenset(
-    """
-    a an and are as at be by for from has have in is it its of on or that the
-    this to was were will with what which who how why when where do does did
-    và là của có các một những được trong cho với này để không khi thì mà như
-    từ cũng đã sẽ bị tại về theo thế nào gì sao ra vào lại rất nên cần hay
-    """.split()
-)
+from asa_common.text import STOPWORDS, fold_diacritics, words
 
 # Bumping this constant (or changing the tokenizer) requires re-ingestion.
 BM25_K1 = 1.2
@@ -35,33 +24,21 @@ BM25_B = 0.75
 BM25_AVG_LEN = 128.0  
 
 
-def fold_diacritics(text: str) -> str:
-    """'Hệ điều hành' -> 'He dieu hanh'."""
-    text = text.replace("đ", "d").replace("Đ", "D")
-    decomposed = unicodedata.normalize("NFD", text)
-    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
-
-
-def _words(text: str) -> List[str]:
-    text = unicodedata.normalize("NFC", text or "").lower()
-    return [w for w in _WORD_RE.findall(text) if len(w) > 1 or w.isdigit()]
-
-
 def tokenize(text: str, bigrams: bool = True) -> Tuple[List[str], int]:
-    words = _words(text)
+    found = words(text)
     terms: List[str] = []
-    for w in words:
-        if w in _STOPWORDS:
+    for w in found:
+        if w in STOPWORDS:
             continue
         terms.append(w)
         terms.append("~" + fold_diacritics(w))
     if bigrams:
-        for a, b in zip(words, words[1:]):
-            if a in _STOPWORDS or b in _STOPWORDS:
+        for a, b in zip(found, found[1:]):
+            if a in STOPWORDS or b in STOPWORDS:
                 continue
             terms.append(f"{a}_{b}")
             terms.append(f"~{fold_diacritics(a)}_{fold_diacritics(b)}")
-    return terms, len(words)
+    return terms, len(found)
 
 
 def term_index(term: str) -> int:
