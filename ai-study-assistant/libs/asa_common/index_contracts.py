@@ -1,3 +1,4 @@
+"""Messages between the study service and the document index: queue commands, status events and the read API."""
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -73,6 +74,7 @@ class Search(Contract):
     limit: int = Field(ge=1, le=100)
     expansion_terms: list[Annotated[str, Field(max_length=256)]] = Field(default_factory=list, max_length=32)
     expand_articles: bool = False
+    alpha: float | None = Field(default=None, ge=0, le=1)     # dense weight; None = the index's own setting
 
 
 class GraphRead(Contract):
@@ -92,3 +94,11 @@ class EmbeddingRead(Contract):
 class Embedding(Contract):
     vector: list[float]
     fingerprint: str
+
+
+class EmbeddingsRead(Contract):
+    texts: list[Annotated[str, Field(max_length=8192)]] = Field(min_length=1, max_length=600)
+
+
+class Embeddings(Contract):
+    vectors: list[list[float]]
