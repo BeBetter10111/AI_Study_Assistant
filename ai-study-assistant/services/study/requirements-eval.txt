@@ -1,0 +1,6 @@
+# RAGAS evaluation (app/rag/evaluation.py), only in the `eval` image.
+ragas==0.2.15
+langchain-openai==0.3.19
+langchain-ollama==0.3.3
+ollama==0.6.5
+pyarrow==21.0.0
