@@ -1,17 +1,22 @@
 """Fixtures for the practice-room integration tests.
 
 The API (async, aiosqlite) and the "worker" (sync, pysqlite) SHARE one SQLite file to mimic the real flow:
-the API writes the submission -> the worker judges & awards rewards -> the API reads the result. Judge = ``LocalJudgeClient`` (runs real code).
+the API writes the submission -> the worker judges & awards rewards -> the API reads the result. The judge is
+``LocalJudgeClient``: the judge service's own code, run in this process WITHOUT its sandbox.
 """
 import json
+import sys
 import types
 from pathlib import Path
 
 import pytest
+from asa_common.internal import identity
+from asa_common.testing import FakeIdentity, gateway_client
 from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "judge"))    # the judge service's `judge` package
 PROBLEMS_DIR = Path(__file__).resolve().parents[1] / "problems"
 
 
@@ -30,18 +35,30 @@ def _sqlite_savepoint_fix(engine):
         conn.exec_driver_sql("BEGIN")
 
 
+class LocalJudgeClient:
+    def __init__(self):
+        from judge.runner import SubprocessRunner
+
+        self.runner = SubprocessRunner()
+
+    def execute(self, **job) -> dict:
+        from judge.runner import RequestError, execute
+
+        try:
+            return execute(runner=self.runner, **{"language": "python", "output_limit_kb": 1024, **job})
+        except RequestError as exc:
+            raise ValueError(str(exc)) from exc
+
+
 @pytest.fixture
 async def practice(tmp_path, monkeypatch):
-    from httpx import ASGITransport, AsyncClient
+    from asa_common.rate_limiter import limiter
 
-    import app.api.dependencies as deps
     import app.api.endpoints.practice as practice_api
     import app.core.database as coredb
     import app.practice.events as events
-    import app.worker.tasks as worker_tasks
-    from app.api.security.rate_limiter import limiter
-    from app.models.models import Base
-    from app.practice.judge_client import LocalJudgeClient, set_judge_client
+    from app.models import Base
+    from app.practice.judge_client import set_judge_client
 
     db_file = tmp_path / "practice.db"
     async_engine = create_async_engine(f"sqlite+aiosqlite:///{db_file}")
@@ -50,8 +67,7 @@ async def practice(tmp_path, monkeypatch):
     session_maker = async_sessionmaker(async_engine, expire_on_commit=False)
     monkeypatch.setattr(coredb, "engine", async_engine)
     monkeypatch.setattr(coredb, "async_session", session_maker)
-    monkeypatch.setattr(deps, "async_session", session_maker)
-    monkeypatch.setattr(worker_tasks, "_sync_engine", sync_engine)
+    monkeypatch.setattr(coredb, "_sync_engine", sync_engine)
     monkeypatch.setattr(limiter, "enabled", False)
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -64,7 +80,8 @@ async def practice(tmp_path, monkeypatch):
 
     import app.main as m
 
-    ns = types.SimpleNamespace(enqueued=enqueued, published=published, sync_engine=sync_engine, judge=judge)
+    accounts = FakeIdentity()
+    ns = types.SimpleNamespace(accounts=accounts, enqueued=enqueued, published=published, sync_engine=sync_engine, judge=judge)
 
     def run_worker():
         """Judge every pending submission, like practice-worker."""
@@ -95,19 +112,15 @@ async def practice(tmp_path, monkeypatch):
             "username": username, "email": f"{username}@example.com", "password": "password123"})
         assert res.status_code == 201, res.text
         if admin:
-            from app.models.models import User
-
-            with Session(sync_engine) as session:
-                user = session.query(User).filter_by(username=username).one()
-                user.role = "Admin"
-                session.commit()
+            accounts.named(username).role = "Admin"
         return {"Authorization": f"Bearer {res.json()['access_token']}"}
 
     ns.run_worker, ns.seed, ns.register = run_worker, seed, register
-    async with AsyncClient(transport=ASGITransport(app=m.app), base_url="http://test") as client:
+    async with gateway_client(m.app, accounts) as client:
         ns.client = client
         yield ns
 
+    identity.transport = None
     set_judge_client(None)
     await async_engine.dispose()
     sync_engine.dispose()
