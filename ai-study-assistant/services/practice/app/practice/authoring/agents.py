@@ -5,12 +5,10 @@
 from __future__ import annotations
 
 import json
-from typing import Callable, Dict, List, Literal, Type
+from typing import Dict, List, Literal, Type
 
+from asa_common.structured_llm import StructuredLLM
 from pydantic import BaseModel, Field
-
-StructuredLLM = Callable[[str, Type[BaseModel], float], Dict]
-
 
 # ------------------------------------------------------------------------------------------------------------
 # Output schemas
