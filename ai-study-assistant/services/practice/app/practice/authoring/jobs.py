@@ -1,28 +1,26 @@
 """Run problem-authoring jobs inside the API process, sequentially (one job at a time) on a background thread.
 
-Why not Celery: with ``LLM_BACKEND=vllm`` the model is embedded right in the API process — a Celery worker would
-have to load another copy of the model onto the GPU. Jobs are stored in the ``problem_generation_jobs`` table so status/logs
-are not lost; a job in progress when the backend restarts is marked ``failed`` (``recover_interrupted``).
+Jobs are stored in the ``problem_generation_jobs`` table so status/logs are not lost; a job in progress when the
+service restarts is marked ``failed`` (``recover_interrupted``).
 
-Every LLM call waits for a "slot" within the ``MAX_CONCURRENT_GENERATIONS`` limit shared with chat/quiz/hints, so authoring
-problems never takes over the GPU from people who are studying.
+Every LLM call waits for a "slot" within the ``MAX_CONCURRENT_GENERATIONS`` limit of this service, shared with the hints.
 """
 from __future__ import annotations
 
 import json
 import logging
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
+from asa_common.structured_llm import StructuredLLM, default_llm
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.models.models import Problem, ProblemGenerationJob
-from app.practice.authoring.agents import StructuredLLM
+from app.core import database as coredb
+from app.models import Problem, ProblemGenerationJob
 from app.practice.authoring.pipeline import PipelineError, ProblemPipeline
 from app.practice.judge_client import get_judge_client
 from app.practice.problem_io import save_problem
@@ -30,37 +28,10 @@ from app.practice.problem_io import save_problem
 logger = logging.getLogger(__name__)
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="authoring")
-LLM_SLOT_WAIT_S = 600
-
-
-def _sync_engine():
-    from app.worker.tasks import _get_sync_engine
-
-    return _get_sync_engine()
-
-
-def default_llm() -> StructuredLLM:
-    from app.core.concurrency import gate
-    from app.core.llm_engine import llm_engine
-
-    def call(prompt, schema, temperature):
-        deadline = time.monotonic() + LLM_SLOT_WAIT_S
-        lease = gate.try_acquire_llm()
-        while lease is None:
-            if time.monotonic() > deadline:
-                raise RuntimeError("LLM is busy for too long")
-            time.sleep(1.0)
-            lease = gate.try_acquire_llm()
-        try:
-            return llm_engine.generate_structured_output(prompt=prompt, schema_class=schema, temperature=temperature)
-        finally:
-            lease.release()
-
-    return call
 
 
 def run_job(job_id, *, llm: Optional[StructuredLLM] = None, judge=None,
-            engine_factory: Callable = _sync_engine) -> str:
+            engine_factory: Callable = coredb.sync_engine) -> str:
     """Run a job to completion; return the final status. Safe to call directly in tests."""
     with Session(engine_factory()) as session:
         job = session.get(ProblemGenerationJob, job_id)
