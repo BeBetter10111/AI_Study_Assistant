@@ -4,20 +4,21 @@ import logging
 import uuid
 from typing import List
 
+from asa_common.principal import Principal
 from fastapi import HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.models import ClassExam, ClassExamPaper, User
+from app.models import ClassExam, ClassExamPaper
 from app.school import photo
 
 logger = logging.getLogger(__name__)
 ALREADY_WAITING = "Bài này đã nộp ảnh rồi và đang chờ thầy cô xem."
 
 
-async def receive(db: AsyncSession, exam: ClassExam, pupil: User, files: List[UploadFile]) -> ClassExamPaper:
+async def receive(db: AsyncSession, exam: ClassExam, pupil: Principal, files: List[UploadFile]) -> ClassExamPaper:
     """Check and store the photos, then start reading them. A returned paper is replaced by the new one."""
     if not 1 <= len(files) <= photo.MAX_PHOTOS:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
