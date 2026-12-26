@@ -13,7 +13,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models.models import Problem, Submission
+from app.models import Problem, Submission
 from app.practice import gamification
 from app.practice import level as practice_level
 from app.practice.checker import AC, RE, SE, VERDICT_LABELS, WA, Grading, JudgeCase, grade
