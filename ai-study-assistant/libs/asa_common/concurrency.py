@@ -16,7 +16,7 @@ from typing import Callable, Dict, Iterator, Optional, Tuple
 
 from fastapi import HTTPException, status
 
-from app.config import settings
+from asa_common.config import settings
 
 
 class Lease:
