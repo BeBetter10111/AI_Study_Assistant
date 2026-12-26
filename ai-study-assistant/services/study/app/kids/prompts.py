@@ -17,7 +17,7 @@ import re
 import zlib
 from dataclasses import dataclass
 
-from app.education import SchoolStage, school_stage_for
+from asa_common.education import SchoolStage, school_stage_for
 
 
 @dataclass(frozen=True)
