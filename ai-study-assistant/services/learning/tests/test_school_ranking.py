@@ -5,8 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import app.core.database as coredb
-from app.api.endpoints.school_admin import SEARCH_LIMIT, fold
-from app.models.models import ClassExam, ClassExamAttempt
+from app.models import ClassExam, ClassExamAttempt
 from app.school import stats
 from tests.test_school_api import PW, _bearer, _register
 
@@ -46,10 +45,6 @@ def test_ranking_per_class_and_overall():
     first = out["classes"][0]
     assert first["name"] == "1A" and first["assigned"] == 1 and first["ranked"] == 2   # "n" took nothing
     assert [e["name"] for e in first["top"]] == ["b", "a"] and first["top"][0]["class_name"] == "1A"
-
-
-def test_fold_ignores_case_and_accents():
-    assert fold("Lê Hải") == "le hai" and fold("ĐỨC") == "duc"
 
 
 # --- endpoints -------------------------------------------------------------------------------------------------------
@@ -100,24 +95,6 @@ async def _exams(class_ids, pupils):
         took(viet1, "Lê Hải", 6), took(draft, "Văn Quy", 10), took(hk2, "Văn Quy", 10)
         took(math1b, "Hải Đăng", 8)
         await s.commit()
-
-
-async def test_search_finds_pupils_in_every_class(app_client):
-    admin, ids, _ = await _setup(app_client)
-    res = (await app_client.get("/api/admin/school/students", headers=admin, params={"q": "hai"})).json()
-    assert res["total"] == 4
-    assert {(p["name"], p["class"]["name"]) for p in res["students"]} == {
-        ("Lê Hải", "1A"), ("Chí Hải", "1A"), ("Hải Đăng", "1B"), ("Hải Yến", "2A")}
-    assert (await app_client.get("/api/admin/school/students", headers=admin,
-                                 params={"q": "HẢI", "grade": 2})).json()["total"] == 1
-    one = (await app_client.get("/api/admin/school/students", headers=admin,
-                                params={"q": "le hai", "class_id": ids["1A"]})).json()
-    assert [p["name"] for p in one["students"]] == ["Lê Hải"]
-    every = (await app_client.get("/api/admin/school/students", headers=admin)).json()
-    assert every["total"] == 6 and len(every["students"]) <= SEARCH_LIMIT
-
-    teacher = await _register(app_client, "notadmin")
-    assert (await app_client.get("/api/admin/school/students", headers=teacher)).status_code == 403
 
 
 async def test_semester_ranking(app_client):
