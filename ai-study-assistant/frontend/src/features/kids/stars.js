@@ -1,4 +1,4 @@
-// Stars are counted on the server (users.kid_stars, +1 for each exercise solved correctly) so parents see them too.
+// Stars are counted on the server (the learning service, +1 for each exercise solved correctly) so parents see them too.
 
 // Badges unlocked by the number of stars.
 export const BADGES = [
