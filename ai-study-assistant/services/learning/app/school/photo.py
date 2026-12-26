@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.database as coredb
 from app.config import settings
-from app.models.models import ClassExam, ClassExamPaper
+from app.models import ClassExam, ClassExamPaper
 from app.school.paper import LETTERS, _whole, blanks
 
 logger = logging.getLogger(__name__)
@@ -235,9 +235,9 @@ _one_at_a_time = asyncio.Semaphore(1)       # a whole class uploads at once; the
 
 
 def _vlm_reader(jpeg: bytes, prompt: str, schema: Dict[str, Any]) -> str:
-    from app.rag.formula_extraction import VLMExtractor
+    from asa_common.vlm import VLMClient
 
-    return VLMExtractor(timeout_s=settings.school_photo_timeout_s).ask(jpeg, prompt, mime="image/jpeg", schema=schema)
+    return VLMClient(timeout_s=settings.school_photo_timeout_s).ask(jpeg, prompt, mime="image/jpeg", schema=schema)
 
 
 def set_reader(reader: Optional[Reader]) -> None:
