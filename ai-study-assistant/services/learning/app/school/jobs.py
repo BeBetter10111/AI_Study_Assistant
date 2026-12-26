@@ -1,8 +1,7 @@
 """Background AI work of practice tests (blueprint, then paper), run inside the API process.
 
-Like ``app.practice.authoring.jobs``: with ``LLM_BACKEND=vllm`` the model lives in the API process, so the work
-cannot go to a Celery worker. The model calls run in a thread (``run_in_threadpool``) and wait for a system-wide LLM
-slot, so a teacher's request never takes the GPU from pupils who are studying. The state is in the ``class_exams``
+The model calls run in a thread (``run_in_threadpool``) and wait for one of this service's LLM slots, so a teacher's
+request never takes the GPU from pupils who are studying. The state is in the ``class_exams``
 row (``status``, ``job_error``): the web page polls it. A job cut short by a restart is put back
 (``recover_interrupted``) and the teacher can start it again.
 """
@@ -20,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.core.database as coredb
-from app.models.models import ClassExam, ClassExamAdvice, SchoolClass
+from app.models import ClassExam, ClassExamAdvice
 from app.school import advice, curriculum, generation, paper
 from app.school import blueprint as bp
 
@@ -39,7 +38,7 @@ def progress_of(exam_id: uuid.UUID) -> Optional[Tuple[int, int]]:
 def llm() -> generation.LLM:
     if _llm_factory is not None:
         return _llm_factory()
-    from app.practice.authoring.jobs import default_llm
+    from asa_common.structured_llm import default_llm
 
     return default_llm()
 
@@ -69,31 +68,25 @@ def settings_of(exam: ClassExam) -> dict:
         return {}
 
 
-def submit_blueprint(exam_id: uuid.UUID) -> None:
-    _start(_run_blueprint(exam_id))
+def submit_blueprint(exam_id: uuid.UUID, grade: int) -> None:
+    _start(_run_blueprint(exam_id, grade))
 
 
-def submit_paper(exam_id: uuid.UUID) -> None:
-    _start(_run_paper(exam_id))
+def submit_paper(exam_id: uuid.UUID, grade: int) -> None:
+    _start(_run_paper(exam_id, grade))
 
 
-async def _load(session: AsyncSession, exam_id: uuid.UUID):
-    exam = await session.get(ClassExam, exam_id)
-    cls = await session.get(SchoolClass, exam.class_id) if exam else None
-    return exam, cls
-
-
-async def _run_blueprint(exam_id: uuid.UUID) -> None:
+async def _run_blueprint(exam_id: uuid.UUID, grade: int) -> None:
     async with coredb.async_session() as session:
-        exam, cls = await _load(session, exam_id)
+        exam = await session.get(ClassExam, exam_id)
         if exam is None or exam.status != "blueprint_pending":
             return
         opts = settings_of(exam)
-        scope = curriculum.scope(cls.grade, exam.subject, exam.term)
+        scope = curriculum.scope(grade, exam.subject, exam.term)
         notes = json.loads(exam.reject_notes_json or "[]")
         previous = json.loads(exam.blueprint_json) if exam.blueprint_json else None
-        subj = curriculum.subject(cls.grade, exam.subject)
-        grade, term = cls.grade, exam.term
+        subj = curriculum.subject(grade, exam.subject)
+        term = exam.term
     try:
         rows, changes = await run_in_threadpool(
             generation.make_blueprint, llm(), grade=grade, subject_title=subj.title, term=term, scope=scope,
@@ -123,14 +116,13 @@ async def _run_blueprint(exam_id: uuid.UUID) -> None:
         await session.commit()
 
 
-async def _run_paper(exam_id: uuid.UUID) -> None:
+async def _run_paper(exam_id: uuid.UUID, grade: int) -> None:
     async with coredb.async_session() as session:
-        exam, cls = await _load(session, exam_id)
+        exam = await session.get(ClassExam, exam_id)
         if exam is None or exam.status != "generating":
             return
         rows = json.loads(exam.blueprint_json or "[]")
-        grade = cls.grade
-        subj = curriculum.subject(cls.grade, exam.subject)
+        subj = curriculum.subject(grade, exam.subject)
         passage = settings_of(exam).get("passage")
     def tell(done: int, total: int) -> None:
         _progress[exam_id] = (done, total)
