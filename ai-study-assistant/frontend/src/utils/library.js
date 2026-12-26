@@ -1,4 +1,4 @@
-// Mirrors backend-ai/app/kids/library.py (codes are what the API stores; names are for display).
+// Mirrors libs/asa_common/textbooks.py (codes are what the API stores; names are for display).
 export const SUBJECTS = [
   ["toan", "Toán"],
   ["tieng_viet", "Tiếng Việt"],
