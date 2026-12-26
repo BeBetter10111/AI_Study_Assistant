@@ -110,11 +110,9 @@ export default function KidApp({ profile, library, onLogout, onOpenFullApp, onSw
   const [view, setView] = useState("home");
   const [book, setBook] = useState(null);
   const [chatKey, setChatKey] = useState(0);
-  const [stars, setStars] = useState(profile.kid_stars || 0);
+  const [stars, setStars] = useState(0);
   const [grownUp, setGrownUp] = useState(false);
   const [time, setTime] = useState(null); // {used_min, limit_min, remaining_min, time_up} for child accounts
-
-  useEffect(() => setStars(profile.kid_stars || 0), [profile.kid_stars]);
 
   // Time on screen: one heartbeat a minute while the page is visible; the server enforces the parent's limit.
   const beat = useCallback(() => {
