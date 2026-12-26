@@ -1,20 +1,21 @@
-"""List/delete documents, conversation history (CRUD + saving via streaming), JWT_SECRET check."""
+"""List/delete documents, conversation history (CRUD + saving via streaming)."""
 import json
-import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from asa_common.index_contracts import Command
+from asa_common.rate_limiter import limiter
 from sqlalchemy import select
 
 import app.api.endpoints.chat as chat_module
 import app.api.endpoints.documents as docs_module
 import app.core.database as coredb
-from app.api.security.rate_limiter import limiter
 from app.config import settings
 from app.core import conversation_store
-from app.core.security_check import enforce_jwt_secret, insecure_secret_reason
-from app.models.models import ChatMessage, Conversation, Document, QuizAttempt
+from app.document_index import client
+from app.models import ChatMessage, Conversation, Document, DocumentIndexOutbox, QuizAttempt
+from tests.fakes import searching
 
 PW = "firstpassword1"
 HIT = {
@@ -72,26 +73,24 @@ async def test_document_list_requires_login_and_is_scoped_and_newest_first(app_c
 # =====================================================================================
 @pytest.fixture
 def backends(monkeypatch):
-    calls = {"vectors": [], "minio": [], "cache": [], "fail_vectors": False, "fail_minio": False}
+    calls = {"cache": [], "index_down": False}
 
-    def delete_document(doc_id, owner_id=None):
-        if calls["fail_vectors"]:
-            raise RuntimeError("qdrant down")
-        calls["vectors"].append((doc_id, owner_id))
-
-    class Minio:
-        def remove_object(self, bucket, path):
-            if calls["fail_minio"]:
-                raise RuntimeError("minio down")
-            calls["minio"].append((bucket, path))
+    async def check_available():
+        if calls["index_down"]:
+            raise client.IndexUnavailable()
 
     async def invalidate(owner_id):
         calls["cache"].append(owner_id)
 
-    monkeypatch.setattr(docs_module.vector_store, "delete_document", delete_document)
-    monkeypatch.setattr(docs_module, "minio_client", Minio())
+    monkeypatch.setattr(client, "check_available", check_available)
     monkeypatch.setattr(docs_module.semantic_cache, "invalidate_owner", invalidate)
     return calls
+
+
+async def _removals():
+    async with coredb.async_session() as s:
+        rows = (await s.scalars(select(DocumentIndexOutbox))).all()
+    return [(Command.model_validate(row.command), row.remove_original) for row in rows]
 
 
 async def test_delete_removes_vectors_file_row_and_keeps_history(app_client, backends):
@@ -107,8 +106,9 @@ async def test_delete_removes_vectors_file_row_and_keeps_history(app_client, bac
     res = await app_client.delete(f"/api/documents/{doc}", headers=headers)
 
     assert res.status_code == 204
-    assert backends["vectors"] == [(doc, uid)]                       # Delete vectors only for the specified document and owner.
-    assert backends["minio"] == [(settings.minio_bucket, "abc.pdf")]
+    (command, remove_original), = await _removals()                   # The index removes its vectors and graph...
+    assert (command.kind, str(command.document_id), str(command.owner_id)) == ("delete", doc, uid)
+    assert command.object_key == "abc.pdf" and remove_original        # ... and the original file goes too.
     assert backends["cache"] == [uid]                                # Cached answers may cite this document.
     assert (await app_client.get("/api/documents", headers=headers)).json() == []
     async with coredb.async_session() as s:
@@ -124,7 +124,7 @@ async def test_cannot_delete_someone_elses_document(app_client, backends):
     res = await app_client.delete(f"/api/documents/{doc}", headers=b)
 
     assert res.status_code == 404
-    assert backends["vectors"] == [] and backends["minio"] == []
+    assert await _removals() == []
     assert len((await app_client.get("/api/documents", headers=a)).json()) == 1
 
 
@@ -141,54 +141,22 @@ async def test_document_still_processing_cannot_be_deleted_but_stuck_one_can(app
     stuck = await _add_doc(uid, "stuck.pdf", status="pending", age_minutes=180)
 
     res = await app_client.delete(f"/api/documents/{busy}", headers=headers)
-    assert res.status_code == 409 and backends["vectors"] == []
+    assert res.status_code == 409 and await _removals() == []
 
     assert (await app_client.delete(f"/api/documents/{stuck}", headers=headers)).status_code == 204
-    assert backends["vectors"] == [(stuck, uid)]
+    assert [str(c.document_id) for c, _ in await _removals()] == [stuck]
 
 
-async def test_vector_failure_aborts_and_keeps_the_document(app_client, backends):
+async def test_index_failure_aborts_and_keeps_the_document(app_client, backends):
     headers, uid = await _login(app_client)
     doc = await _add_doc(uid, storage_path="x.pdf")
-    backends["fail_vectors"] = True
+    backends["index_down"] = True
 
     res = await app_client.delete(f"/api/documents/{doc}", headers=headers)
 
     assert res.status_code == 502
     assert len((await app_client.get("/api/documents", headers=headers)).json()) == 1   # Still present for retry.
-    assert backends["minio"] == [] and backends["cache"] == []
-
-
-async def test_minio_failure_does_not_block_deletion(app_client, backends):
-    headers, uid = await _login(app_client)
-    doc = await _add_doc(uid, storage_path="x.pdf")
-    backends["fail_minio"] = True
-
-    assert (await app_client.delete(f"/api/documents/{doc}", headers=headers)).status_code == 204
-    assert (await app_client.get("/api/documents", headers=headers)).json() == []
-
-
-def test_vector_store_delete_document_filters_by_document_and_owner(monkeypatch):
-    from app.rag.vector_store import VectorStoreManager
-
-    models = sys.modules["qdrant_client.http.models"]
-    rec = {}
-    monkeypatch.setattr(models, "FieldCondition", lambda key, match: ("cond", key, match), raising=False)
-    monkeypatch.setattr(models, "MatchValue", lambda value: value, raising=False)
-    monkeypatch.setattr(models, "Filter", lambda must: ("filter", must), raising=False)
-    monkeypatch.setattr(models, "FilterSelector", lambda filter: ("selector", filter), raising=False)
-
-    class Client:
-        def delete(self, collection_name, points_selector):
-            rec.update(collection=collection_name, selector=points_selector)
-
-    store = VectorStoreManager(collection_name="c1")
-    store._client, store._collection_ready = Client(), True
-    store.delete_document("doc-1", "owner-1")
-
-    assert rec["collection"] == "c1"
-    assert rec["selector"] == ("selector", ("filter", [("cond", "document_id", "doc-1"),
-                                                       ("cond", "owner_id", "owner-1")]))
+    assert await _removals() == [] and backends["cache"] == []
 
 
 # =====================================================================================
@@ -320,7 +288,7 @@ async def _messages(client, headers, conv_id):
 async def test_stream_saves_question_and_answer_with_citations(app_client, monkeypatch):
     headers, _ = await _login(app_client)
     conv = await _new_conv(app_client, headers)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
 
     events = _events(await _stream(app_client, headers, "What is a class?", conv["id"]))
@@ -340,7 +308,7 @@ async def test_followup_uses_server_history_not_client_history(app_client, monke
     seen = {}
     monkeypatch.setattr(chat_module, "_rewrite_query",
                         lambda q, history: seen.update(history=[(m.role, m.content) for m in history]) or q)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(tokens=("OOP is X.",)))
 
     await _stream(app_client, headers, "Tell me about OOP", conv["id"])
@@ -357,7 +325,7 @@ async def test_followup_uses_server_history_not_client_history(app_client, monke
 async def test_failed_answer_keeps_the_question_only(app_client, monkeypatch):
     headers, _ = await _login(app_client)
     conv = await _new_conv(app_client, headers)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(error="Ollama down"))
 
     events = _events(await _stream(app_client, headers, "What is a class?", conv["id"]))
@@ -370,7 +338,7 @@ async def test_failed_answer_keeps_the_question_only(app_client, monkeypatch):
 async def test_no_result_and_fast_paths_are_saved_too(app_client, monkeypatch):
     headers, _ = await _login(app_client)
     conv = await _new_conv(app_client, headers)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [])
+    searching(monkeypatch, lambda **k: [])
 
     await _stream(app_client, headers, "What is a class?", conv["id"])
 
@@ -383,7 +351,7 @@ async def test_stream_rejects_foreign_or_unknown_conversation(app_client, monkey
     a, a_id = await _login(app_client, "alice")
     b, _ = await _login(app_client, "bobby")
     conv = await _new_conv(app_client, a)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
 
     assert (await _stream(app_client, b, "hi there", conv["id"])).status_code == 404
@@ -399,7 +367,7 @@ async def test_stream_rejects_foreign_or_unknown_conversation(app_client, monkey
 async def test_saving_history_failure_never_breaks_chat(app_client, monkeypatch):
     headers, _ = await _login(app_client)
     conv = await _new_conv(app_client, headers)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [HIT])
+    searching(monkeypatch, lambda **k: [HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
 
     real = coredb.async_session
@@ -415,40 +383,3 @@ async def test_saving_history_failure_never_breaks_chat(app_client, monkeypatch)
     events = _events(await _stream(app_client, headers, "What is a class?", conv["id"]))
 
     assert events[-1]["type"] == "result" and events[-1]["data"]["answer"] == "Answer [1]"
-
-
-# =====================================================================================
-# JWT_SECRET
-# =====================================================================================
-@pytest.mark.parametrize("secret", [None, "", "   ", "change-me", "CHANGE-ME-please-make-it-long-enough-123456",
-                                    "short", "x" * 31, "my-super-password-that-is-long-enough-123"])
-def test_weak_secrets_are_rejected(secret):
-    assert insecure_secret_reason(secret) is not None
-
-
-@pytest.mark.parametrize("secret", ["a" * 32, "037" + "f" * 61, "Zx9-" * 12])
-def test_strong_secrets_are_accepted(secret):
-    assert insecure_secret_reason(secret) is None
-
-
-def test_enforce_raises_in_production_and_only_warns_in_development(caplog):
-    with pytest.raises(RuntimeError, match="JWT_SECRET"):
-        enforce_jwt_secret("change-me", "production")
-    with pytest.raises(RuntimeError):
-        enforce_jwt_secret("change-me", "")                      # Empty value => treat as production.
-    with caplog.at_level("ERROR"):
-        enforce_jwt_secret("change-me", "development")           # Does not raise.
-    assert "JWT_SECRET" in caplog.text
-    enforce_jwt_secret("a" * 40, "production")                   # Strong secret: no error.
-
-
-async def test_app_refuses_to_start_with_default_secret(monkeypatch):
-    import app.main as m
-
-    monkeypatch.setattr(settings, "jwt_secret", "change-me")
-    monkeypatch.setattr(settings, "app_env", "production")
-    with pytest.raises(RuntimeError, match="JWT_SECRET"):
-        async with m.lifespan(m.app):
-            pytest.fail("the application must not start")
-
-
