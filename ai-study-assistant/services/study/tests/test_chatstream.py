@@ -1,17 +1,18 @@
 """/api/chat/query/stream — processing steps, token streaming, semantic cache, errors, cancellation when the client disconnects."""
 import json
 import threading
-import types
 import uuid
 
 import numpy as np
 import pytest
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from starlette.requests import Request
 
 import app.api.endpoints.chat as chat_module
 from app.api.endpoints.chat import QueryRequest
-from app.api.security.rate_limiter import limiter
 from app.config import settings
+from tests.fakes import searching
 
 _HIT = {
     "document_id": "d1", "chunk_index": 0, "score": 0.9, "content": "Classes are blueprints.",
@@ -67,7 +68,7 @@ async def test_requires_login(app_client):
 
 async def test_stream_reports_real_steps_tokens_then_result(app_client, monkeypatch):
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
 
     response = await _ask(app_client, headers)
@@ -100,7 +101,7 @@ async def test_stream_reports_real_steps_tokens_then_result(app_client, monkeypa
 
 async def test_stream_result_reports_tokens_per_s_when_backend_gives_eval_stats(app_client, monkeypatch):
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     stats = {"eval_count": 50, "eval_duration": 2_000_000_000}     # 50 tokens in 2 s (ns)
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(stats=stats))
 
@@ -112,7 +113,7 @@ async def test_stream_result_reports_tokens_per_s_when_backend_gives_eval_stats(
 
 async def test_slow_first_token_logs_ttft_warning(app_client, monkeypatch, caplog):
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
     monkeypatch.setattr(settings, "max_ttft_ms", -1)
 
@@ -124,7 +125,7 @@ async def test_slow_first_token_logs_ttft_warning(app_client, monkeypatch, caplo
 
 async def test_no_hits_skips_generation(app_client, monkeypatch):
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [])
+    searching(monkeypatch, lambda **k: [])
 
     events = _events(await _ask(app_client, headers, "anything?"))
 
@@ -139,7 +140,7 @@ async def test_search_failure_is_reported_in_stream(app_client, monkeypatch):
     def boom(**_):
         raise RuntimeError("qdrant down")
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", boom)
+    searching(monkeypatch, boom)
 
     events = _events(await _ask(app_client, headers, "hi there"))
 
@@ -150,7 +151,7 @@ async def test_search_failure_is_reported_in_stream(app_client, monkeypatch):
 
 async def test_llm_error_is_an_error_event_not_an_answer(app_client, monkeypatch):
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response",
                         _fake_stream(error="Could not connect to Ollama"))
 
@@ -162,7 +163,7 @@ async def test_llm_error_is_an_error_event_not_an_answer(app_client, monkeypatch
 
 async def test_empty_model_output_is_an_error(app_client, monkeypatch):
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(tokens=("  ",)))
 
     events = _events(await _ask(app_client, headers))
@@ -180,7 +181,7 @@ async def test_history_triggers_rewrite_and_is_used_for_search(app_client, monke
         seen["query"] = k["query"]
         return [_HIT]
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
 
     history = [{"role": "user", "content": "Tell me about OOP"}, {"role": "assistant", "content": "OOP is ..."}]
@@ -229,7 +230,7 @@ async def test_similar_question_is_served_from_cache_without_search_or_llm(app_c
         calls["llm"] += 1
         return _fake_stream()(prompt, system_prompt)
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", llm)
 
     first = _events(await _ask(app_client, headers, "What is a class?"))
@@ -259,7 +260,7 @@ async def test_similar_question_is_served_from_cache_without_search_or_llm(app_c
 @pytest.mark.parametrize("label, reused", [("high", True), ("low", False), ("abstain", False)])
 async def test_poorly_supported_answers_are_not_cached(app_client, monkeypatch, cache_on, label, reused):
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
     monkeypatch.setattr(chat_module, "_verification_fields", lambda *a: {"confidence_label": label})
 
@@ -277,7 +278,7 @@ async def test_cache_is_not_shared_between_users(app_client, monkeypatch, cache_
         calls["llm"] += 1
         return _fake_stream()(prompt, system_prompt)
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", llm)
 
     await _ask(app_client, alice, "What is a class?")
@@ -293,12 +294,12 @@ async def test_errors_and_empty_results_are_never_cached(app_client, monkeypatch
         searches["n"] += 1
         return []
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", search)
+    searching(monkeypatch, search)
     await _ask(app_client, headers, "What is a class?")
     await _ask(app_client, headers, "What is a class?")
     assert searches["n"] == 2                                      # "No content found" is not cached.
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream(error="Ollama down"))
     assert _events(await _ask(app_client, headers, "What is a class?"))[-1]["type"] == "error"
 
@@ -320,7 +321,7 @@ async def test_redis_down_does_not_break_chat(app_client, monkeypatch):
         embed_fn=lambda t: np.array([1.0, 0.0], dtype=np.float32),
         fingerprint_fn=lambda: "fp", client_factory=Broken))
     headers = await _login(app_client)
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", _fake_stream())
 
     events = _events(await _ask(app_client, headers))
@@ -344,11 +345,11 @@ async def test_closing_the_response_closes_the_llm_stream(monkeypatch):
 
         return gen()
 
-    monkeypatch.setattr(chat_module.vector_store, "search_similar_chunks", lambda **k: [_HIT])
+    searching(monkeypatch, lambda **k: [_HIT])
     monkeypatch.setattr(chat_module.llm_engine, "stream_rag_response", llm)
     request = Request({"type": "http", "method": "POST", "path": "/api/chat/query/stream", "headers": [],
                        "query_string": b"", "client": ("test", 1), "server": ("test", 80)})
-    user = types.SimpleNamespace(id=uuid.uuid4(), role="Staff")
+    user = Principal(id=uuid.uuid4(), username="reader")
 
     response = await chat_module.query_stream(request, QueryRequest(question="What is a class?"), user)
     body = response.body_iterator
