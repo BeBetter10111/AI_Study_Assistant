@@ -3,11 +3,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from asa_common.rate_limiter import limiter
 
 import app.core.database as coredb
-from app.api.security.rate_limiter import limiter
 from app.kids import skill_report as sr
-from app.models.models import SkillAttempt
+from app.models import SkillAttempt
 from tests.family_fixtures import linked_child
 
 PW = "firstpassword1"
