@@ -148,7 +148,7 @@ def _keyword_route(question: str) -> RouteDecision:
 
 
 def _llm_route(question: str, fallback: RouteDecision) -> RouteDecision:
-    from app.core.llm_engine import llm_engine
+    from asa_common.llm_engine import llm_engine
 
     prompt = (
         "Classify the study question for a tutoring assistant.\n"
