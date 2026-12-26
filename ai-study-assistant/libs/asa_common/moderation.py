@@ -32,7 +32,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
-from app.rag.hybrid import fold_diacritics
+from asa_common.text import fold_diacritics
 
 HOTLINE = "Tổng đài quốc gia bảo vệ trẻ em 111 (miễn phí, 24/7)"
 
