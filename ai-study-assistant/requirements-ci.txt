@@ -1,10 +1,4 @@
-# Lightweight dependencies used exclusively for CI (lint + unit/integration tests).
-#
-# The full requirements.txt includes torch/vllm/outlines/sentence-transformers —
-# these packages need a GPU and download several gigabytes, which is impractical to install on every
-# CI run on a GitHub-hosted runner. Instead, tests/conftest.py stubs
-# these heavyweight AI libraries, so CI only needs the API + database foundation
-# installed here to run the full test suite.
+# What linting and the tests of every service need (.github/workflows/ci.yml). Same versions as the services.
 fastapi==0.115.0
 pydantic==2.9.2
 pydantic-settings==2.5.2
