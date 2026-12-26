@@ -4,12 +4,12 @@ import argparse
 import asyncio
 import uuid
 
+from asa_common.index_contracts import Command, LibraryMetadata
 from sqlalchemy import func, select
 
 from app.core.database import async_session
 from app.document_index.catalog import outbox_row, utcnow
-from app.document_index.contracts import Command, LibraryMetadata
-from app.models.models import Document, DocumentIndexOutbox
+from app.models import Document, DocumentIndexOutbox
 
 
 async def execute(action: str, identity: uuid.UUID | None) -> None:
@@ -23,6 +23,11 @@ async def execute(action: str, identity: uuid.UUID | None) -> None:
             )).all()
             print("Outbox by state:", dict(counts))
             print("Legacy documents by status:", dict(legacy))
+            return
+
+        if action == "ids":      # for scripts/prune_orphan_vectors.py of the document index
+            for document_id in await db.scalars(select(Document.id)):
+                print(document_id)
             return
 
         if action == "replay":
@@ -62,6 +67,7 @@ def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="action", required=True)
     sub.add_parser("report")
+    sub.add_parser("ids")
     for action in ("replay", "rebuild"):
         sub.add_parser(action).add_argument("identity", type=uuid.UUID)
     args = cli.parse_args()
