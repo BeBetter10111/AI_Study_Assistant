@@ -20,6 +20,9 @@ import random
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal, Optional
 
+from asa_common.education import grade_of
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -27,12 +30,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_db
 from app.api.endpoints.kids_practice import require_learner
-from app.api.security.rate_limiter import limiter
 from app.config import settings
-from app.kids import elo, english, grade_of, grammar, math1, phonics, reading, spelling
+from app.kids import elo, english, grammar, math1, phonics, reading, spelling
 from app.kids import family as kid_family
 from app.kids import tv_practice as tv
-from app.models.models import SkillAttempt, User
+from app.models import SkillAttempt
 
 router = APIRouter()
 
@@ -160,7 +162,7 @@ def _latest_results(history: List[tuple]) -> dict:
 
 
 @router.get("/reading/passages", response_model=List[PassageOut])
-async def reading_passages(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+async def reading_passages(db: AsyncSession = Depends(get_db), learner: Principal = Depends(require_learner)):
     latest = _latest_results(await _history(db, learner.id, reading.BANK))
     return [PassageOut(id=p.id, title=p.title, grade=p.grade, questions=len(p.questions),
                        last_correct=latest.get(p.id, (None, None))[0], last_total=latest.get(p.id, (None, None))[1])
@@ -170,7 +172,7 @@ async def reading_passages(db: AsyncSession = Depends(get_db), learner: User = D
 @router.post("/reading/start", response_model=ReadingOut)
 @limiter.limit("30/minute")
 async def reading_start(request: Request, payload: ReadingStartIn, db: AsyncSession = Depends(get_db),
-                        learner: User = Depends(require_learner)):
+                        learner: Principal = Depends(require_learner)):
     allowed = {p.id: p for p in reading.passages_for_grade(grade_of(learner))}
     if payload.passage is not None:
         passage = allowed.get(payload.passage)
@@ -198,7 +200,7 @@ class WordTopicOut(BaseModel):
 
 
 @router.get("/english/words", response_model=List[WordTopicOut])
-async def english_words(learner: User = Depends(require_learner)):
+async def english_words(learner: Principal = Depends(require_learner)):
     return [WordTopicOut(code=t.code, title=t.title,
                          words=[WordOut(word=w.word, picture=w.picture, meaning=w.meaning) for w in t.words])
             for t in english.word_topics_for_grade(grade_of(learner))]
@@ -206,7 +208,7 @@ async def english_words(learner: User = Depends(require_learner)):
 
 @router.get("/{bank_name}/topics", response_model=List[TopicOut])
 async def tv_topics(bank_name: BankName, db: AsyncSession = Depends(get_db),
-                    learner: User = Depends(require_learner)):
+                    learner: Principal = Depends(require_learner)):
     bank = BANKS[bank_name]
     states = tv.topic_states(await _history(db, learner.id, bank))
     out = []
@@ -222,7 +224,7 @@ async def tv_topics(bank_name: BankName, db: AsyncSession = Depends(get_db),
 @router.post("/{bank_name}/start", response_model=SessionOut)
 @limiter.limit("30/minute")
 async def tv_start(request: Request, bank_name: BankName, payload: StartIn, db: AsyncSession = Depends(get_db),
-                   learner: User = Depends(require_learner)):
+                   learner: Principal = Depends(require_learner)):
     bank = BANKS[bank_name]
     rng = random.Random()
     grade = grade_of(learner)
@@ -245,7 +247,7 @@ async def tv_start(request: Request, bank_name: BankName, payload: StartIn, db: 
 @router.post("/{bank_name}/finish", response_model=ResultOut)
 @limiter.limit("20/minute")
 async def tv_finish(request: Request, bank_name: AnyBank, payload: FinishIn, db: AsyncSession = Depends(get_db),
-                    learner: User = Depends(require_learner)):
+                    learner: Principal = Depends(require_learner)):
     bank = BANKS[bank_name]
     try:
         marked = bank.mark((a.id, a.given) for a in payload.answers)
