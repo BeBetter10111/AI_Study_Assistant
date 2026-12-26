@@ -1,4 +1,4 @@
-"""Admin: teachers, classes and pupil accounts of the primary school (app/school).
+"""Admin: teachers, classes and pupil accounts of the primary school. The class tests and the rankings belong to the learning service.
 
 * A teacher account has the ``Teacher`` role and signs in with e-mail + password (the admin gives a temporary one).
 * A class has at most one teacher and a teacher at most one class (``school_classes.teacher_id`` is UNIQUE).
@@ -7,24 +7,25 @@
 """
 import secrets
 import string
-import unicodedata
 import uuid
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Optional
 
+from asa_common.events import CLASS_DELETED, USER_DELETED
+from asa_common.principal import is_teacher
+from asa_common.text import fold_diacritics
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_db, is_teacher, require_admin
-from app.api.endpoints.auth import MAX_PASSWORD_LENGTH, pwd_context
-from app.api.endpoints.family import _PIN_RE, _clean_name
+from app import family
+from app.api.dependencies import get_db, require_admin
 from app.config import settings
-from app.kids import family
-from app.models.models import ClassExam, ClassExamAttempt, SchoolClass, User
-from app.school import photo, stats
+from app.core.passwords import MAX_PASSWORD_LENGTH, pwd_context
+from app.events import relay
+from app.models import SchoolClass, User
 
 router = APIRouter()
 
@@ -44,7 +45,7 @@ def _uuid(value: str) -> uuid.UUID:
 
 
 def _pin(v: Optional[str]) -> Optional[str]:
-    if v is not None and not _PIN_RE.match(v):
+    if v is not None and not family.PIN_RE.match(v):
         raise ValueError("PIN must be exactly 4 digits")
     return v
 
@@ -61,7 +62,7 @@ class TeacherCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=MAX_PASSWORD_LENGTH)
 
-    _name = field_validator("full_name")(lambda cls, v: _clean_name(v))
+    _name = field_validator("full_name")(lambda cls, v: family.clean_name(v))
 
 
 class PasswordReset(BaseModel):
@@ -74,7 +75,7 @@ class ClassCreate(BaseModel):
     school_year: str = Field(default="", max_length=16)
     teacher_id: Optional[str] = None
 
-    _name = field_validator("name")(lambda cls, v: _clean_name(v))
+    _name = field_validator("name")(lambda cls, v: family.clean_name(v))
 
 
 class ClassUpdate(BaseModel):
@@ -84,7 +85,7 @@ class ClassUpdate(BaseModel):
     teacher_id: Optional[str] = None
     unassign_teacher: bool = False
 
-    _name = field_validator("name")(lambda cls, v: None if v is None else _clean_name(v))
+    _name = field_validator("name")(lambda cls, v: None if v is None else family.clean_name(v))
 
 
 class StudentCreate(BaseModel):
@@ -92,7 +93,7 @@ class StudentCreate(BaseModel):
     avatar: str = Field(default=family.AVATARS[0], max_length=16)
     pin: str
 
-    _name = field_validator("name")(lambda cls, v: _clean_name(v))
+    _name = field_validator("name")(lambda cls, v: family.clean_name(v))
     _check_avatar = field_validator("avatar")(lambda cls, v: _avatar(v))
     _check_pin = field_validator("pin")(lambda cls, v: _pin(v))
 
@@ -103,7 +104,7 @@ class StudentUpdate(BaseModel):
     pin: Optional[str] = None
     class_id: Optional[str] = None
 
-    _name = field_validator("name")(lambda cls, v: None if v is None else _clean_name(v))
+    _name = field_validator("name")(lambda cls, v: None if v is None else family.clean_name(v))
     _check_avatar = field_validator("avatar")(lambda cls, v: _avatar(v))
     _check_pin = field_validator("pin")(lambda cls, v: _pin(v))
 
@@ -119,7 +120,7 @@ def student_out(user: User) -> dict:
     return {"id": str(user.id), "name": user.full_name or user.username, "avatar": user.avatar,
             "class_id": str(user.school_class_id) if user.school_class_id else None,
             "parent_linked": user.parent_id is not None,      # a parent linked it (POST /family/children/link)
-            "locked": bool(user.pin_locked_until and family._aware(user.pin_locked_until) > _now())}
+            "locked": bool(user.pin_locked_until and family.aware(user.pin_locked_until) > _now())}
 
 
 async def class_out(db: AsyncSession, cls: SchoolClass, *, students: bool = False) -> dict:
@@ -227,21 +228,20 @@ async def delete_teacher(teacher_id: str, db: AsyncSession = Depends(get_db), _a
     teacher = await _get_teacher(db, teacher_id)
     for cls in (await db.execute(select(SchoolClass).where(SchoolClass.teacher_id == teacher.id))).scalars():
         cls.teacher_id = None
-    for exam in (await db.execute(select(ClassExam).where(ClassExam.teacher_id == teacher.id))).scalars():
-        exam.teacher_id = None        # the class keeps its tests and results
     await db.flush()
+    relay.emit(db, USER_DELETED, user_id=teacher.id)    # the class keeps its tests and results
     await db.delete(teacher)
     await db.commit()
+    relay.wake()
 
 
-# --- search and ranking ----------------------------------------------------------------------------------------------
+# --- search ----------------------------------------------------------------------------------------------
 SEARCH_LIMIT = 50
 
 
 def fold(text: str) -> str:
     """Lower case without accents ("Hải" -> "hai", "Đức" -> "duc"), for searching names."""
-    text = (text or "").lower().replace("đ", "d")
-    return "".join(c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn")
+    return fold_diacritics((text or "").lower())
 
 
 @router.get("/students")
@@ -260,41 +260,6 @@ async def search_students(q: str = Query("", max_length=60), grade: Optional[int
     return {"total": len(found), "students": [
         {**student_out(u), "class": {"id": str(c.id), "name": c.name, "grade": c.grade, "school_year": c.school_year}}
         for u, c in found[:SEARCH_LIMIT]]}
-
-
-@router.get("/rankings")
-async def rankings(school_year: Optional[str] = None, semester: int = Query(1, ge=1, le=2),
-                   grade: Optional[int] = Query(None, ge=1, le=5),
-                   subject: Optional[Literal["toan", "tieng_viet"]] = None, top: int = Query(3, ge=1, le=10),
-                   db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
-    """Top pupils of the semester per class and overall: mean first score over the class tests given that semester."""
-    query = select(SchoolClass)
-    if school_year:
-        query = query.where(SchoolClass.school_year == school_year.strip())
-    if grade is not None:
-        query = query.where(SchoolClass.grade == grade)
-    classes = (await db.execute(query.order_by(SchoolClass.grade, SchoolClass.name))).scalars().all()
-    class_ids = [c.id for c in classes]
-    exam_query = select(ClassExam).where(ClassExam.class_id.in_(class_ids or [uuid.uuid4()]),
-                                         ClassExam.status.in_(("published", "closed")),
-                                         ClassExam.term.in_(stats.SEMESTER_TERMS[semester]))
-    if subject:
-        exam_query = exam_query.where(ClassExam.subject == subject)
-    exams = (await db.execute(exam_query)).scalars().all()
-    attempts = (await db.execute(select(ClassExamAttempt).where(
-        ClassExamAttempt.exam_id.in_([e.id for e in exams] or [uuid.uuid4()])))).scalars().all()
-    pupils = (await db.execute(select(User).where(User.school_class_id.in_(class_ids or [uuid.uuid4()])))).scalars().all()
-    result = stats.semester_ranking(
-        [{"id": str(c.id), "name": c.name} for c in classes],
-        [{"id": str(e.id), "class_id": str(e.class_id)} for e in exams],
-        [{"id": str(u.id), "name": u.full_name or u.username, "avatar": u.avatar, "class_id": str(u.school_class_id)}
-         for u in pupils],
-        [{"exam_id": str(a.exam_id), "student_id": str(a.student_id), "score": a.score,
-          "submitted_at": a.submitted_at} for a in attempts],
-        top=top,
-    )
-    return {"school_year": school_year, "semester": semester, "grade": grade, "subject": subject, "top": top,
-            "exams": len(exams), **result}
 
 
 # --- classes ---------------------------------------------------------------------------------------------------------
@@ -355,13 +320,10 @@ async def delete_class(class_id: str, db: AsyncSession = Depends(get_db), _admin
     if await _class_size(db, cls.id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="Lớp còn học sinh: hãy chuyển hoặc xóa học sinh trước.")
-    keys = []
-    for exam in (await db.execute(select(ClassExam).where(ClassExam.class_id == cls.id))).scalars().all():
-        keys += await photo.delete_papers(db, exam_id=exam.id)
-        await db.delete(exam)
+    relay.emit(db, CLASS_DELETED, class_id=cls.id)      # the learning service removes its tests and photos
     await db.delete(cls)
     await db.commit()
-    await run_in_threadpool(photo.delete_photos, keys)
+    relay.wake()
 
 
 # --- pupils ----------------------------------------------------------------------------------------------------------
@@ -375,7 +337,7 @@ async def create_student(class_id: str, payload: StudentCreate, db: AsyncSession
         lambda: (pwd_context.hash(secrets.token_urlsafe(32)), pwd_context.hash(payload.pin)))
     pupil = User(id=sid, username=f"hs_{sid.hex[:12]}", full_name=payload.name, email=f"{sid.hex}@student.invalid",
                  hashed_password=unusable, role="Student", grade_level=cls.grade, school_class_id=cls.id,
-                 pin_hash=pin_hash, pin_failed=0, avatar=payload.avatar, kid_stars=0)
+                 pin_hash=pin_hash, pin_failed=0, avatar=payload.avatar)
     db.add(pupil)
     await db.commit()
     return student_out(pupil)
@@ -415,7 +377,7 @@ async def unlink_parent(student_id: str, db: AsyncSession = Depends(get_db), _ad
 @router.delete("/students/{student_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_student(student_id: str, db: AsyncSession = Depends(get_db), _admin: User = Depends(require_admin)):
     pupil = await _get_student(db, student_id)
-    keys = await photo.delete_papers(db, student_id=pupil.id)
+    relay.emit(db, USER_DELETED, user_id=pupil.id)      # every other service removes what it keeps of this pupil
     await db.delete(pupil)
     await db.commit()
-    await run_in_threadpool(photo.delete_photos, keys)
+    relay.wake()
