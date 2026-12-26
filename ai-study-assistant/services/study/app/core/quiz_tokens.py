@@ -27,7 +27,7 @@ MAX_QUESTIONS = 255
 
 
 def _mac(user_id: str, nonce: bytes, count: int) -> bytes:
-    key = hmac.new(settings.jwt_secret.encode("utf-8"), b"asa-quiz-id-v1", hashlib.sha256).digest()
+    key = hmac.new(settings.study_token.encode("utf-8"), b"asa-quiz-id-v1", hashlib.sha256).digest()
     msg = b"|".join([str(user_id).encode("utf-8"), nonce, bytes([count])])
     return hmac.new(key, msg, hashlib.sha256).digest()[:_MAC_LEN]
 
