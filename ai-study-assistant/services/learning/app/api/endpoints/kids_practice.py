@@ -30,6 +30,9 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional
 
+from asa_common.education import grade_of
+from asa_common.principal import Principal
+from asa_common.rate_limiter import limiter
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -37,14 +40,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user, get_db
-from app.api.security.rate_limiter import limiter
-from app.kids import drill, examples, grade_of, mistakes
+from app.kids import drill, examples, mistakes, rewards
 from app.kids import family as kid_family
 from app.kids import flashcards as fc
-from app.kids import rewards
 from app.kids import word_problems as wp
 from app.kids import worksheet as ws
-from app.models.models import DrillRun, Flashcard, SkillAttempt, User
+from app.models import DrillRun, Flashcard, SkillAttempt
 
 router = APIRouter()
 
@@ -102,7 +103,7 @@ class CheckResponse(BaseModel):
     star: bool = False
 
 
-async def require_learner(current_user: User = Depends(get_current_user)) -> User:
+async def require_learner(current_user: Principal = Depends(get_current_user)) -> Principal:
     if grade_of(current_user) is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Learners with a school grade only.")
     return current_user
@@ -133,7 +134,7 @@ async def _last_result_by_skill(db: AsyncSession, user_id: uuid.UUID, skills: se
 @router.post("/worksheet/check", response_model=CheckResponse)
 @limiter.limit("30/minute")
 async def check_worksheet(request: Request, payload: CheckRequest, db: AsyncSession = Depends(get_db),
-                          learner: User = Depends(require_learner)):
+                          learner: Principal = Depends(require_learner)):
     parsed = []
     for item in payload.items:
         sum_ = ws.parse_sum(item.q)
@@ -310,7 +311,7 @@ async def _due_count(db: AsyncSession, user_id: uuid.UUID, today: date) -> int:
 
 
 @router.get("/cards/today", response_model=TodayOut)
-async def cards_today(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+async def cards_today(db: AsyncSession = Depends(get_db), learner: Principal = Depends(require_learner)):
     """Today's review: up to ``SESSION_SIZE`` due cards, mistakes first, then the longest overdue and lowest box."""
     today = kid_family.today()
     due = (await db.execute(
@@ -330,7 +331,7 @@ async def cards_today(db: AsyncSession = Depends(get_db), learner: User = Depend
 @router.post("/cards/{card_id}/review", response_model=ReviewOut)
 @limiter.limit("60/minute")
 async def review_card(request: Request, card_id: str, payload: ReviewIn, db: AsyncSession = Depends(get_db),
-                      learner: User = Depends(require_learner)):
+                      learner: Principal = Depends(require_learner)):
     try:
         cid = uuid.UUID(card_id)
     except ValueError as exc:
@@ -380,7 +381,7 @@ async def review_card(request: Request, card_id: str, payload: ReviewIn, db: Asy
 
 
 @router.get("/cards/decks", response_model=List[DeckOut])
-async def list_decks(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+async def list_decks(db: AsyncSession = Depends(get_db), learner: Principal = Depends(require_learner)):
     fronts = set((await db.execute(
         select(Flashcard.front).where(Flashcard.user_id == learner.id)
     )).scalars())
@@ -391,7 +392,7 @@ async def list_decks(db: AsyncSession = Depends(get_db), learner: User = Depends
 @router.post("/cards/decks/{code}", response_model=AddDeckOut)
 @limiter.limit("20/minute")
 async def add_deck(request: Request, code: str, db: AsyncSession = Depends(get_db),
-                   learner: User = Depends(require_learner)):
+                   learner: Principal = Depends(require_learner)):
     deck = fc.DECKS.get(code)
     if deck is None or deck not in fc.decks_for_grade(grade_of(learner)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deck not found.")
@@ -460,7 +461,7 @@ class DrillResultOut(BaseModel):
     slow: List[str]
 
 
-def _drill_deck(code: str, learner: User) -> fc.Deck:
+def _drill_deck(code: str, learner: Principal) -> fc.Deck:
     deck = drill.deck_for(code, grade_of(learner))
     if deck is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deck not found.")
@@ -468,7 +469,7 @@ def _drill_deck(code: str, learner: User) -> fc.Deck:
 
 
 @router.get("/drill/decks", response_model=List[DrillDeckOut])
-async def drill_decks(db: AsyncSession = Depends(get_db), learner: User = Depends(require_learner)):
+async def drill_decks(db: AsyncSession = Depends(get_db), learner: Principal = Depends(require_learner)):
     stats = {deck: (best, rounds) for deck, best, rounds in (await db.execute(
         select(DrillRun.deck, func.max(DrillRun.correct), func.count(DrillRun.id))
         .where(DrillRun.user_id == learner.id).group_by(DrillRun.deck)
@@ -480,7 +481,7 @@ async def drill_decks(db: AsyncSession = Depends(get_db), learner: User = Depend
 
 @router.post("/drill/{code}/start", response_model=DrillRoundOut)
 @limiter.limit("30/minute")
-async def drill_start(request: Request, code: str, learner: User = Depends(require_learner)):
+async def drill_start(request: Request, code: str, learner: Principal = Depends(require_learner)):
     deck = _drill_deck(code, learner)
     return DrillRoundOut(deck=deck.code, title=deck.title, seconds=drill.ROUND_SECONDS, slow_ms=drill.SLOW_MS,
                          items=[DrillFactOut(**it) for it in drill.build_round(deck)])
@@ -489,7 +490,7 @@ async def drill_start(request: Request, code: str, learner: User = Depends(requi
 @router.post("/drill/{code}/finish", response_model=DrillResultOut)
 @limiter.limit("20/minute")
 async def drill_finish(request: Request, code: str, payload: DrillFinishIn, db: AsyncSession = Depends(get_db),
-                       learner: User = Depends(require_learner)):
+                       learner: Principal = Depends(require_learner)):
     deck = _drill_deck(code, learner)
     try:
         result = drill.score(deck, [drill.Answer(a.q, parse_given(a.given), a.ms) for a in payload.answers])
@@ -567,7 +568,7 @@ class RewardsOut(BaseModel):
 @router.get("/rewards", response_model=RewardsOut)
 @limiter.limit("60/minute")
 async def rewards_get(request: Request, db: AsyncSession = Depends(get_db),
-                      learner: User = Depends(require_learner)):
+                      learner: Principal = Depends(require_learner)):
     """Streak, right-in-a-row runs and achievements; an achievement reached since the last call is recorded now and
     its bonus stars added (listed in ``new`` once, for the kids screen to celebrate)."""
     return RewardsOut(**await rewards.summary(db, learner))
