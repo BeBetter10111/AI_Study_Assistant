@@ -6,7 +6,7 @@
   the learner answered at least one exercise (``skill_attempts``) or solved a homework question in the chat
   (``kid_activity.correct``). Today not done yet does not break the streak: it still counts from yesterday.
 
-Each achievement is earned once (``kid_rewards``) and then adds its bonus stars to ``users.kid_stars``. Nothing is
+Each achievement is earned once (``kid_rewards``) and then adds its bonus stars to ``kid_profiles.stars``. Nothing is
 counted in a separate table: the numbers are recomputed from what is already recorded, so they cannot drift.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.kids import family
-from app.models.models import KidActivity, KidReward, SkillAttempt, User
+from app.models import KidActivity, KidReward, SkillAttempt
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ async def earned_codes(session: AsyncSession, user_id: Any) -> Set[str]:
     return set((await session.execute(select(KidReward.code).where(KidReward.user_id == user_id))).scalars().all())
 
 
-async def summary(session: AsyncSession, user: User, award: bool = True) -> Dict[str, Any]:
+async def summary(session: AsyncSession, user: Any, award: bool = True) -> Dict[str, Any]:
     """Streak, combos and achievements; with ``award``, newly reached achievements are recorded and their stars added.
 
     ``new`` lists the achievements earned by this call (the kids screen celebrates them once).
@@ -137,9 +137,8 @@ async def summary(session: AsyncSession, user: User, award: bool = True) -> Dict
             new.append(a)
         if new:
             await session.commit()
-    stars = (await session.execute(select(User.kid_stars).where(User.id == user.id))).scalar_one_or_none()
     return {
-        "stars": int(stars or 0),
+        "stars": await family.stars_of(session, user.id),
         "streak": streak,
         "best_combo": best,
         "current_combo": current,
