@@ -2,8 +2,8 @@
 import json
 
 import pytest
+from asa_common.rate_limiter import limiter
 
-from app.api.security.rate_limiter import limiter
 from app.kids import english, grammar, math1, phonics, reading, skill_report, spelling, tv_practice
 
 PW = "firstpassword1"
