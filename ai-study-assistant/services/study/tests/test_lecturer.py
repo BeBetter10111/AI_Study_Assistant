@@ -2,9 +2,9 @@
 import io
 
 import pytest
+from asa_common.rate_limiter import limiter
 
 import app.api.endpoints.lecturer as lec
-from app.api.security.rate_limiter import limiter
 from app.exams import logic
 
 PW = "firstpassword1"
@@ -21,7 +21,7 @@ def _patch(monkeypatch):
     monkeypatch.setattr(limiter, "enabled", False)
 
 
-def _fake_generate(payload, owner_id):
+def _fake_generate(payload, hits):
     if payload.qtype == "mcq":
         return [{"question": f"MCQ {payload.topic} {i}?", "options": ["a", "b", "c", "d"], "correct_index": i % 4,
                  "answer_key": ["a", "b", "c", "d"][i % 4], "explanation": "x", "rubric": None, "source_ref": "Page 2"}
@@ -42,26 +42,24 @@ async def _gen(client, headers, **kw):
 
 # ---- generation (real _generate_items with fake retrieval + LLM) -----------------------------------------------
 def test_generate_items_cleans_llm_output(monkeypatch):
-    monkeypatch.setattr(lec.vector_store, "search_similar_chunks",
-                        lambda **k: [{"content": "ctx", "page_number": 4}])
     out = {"questions": [
         {"question": "OK?", "options": ["a", "b"], "correct_index": 1, "explanation": "e"},
         {"question": "bad index", "options": ["a", "b"], "correct_index": 7, "explanation": "e"},
         {"question": "dup options", "options": ["a", "A"], "correct_index": 0, "explanation": "e"},
     ]}
     monkeypatch.setattr(lec.llm_engine, "generate_structured_output", lambda **k: out)
-    items = lec._generate_items(lec.BankGenerateRequest(topic="Stack", count=5), "owner")
+    items = lec._generate_items(lec.BankGenerateRequest(topic="Stack", count=5), [{"content": "ctx", "page_number": 4}])
     assert len(items) == 1 and items[0]["answer_key"] == "b" and items[0]["source_ref"] == "Page 4"
 
 
 def test_generate_open_items_normalise_rubric_to_requested_points(monkeypatch):
-    monkeypatch.setattr(lec.vector_store, "search_similar_chunks", lambda **k: [{"content": "ctx", "slide_number": 2}])
     out = {"questions": [{"question": "Giải thích?", "model_answer": "mẫu", "rubric": [
         {"criterion": "a", "max_points": 3, "full": "", "partial": "", "none": ""},
         {"criterion": "b", "max_points": 1, "full": "", "partial": "", "none": ""}]},
         {"question": "no rubric", "model_answer": "x", "rubric": []}]}
     monkeypatch.setattr(lec.llm_engine, "generate_structured_output", lambda **k: out)
-    items = lec._generate_items(lec.BankGenerateRequest(topic="T", qtype="essay", points=8, count=3), "owner")
+    items = lec._generate_items(lec.BankGenerateRequest(topic="T", qtype="essay", points=8, count=3),
+                                [{"content": "ctx", "slide_number": 2}])
     assert len(items) == 1 and sum(c["max_points"] for c in items[0]["rubric"]) == 8 and items[0]["source_ref"] == "Slide 2"
 
 
