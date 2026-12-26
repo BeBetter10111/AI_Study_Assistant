@@ -159,6 +159,10 @@ def embed_query(text: str) -> np.ndarray:
     return vector.copy()
 
 
+def embed_texts(texts: List[str]) -> np.ndarray:
+    return np.asarray(_get_embedding_model().encode(list(texts)), dtype=np.float32)
+
+
 def _sparse_text(content: str, title: Optional[str]) -> str:
     """Titles carry strong keyword signal, so they are indexed with the body."""
     return f"{title}\n{content}" if title else content
@@ -171,7 +175,7 @@ def _title_of(payload: Dict[str, Any]) -> Optional[str]:
 # Domain metadata from ChunkData.extra persisted in the Qdrant payload (whitelist).
 EXTRA_PAYLOAD_KEYS = (
     "content_format", "domain", "hierarchy_path", "article_key", "article", "clause",
-    # Shared textbook library (app/kids/library.py)
+    # Shared textbook library (app/lessons.py)
     "library", "grade", "subject", "series", "lesson", "lesson_title",
 )
 
@@ -199,52 +203,6 @@ def expanded_query_text(query: str, expansion_terms: Optional[List[str]]) -> str
     """Query text used for retrieval when entity linking added synonyms (brand -> ingredient ...)."""
     terms = [t for t in (expansion_terms or []) if t and t.lower() not in query.lower()]
     return f"{query} ({'; '.join(terms)})" if terms else query
-
-
-def _owner_match(owner_id: Any):
-    """Qdrant match for one owner id, or for any of several (a family sharing its personal documents)."""
-    from qdrant_client.http import models as qdrant_models
-
-    if isinstance(owner_id, (list, tuple, set, frozenset)):
-        return qdrant_models.MatchAny(any=[str(o) for o in owner_id])
-    return qdrant_models.MatchValue(value=str(owner_id))
-
-
-def library_filter(scope: Any):
-    """Qdrant filter for the library textbooks a learner may read (``app.kids.library.LibraryScope``)."""
-    from qdrant_client.http import models as qdrant_models
-
-    must = [
-        qdrant_models.FieldCondition(key="library", match=qdrant_models.MatchValue(value=True)),
-        qdrant_models.FieldCondition(key="grade", match=qdrant_models.MatchValue(value=int(scope.grade))),
-    ]
-    allowed = scope.allowed_series()
-    if allowed is not None:
-        must.append(qdrant_models.Filter(should=[
-            qdrant_models.FieldCondition(key="series", match=qdrant_models.MatchAny(any=allowed)),
-            qdrant_models.IsEmptyCondition(is_empty=qdrant_models.PayloadField(key="series")),
-        ]))
-    return qdrant_models.Filter(must=must)
-
-
-def _search_access_filter(owner_id: Any, library: Any, managed_library_owner: Optional[str]):
-    """Mirror the personal/family and textbook rules in app.kids.library for study requests."""
-    from qdrant_client.http import models as models
-
-    if owner_id is None:
-        return None
-    owned = models.FieldCondition(key="owner_id", match=_owner_match(owner_id))
-    if library is None and isinstance(owner_id, str):
-        return owned  # Existing owner-only consumers outside the family study flow.
-
-    is_library = models.FieldCondition(key="library", match=models.MatchValue(value=True))
-    allowed = [models.Filter(must=[owned], must_not=[is_library])]
-    if library is not None:
-        allowed.append(library_filter(library))
-    if managed_library_owner is not None:
-        admin = models.FieldCondition(key="owner_id", match=_owner_match(managed_library_owner))
-        allowed.append(models.Filter(must=[admin, is_library]))
-    return models.Filter(should=allowed)
 
 
 def _revision_filter(revision: int):
@@ -518,27 +476,17 @@ class VectorStoreManager:
         self,
         query: str,
         limit: int = 4,
-        document_id: Optional[str] = None,
-        owner_id: Optional[str | List[str]] = None,
         fetch_k: Optional[int] = None,
         alpha: Optional[float] = None,
         expansion_terms: Optional[List[str]] = None,
-        library: Optional[Any] = None,
-        managed_library_owner: Optional[str] = None,
-        published: dict[str, int] | None = None,
+        *,
+        published: dict[str, int],
     ) -> List[Dict[str, Any]]:
         """Hybrid dense + BM25 retrieval, RRF fusion, cross-encoder re-ranking.
 
         :param query: User query (any language)
         :param limit: Final number of results to return
-        :param document_id: Filter to a specific document (optional).
-                            When supplied together with owner_id both conditions
-                            must match (AND logic) so a user can only search
-                            within their own document.
-        :param owner_id: UUID of the calling user, or a list of owners of readable personal documents.
-                         Should always be set for
-                         authenticated endpoints — omit only for internal/admin
-                         tooling that intentionally operates across all users.
+        :param published: {document id: revision} the caller may read; nothing else is searched
         :param fetch_k: Candidates fetched per leg (default ``settings.rag_fetch_k``)
         :param alpha: Weight of the dense leg in the fusion, 0..1
                       (default ``settings.rag_hybrid_alpha``; 1.0 = dense only,
@@ -546,11 +494,9 @@ class VectorStoreManager:
         :param expansion_terms: Synonyms / canonical names from entity linking (e.g. the active
                       ingredient of a brand-name drug). Added to the dense, BM25 and re-ranker
                       query text; the caller keeps the original query for caching/prompting.
-        :param library: Grade and series of the textbooks the learner may read.
-        :param managed_library_owner: Administrator who can also search their own library uploads.
         :return: Result dicts sorted by relevance; ``score`` is in [0, 1].
         """
-        if not query or not query.strip() or published == {}:
+        if not query or not query.strip() or not published:
             return []
         query = expanded_query_text(query, expansion_terms)
         limit = max(1, limit)
@@ -562,22 +508,7 @@ class VectorStoreManager:
 
             self._ensure_collection()
 
-            # Build a Qdrant Filter that enforces ownership + optional doc scope.
-            # Using "must" (AND) so ALL conditions must match simultaneously.
-            must_conditions = []
-            access = _search_access_filter(owner_id, library, managed_library_owner)
-            if access is not None:
-                must_conditions.append(access)
-            if published is not None:
-                must_conditions.append(_published_filter(published))
-            if document_id:
-                must_conditions.append(
-                    qdrant_models.FieldCondition(
-                        key="document_id",
-                        match=qdrant_models.MatchValue(value=str(document_id)),
-                    )
-                )
-            query_filter = qdrant_models.Filter(must=must_conditions) if must_conditions else None
+            query_filter = _published_filter(published)
 
             requests = []
             if alpha > 0:
@@ -667,12 +598,9 @@ class VectorStoreManager:
     def expand_legal_articles(
         self,
         hits: List[Dict[str, Any]],
-        owner_id: Optional[str | List[str]] = None,
         max_extra: Optional[int] = None,
         *,
-        library: Optional[Any] = None,
-        managed_library_owner: Optional[str] = None,
-        published: dict[str, int] | None = None,
+        published: dict[str, int],
     ) -> List[Dict[str, Any]]:
         """Return ``hits`` where each retrieved legal article is completed with its other clauses.
 
@@ -682,7 +610,7 @@ class VectorStoreManager:
         At most ``max_extra`` chunks are added (``RAG_LEGAL_EXPAND_MAX_CHUNKS``). Fail-open.
         """
         budget = settings.rag_legal_expand_max_chunks if max_extra is None else max_extra
-        if published == {}:
+        if not published:
             return []
         if budget <= 0 or not any(h.get("article_key") for h in hits):
             return hits
@@ -690,7 +618,6 @@ class VectorStoreManager:
             from qdrant_client.http import models as qdrant_models
 
             self._ensure_collection()
-            access = _search_access_filter(owner_id, library, managed_library_owner)
             seen = {(h.get("document_id"), h.get("chunk_index")) for h in hits}
             groups: Dict[tuple, List[Dict[str, Any]]] = {}
             out: List[Any] = []
@@ -713,12 +640,9 @@ class VectorStoreManager:
                     qdrant_models.FieldCondition(key="article_key",
                                                  match=qdrant_models.MatchValue(value=str(akey))),
                 ]
-                if access is not None:
-                    must.append(access)
-                if published is not None:
-                    if gkey[0] not in published:
-                        continue
-                    must.append(_revision_filter(published[gkey[0]]))
+                if gkey[0] not in published:
+                    continue
+                must.append(_revision_filter(published[gkey[0]]))
                 points, _ = self.client.scroll(
                     collection_name=self.collection_name,
                     scroll_filter=qdrant_models.Filter(must=must),
@@ -752,12 +676,9 @@ class VectorStoreManager:
     def expand_textbook_continuations(
         self,
         hits: List[Dict[str, Any]],
-        owner_id: Optional[str | List[str]] = None,
         max_extra: Optional[int] = None,
         *,
-        library: Optional[Any] = None,
-        managed_library_owner: Optional[str] = None,
-        published: dict[str, int] | None = None,
+        published: dict[str, int],
     ) -> List[Dict[str, Any]]:
         """Insert, right after each retrieved textbook chunk, the chunk that follows it in the book.
 
@@ -766,7 +687,7 @@ class VectorStoreManager:
         (``RAG_LIBRARY_EXPAND_NEXT_CHUNKS``), best hits first. Non-library hits are untouched. Fail-open.
         """
         budget = settings.rag_library_expand_next_chunks if max_extra is None else max_extra
-        if published == {}:
+        if not published:
             return []
         if budget <= 0 or not any(h.get("library") and not h.get("is_summary") for h in hits):
             return hits
@@ -774,7 +695,6 @@ class VectorStoreManager:
             from qdrant_client.http import models as qdrant_models
 
             self._ensure_collection()
-            access = _search_access_filter(owner_id, library, managed_library_owner)
             seen = {(h.get("document_id"), h.get("chunk_index")) for h in hits}
             texts = {" ".join((h.get("content") or "").split()).lower() for h in hits}
             following: Dict[int, Dict[str, Any]] = {}
@@ -790,12 +710,9 @@ class VectorStoreManager:
                     qdrant_models.FieldCondition(key="document_id", match=qdrant_models.MatchValue(value=str(doc))),
                     qdrant_models.FieldCondition(key="chunk_index", match=qdrant_models.MatchValue(value=nxt)),
                 ]
-                if access is not None:
-                    must.append(access)
-                if published is not None:
-                    if doc not in published:
-                        continue
-                    must.append(_revision_filter(published[doc]))
+                if doc not in published:
+                    continue
+                must.append(_revision_filter(published[doc]))
                 points, _ = self.client.scroll(
                     collection_name=self.collection_name,
                     scroll_filter=qdrant_models.Filter(must=must),
