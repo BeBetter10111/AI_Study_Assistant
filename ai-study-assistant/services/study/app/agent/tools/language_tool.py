@@ -110,7 +110,7 @@ def _check_languagetool(text: str, language: str = "en-US") -> LanguageResult:
 
 
 def _check_llm(text: str, question: str) -> LanguageResult:
-    from app.core.llm_engine import llm_engine
+    from asa_common.llm_engine import llm_engine
 
     system = (
         "You are a language tutor. Correct the learner's text. "
