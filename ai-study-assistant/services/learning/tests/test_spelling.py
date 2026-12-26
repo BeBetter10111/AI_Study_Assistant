@@ -5,12 +5,12 @@ import unicodedata
 import uuid
 
 import pytest
+from asa_common.rate_limiter import limiter
 from sqlalchemy import select
 
 import app.core.database as coredb
-from app.api.security.rate_limiter import limiter
 from app.kids import skill_report, spelling, tv_practice
-from app.models.models import SkillAttempt
+from app.models import SkillAttempt
 
 PW = "firstpassword1"
 
