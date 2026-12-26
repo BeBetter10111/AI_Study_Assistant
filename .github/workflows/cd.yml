@@ -1,0 +1,130 @@
+name: CD
+
+# tests -> images on GHCR -> staging -> production (after an approval).
+#
+# Off until the repository variable DEPLOY_ENABLED is "true" (Settings > Secrets and variables > Actions > Variables);
+# without it only the images are built. Also needed there:
+#   secrets    STAGING_HOST, STAGING_USER, STAGING_SSH_KEY, PROD_HOST, PROD_USER, PROD_SSH_KEY
+#   variables  STAGING_URL, PROD_URL (the address of the gateway), VITE_API_BASE_URL (<PROD_URL>/api, built into the web app)
+#   environment "production" with "Required reviewers": GitHub waits for their approval
+# On the server: /opt/myapp/.env. scripts/deploy.sh does the rest.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+env:
+  APP_DIR: /opt/myapp
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - {name: identity, context: ., file: services/identity/Dockerfile}
+          - {name: study, context: ., file: services/study/Dockerfile, target: service}
+          - {name: learning, context: ., file: services/learning/Dockerfile}
+          - {name: practice, context: ., file: services/practice/Dockerfile}
+          - {name: document_index, context: ., file: services/document_index/Dockerfile}
+          - {name: judge, context: services/judge, file: services/judge/Dockerfile}
+          - {name: frontend, context: frontend, file: frontend/Dockerfile, target: prod}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.name }}
+          # The full commit id is what gets deployed.
+          tags: |
+            type=raw,value=${{ github.sha }}
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ai-study-assistant/${{ matrix.context }}
+          file: ai-study-assistant/${{ matrix.file }}
+          target: ${{ matrix.target }}
+          build-args: ${{ matrix.name == 'frontend' && format('VITE_API_BASE_URL={0}', vars.VITE_API_BASE_URL) || '' }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: deploy to ${{ matrix.environment }}
+    needs: images
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      max-parallel: 1       # staging first; a failure there cancels production
+      matrix:
+        environment: [staging, production]
+    environment: ${{ matrix.environment }}
+    env:
+      HOST: ${{ matrix.environment == 'production' && secrets.PROD_HOST || secrets.STAGING_HOST }}
+      SSH_USER: ${{ matrix.environment == 'production' && secrets.PROD_USER || secrets.STAGING_USER }}
+      SSH_KEY: ${{ matrix.environment == 'production' && secrets.PROD_SSH_KEY || secrets.STAGING_SSH_KEY }}
+      BASE_URL: ${{ matrix.environment == 'production' && vars.PROD_URL || vars.STAGING_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy the Compose files and what they mount
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.SSH_USER }}
+          key: ${{ env.SSH_KEY }}
+          source: "ai-study-assistant/docker-compose.yml,ai-study-assistant/docker-compose.prod.yml,ai-study-assistant/gateway,ai-study-assistant/infra,ai-study-assistant/scripts"
+          target: ${{ env.APP_DIR }}
+          strip_components: 1
+
+      # Waits until every service is healthy and the judge's sandbox has proved that it isolates.
+      - name: Deploy
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.SSH_USER }}
+          key: ${{ env.SSH_KEY }}
+          command_timeout: 30m
+          script: |
+            set -e
+            cd ${{ env.APP_DIR }}
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+            sh scripts/deploy.sh ${{ github.sha }} ghcr.io/${{ github.repository }}/
+
+      - name: Smoke test
+        id: smoke
+        run: bash ai-study-assistant/scripts/smoke_test.sh
+
+      - name: Back to the version before
+        if: failure() && steps.smoke.outcome == 'failure'
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ env.HOST }}
+          username: ${{ env.SSH_USER }}
+          key: ${{ env.SSH_KEY }}
+          command_timeout: 30m
+          script: cd ${{ env.APP_DIR }} && sh scripts/deploy.sh --rollback
