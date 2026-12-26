@@ -1,0 +1,7 @@
+# The build context of the service images: only the code they copy.
+*
+!libs/asa_common
+!services
+**/__pycache__
+**/tests
+**/.env*
