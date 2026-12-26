@@ -3,14 +3,14 @@ import uuid
 from datetime import date, timedelta
 
 import pytest
+from asa_common.rate_limiter import limiter
 from sqlalchemy import select
 
 import app.core.database as coredb
-from app.api.security.rate_limiter import limiter
 from app.kids import family as kid_family
 from app.kids import flashcards as fc
 from app.kids import worksheet as ws
-from app.models.models import Flashcard
+from app.models import Flashcard
 
 PW = "firstpassword1"
 TODAY = date(2026, 12, 2)
