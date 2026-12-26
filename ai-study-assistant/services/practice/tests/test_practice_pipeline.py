@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.models.models import Base, Problem, ProblemGenerationJob
+from app.models import Base, Problem, ProblemGenerationJob
 from app.practice.authoring import jobs
 from app.practice.authoring.agents import (
     ArbiterDecision,
@@ -17,8 +17,7 @@ from app.practice.authoring.agents import (
     SolutionDraft,
 )
 from app.practice.authoring.pipeline import PipelineError, ProblemPipeline
-from app.practice.judge_client import LocalJudgeClient
-from tests.practice_fixtures import _sqlite_savepoint_fix
+from tests.practice_fixtures import LocalJudgeClient, _sqlite_savepoint_fix
 
 DRAFT = {
     "title": "Số lớn nhất", "statement_md": "Cho n số nguyên, in số lớn nhất.",
