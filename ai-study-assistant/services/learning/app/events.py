@@ -15,6 +15,7 @@ from app.models import (
     ClassExamAttempt,
     DrillRun,
     EloRating,
+    FailedEvent,
     Flashcard,
     KidActivity,
     KidProfile,
