@@ -170,6 +170,7 @@ class Relay(_Housekeeping):
     async def forever(self) -> None:
         while True:
             self._wake.clear()
+            await self.purge_hourly()
             try:
                 if await self.publish_once():
                     continue
