@@ -293,7 +293,14 @@ class Consumer(_Housekeeping):
                 wait = retry_wait_ms(attempts, first_ms)
                 if entry["time_since_delivered"] < wait or done >= RETRIES_PER_ROUND:
                     continue
-            await self.client.xack(settings.events_stream, self.group, message_id)
+                # Only one instance gets it: claiming resets the idle time.
+                for _, fields in await self.client.xclaim(stream, self.group, self.name, wait, [message_id]):
+                    done += 1
+                    if fields:
+                        await self._process(message_id, fields, attempts + 1)
+            if len(page) < 100:
+                return
+            start = "(" + page[-1]["message_id"]
 
     async def read_once(self, block_ms: Optional[int] = 5000, retry_idle_ms: int = RETRY_IDLE_MS) -> None:
         stale = await self.client.xautoclaim(settings.events_stream, self.group, self.name, retry_idle_ms, count=20)
