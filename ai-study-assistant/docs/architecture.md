@@ -35,7 +35,7 @@ is down the answer is 503, not 401: the web app keeps the user signed in.
 | Caller | Called | For |
 |---|---|---|
 | all | identity | the account behind a token, names |
-| learning | identity | classes and pupils, linking a child, time limits, alert e-mails |
+| learning | identity | classes and pupils, linking a child, time limits |
 | study | learning | before a child's chat: is the time used up, is there an exercise to answer with |
 | learning | study | a child's recent questions, for the family report |
 | practice | study | passages for a hint; study checks the access |
