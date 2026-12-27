@@ -25,3 +25,5 @@ async def safety_mail(payload: Dict) -> None:
 consumer = Consumer("identity", lambda: coredb.async_session(), ProcessedEvent, FailedEvent,
                     actions={SAFETY_MAIL: safety_mail})
 
+if __name__ == "__main__":
+    command(relay, consumer)
