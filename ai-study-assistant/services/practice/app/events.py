@@ -7,6 +7,7 @@ from sqlalchemy import delete, update
 
 from app.core import database as coredb
 from app.models import (
+    FailedEvent,
     HintRequest,
     Problem,
     ProblemGenerationJob,
