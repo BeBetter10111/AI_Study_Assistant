@@ -29,6 +29,7 @@ async def env(tmp_path, monkeypatch):
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     client = redis_for_events()
     yield sessions, client
+    await client.flushall()
     await client.aclose()
     await engine.dispose()
 
