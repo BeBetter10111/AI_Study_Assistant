@@ -24,6 +24,7 @@ from app.models import (
     SafetyAlert,
     SkillAttempt,
 )
+from app.outbox import relay
 from app.school import photo
 
 logger = logging.getLogger(__name__)
