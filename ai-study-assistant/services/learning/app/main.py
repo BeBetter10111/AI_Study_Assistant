@@ -30,7 +30,8 @@ async def startup() -> None:
 
 
 app = create_app(
-    "learning", engine=lambda: coredb.engine, startup=startup, background=[consumer.forever, photo.purge_forever],
+    "learning", engine=lambda: coredb.engine, startup=startup,
+    background=[relay.forever, consumer.forever, photo.purge_forever],
     # Photos of a practice test done on paper (pupil: …/photos, teacher: …/papers).
     upload_limits=[(r"/api/(?:school/exams/[^/]+/photos|teacher/exams/[^/]+/papers)", photo.MAX_BODY_BYTES)],
 )
