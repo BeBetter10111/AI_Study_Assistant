@@ -217,4 +217,4 @@ class ExamPaper(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
-EventOutbox, ProcessedEvent = event_tables(Base)
+EventOutbox, ProcessedEvent, FailedEvent = event_tables(Base)
