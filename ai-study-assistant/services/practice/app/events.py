@@ -30,4 +30,7 @@ async def user_deleted(db, payload: Dict) -> None:
         await db.execute(delete(model).where(model.user_id == uid))
 
 
-consumer = Consumer("practice", lambda: coredb.async_session(), ProcessedEvent, {USER_DELETED: user_deleted})
+consumer = Consumer("practice", lambda: coredb.async_session(), ProcessedEvent, FailedEvent, {USER_DELETED: user_deleted})
+
+if __name__ == "__main__":
+    command(consumer=consumer)
