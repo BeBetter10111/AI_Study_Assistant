@@ -236,13 +236,6 @@ class FakeIdentity:
             child.parent_id = child.daily_limit_min = None
             return {}
 
-        @app.post("/internal/v1/safety-mail")
-        async def safety_mail(body: Dict = Body()):
-            child = self._user(body["child_id"])
-            if child.parent_id:
-                self.mails.append((self.users[child.parent_id].email, child.full_name, body["label"]))
-            return {}
-
         @app.get("/internal/v1/classes")
         async def classes(teacher_id: Optional[uuid.UUID] = None, class_id: Optional[uuid.UUID] = None,
                           school_year: Optional[str] = None, grade: Optional[int] = None):
