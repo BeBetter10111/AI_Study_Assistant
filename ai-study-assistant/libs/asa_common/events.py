@@ -7,6 +7,7 @@
   wait and, after ``MAX_ATTEMPTS`` (about a day), put into ``failed_events`` for a person to look at.
 * Operating it: ``python -m app.events report | retry EVENT_ID | replay --hours N`` in the service's container.
 """
+import argparse
 import asyncio
 import hashlib
 import hmac
