@@ -2,7 +2,6 @@
 import uuid
 from datetime import timedelta
 
-import fakeredis.aioredis
 import pytest
 from sqlalchemy import Column, String, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
