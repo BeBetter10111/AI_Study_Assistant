@@ -195,9 +195,9 @@ async def record_turn(session, user_id: Any, intent: str) -> None:
 
 
 # --- Safety ----------------------------------------------------------------------------------------------------
-async def add_safety(session, user_id: Any, category: str, linked: bool) -> bool:
-    """Count the event and, for a child linked to a parent, leave an alert (the caller commits). True: also e-mail
-    the parent once committed (``email_parent``)."""
+async def add_safety(session, user_id: Any, category: str, linked: bool) -> None:
+    """Count the event and, for a child linked to a parent, leave an alert; a serious one also e-mails the parent. The
+    caller commits: the alert and the order to send the e-mail are saved together, so neither can get lost."""
     uid = _uuid(user_id)
     await _bump(session, uid, safety=1)
     if linked:
