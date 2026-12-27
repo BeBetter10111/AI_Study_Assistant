@@ -32,3 +32,7 @@ async def _pupils(client):
     return linked, alone
 
 
+def _payload(child_id):
+    return {"child_id": str(child_id), "category": "self_harm", "label": "Buồn bã", "when": "10:00"}
+
+
