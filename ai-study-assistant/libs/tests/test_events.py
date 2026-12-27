@@ -1,5 +1,6 @@
 """Outbox -> Redis Stream -> consumer: nothing is lost, nothing is applied twice, forged events are ignored."""
 import uuid
+from datetime import timedelta
 
 import fakeredis.aioredis
 import pytest
