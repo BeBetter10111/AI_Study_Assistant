@@ -5,7 +5,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from asa_common.events import CHILD_SAFETY, CHILD_TURN
+from asa_common.events import CHILD_SAFETY, CHILD_TURN, SAFETY_MAIL
 from sqlalchemy import select
 
 import app.core.database as coredb
