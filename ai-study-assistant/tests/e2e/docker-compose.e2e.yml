@@ -6,6 +6,20 @@ services:
     command: python /e2e/fake_llm.py
     volumes: ["./tests/e2e:/e2e:ro"]
 
+  fake-smtp:
+    image: python:3.11-slim
+    init: true
+    command: python /e2e/fake_smtp.py
+    volumes: ["./tests/e2e:/e2e:ro"]
+
+  identity:
+    environment:
+      SMTP_HOST: fake-smtp
+      SMTP_PORT: "1025"
+      SMTP_USERNAME: ""
+      SMTP_FROM: asa@example.com
+      SMTP_USE_STARTTLS: "false"
+
   # Can be pulled without an account, which CI needs. It does not run as root, but a new volume belongs to root.
   minio:
     image: cgr.dev/chainguard/minio:latest
