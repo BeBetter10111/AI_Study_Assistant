@@ -28,6 +28,10 @@ RETRY_MAX_MS = 3_600_000
 MAX_ATTEMPTS = 30
 RETRIES_PER_ROUND = 20                  # so that many failing events do not hold up new ones
 STREAM_MAX_LENGTH = 100_000
+# A replayed event must still be known to its receivers: processed ids outlive the events that can be replayed.
+KEEP_OUTBOX = timedelta(days=14)
+KEEP_PROCESSED = timedelta(days=30)
+PURGE_EVERY_S = 3600
 
 USER_DELETED = "user.deleted"          # {"user_id"}
 CLASS_DELETED = "class.deleted"        # {"class_id"}
