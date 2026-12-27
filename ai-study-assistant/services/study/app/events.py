@@ -16,6 +16,7 @@ from app.models import (
     ExamAttempt,
     ExamPaper,
     ExamQuestion,
+    FailedEvent,
     ProcessedEvent,
     QuestionBankItem,
     QuizAttempt,
