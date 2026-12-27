@@ -12,7 +12,7 @@ import app.core.database as coredb
 from app.api.endpoints import kids_writing
 from app.config import settings
 from app.kids import family
-from app.models import SafetyAlert
+from app.models import EventOutbox, SafetyAlert
 from tests.family_fixtures import PW, linked_child, school_with_pupil
 from tests.family_fixtures import bearer as _bearer
 
