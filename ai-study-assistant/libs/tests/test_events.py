@@ -174,3 +174,29 @@ async def test_a_failed_event_rests_before_the_next_attempt(env):
     assert len(attempts) == 2
 
 
+async def test_an_event_that_keeps_failing_is_set_aside_and_holds_nothing_up(env, monkeypatch):
+    sessions, client = env
+    monkeypatch.setattr(events, "MAX_ATTEMPTS", 3)
+    relay, broken = events.Relay(sessions, Outbox, client), {"bad"}
+    await _send(sessions, relay, user_id="bad")
+    consumer = _consumer(sessions, client, _applying(broken))
+    await consumer.ensure_group()
+    await consumer.read_once(block_ms=None, retry_idle_ms=0)
+    await _send(sessions, relay, user_id="good")
+    await consumer.read_once(block_ms=None, retry_idle_ms=0)
+    assert await _applied(sessions) == 1 and await _rows(sessions, Failed) == []
+    await consumer.read_once(block_ms=None, retry_idle_ms=0)
+    [row] = await _rows(sessions, Failed)
+    assert (row.type, row.payload, row.error, row.attempts) == (events.USER_DELETED, {"user_id": "bad"}, "KeyError", 3)
+    assert (await client.xpending(settings.events_stream, "learning"))["pending"] == 0
+    assert str(row.id) in (text := await events.report(relay, consumer)) and "failed: 1" in text
+
+    with pytest.raises(KeyError):                              # still broken: it stays on the list
+        await consumer.retry(row.id)
+    assert len(await _rows(sessions, Failed)) == 1
+    broken.clear()
+    assert await consumer.retry(row.id)
+    assert await _applied(sessions) == 2 and await _rows(sessions, Failed) == []
+    assert not await consumer.retry(row.id)
+
+
