@@ -23,7 +23,10 @@ from sqlalchemy import JSON, Column, DateTime, Integer, String, Uuid, delete, fu
 from asa_common.config import settings
 
 logger = logging.getLogger(__name__)
-RETRY_IDLE_MS = 30_000
+RETRY_IDLE_MS = 30_000                  # the first wait; it doubles with every attempt
+RETRY_MAX_MS = 3_600_000
+MAX_ATTEMPTS = 30
+RETRIES_PER_ROUND = 20                  # so that many failing events do not hold up new ones
 STREAM_MAX_LENGTH = 100_000
 
 USER_DELETED = "user.deleted"          # {"user_id"}
