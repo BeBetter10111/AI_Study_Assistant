@@ -242,6 +242,15 @@ class Consumer(_Housekeeping):
         await self.apply(row.id, row.type, row.payload)
         return True
 
+    async def _give_up(self, event_id: uuid.UUID, kind: str, payload: Dict, error: str, attempts: int) -> None:
+        async with self.sessions() as db:
+            if not await self._known(db, event_id):
+                await db.merge(self.failed(id=event_id, type=kind, payload=payload, error=error[:100],
+                                           attempts=attempts, failed_at=_now()))
+                await db.commit()
+        logger.error("Gave up on event %s (%s) in %s after %d attempts (%s); see failed_events",
+                     event_id, kind, self.group, attempts, error)
+
     async def ensure_group(self) -> None:
         import redis
 
