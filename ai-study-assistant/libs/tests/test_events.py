@@ -150,3 +150,9 @@ def _applying(broken=()):
     return handler
 
 
+def test_the_wait_doubles_up_to_an_hour_and_covers_a_day():
+    waits = [events.retry_wait_ms(n) // 1000 for n in range(1, events.MAX_ATTEMPTS)]
+    assert waits[:4] == [30, 60, 120, 240] and max(waits) == waits[-1] == 3600
+    assert 20 * 3600 < sum(waits) < 26 * 3600
+
+
