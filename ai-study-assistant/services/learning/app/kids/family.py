@@ -20,7 +20,6 @@ from asa_common.events import SAFETY_MAIL
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from app import accounts
 from app.config import settings
 from app.core import database as coredb
 from app.models import KidActivity, KidProfile, SafetyAlert
