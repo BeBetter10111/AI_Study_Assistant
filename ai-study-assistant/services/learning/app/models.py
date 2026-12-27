@@ -239,4 +239,4 @@ class KidProfile(Base):
     stars   = Column(Integer, nullable=False, default=0)
 
 
-_, ProcessedEvent = event_tables(Base)
+EventOutbox, ProcessedEvent, FailedEvent = event_tables(Base)
