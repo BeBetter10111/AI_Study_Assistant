@@ -312,6 +312,7 @@ class Consumer(_Housekeeping):
     async def forever(self) -> None:
         ready = False
         while True:
+            await self.purge_hourly()
             try:
                 if not ready:
                     await self.ensure_group()
