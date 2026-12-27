@@ -4,7 +4,7 @@ from typing import List, Optional
 
 from asa_common.internal import require_service
 from asa_common.principal import InvalidToken, Principal
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
