@@ -322,3 +322,32 @@ class Consumer(_Housekeeping):
                 ready = False
                 logger.warning("Event consumer %s is waiting for Redis (%s)", self.group, type(exc).__name__)
                 await asyncio.sleep(3)
+
+
+async def report(relay: Optional[Relay], consumer: Optional[Consumer]) -> str:
+    lines = []
+    if relay is not None:
+        async with relay.sessions() as db:
+            waiting, oldest = (await db.execute(select(func.count(), func.min(relay.outbox.created_at))
+                                                .where(relay.outbox.published_at.is_(None)))).one()
+        lines.append(f"not sent yet: {waiting}" + (f" (oldest {oldest:%Y-%m-%d %H:%M})" if waiting else ""))
+    if consumer is not None:
+        import redis
+
+        consumer.client = consumer.client or redis_client()
+        try:
+            groups = await consumer.client.xinfo_groups(settings.events_stream)
+            pending = next((g["pending"] for g in groups if g["name"] == consumer.group), 0)
+        except redis.ResponseError:      # no event was ever sent
+            pending = 0
+        except redis.RedisError as exc:
+            pending = f"unknown, Redis does not answer ({type(exc).__name__})"
+        lines.append(f"received, waiting for another attempt: {pending}")
+        async with consumer.sessions() as db:
+            failed = (await db.scalars(select(consumer.failed).order_by(consumer.failed.failed_at))).all()
+        lines.append(f"failed: {len(failed)}")
+        lines += [f"  {row.id}  {row.type}  {row.error}  {row.attempts} attempts  {row.failed_at:%Y-%m-%d %H:%M}"
+                  for row in failed]
+    return "\n".join(lines)
+
+
