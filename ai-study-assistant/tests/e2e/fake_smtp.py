@@ -5,3 +5,7 @@ import json
 import socketserver
 
 
+class Session(socketserver.StreamRequestHandler):
+    def reply(self, text: str) -> None:
+        self.wfile.write(f"{text}\r\n".encode())
+
