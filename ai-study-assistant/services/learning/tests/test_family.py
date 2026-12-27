@@ -187,7 +187,7 @@ async def test_safety_alert_reaches_the_parent(app_client, accounts, category, l
     alert = report["alerts"][0]
     assert alert["category"] == category and alert["serious"] is bool(label) and alert["seen"] is False
     assert report["days"][-1]["safety"] == 1
-    assert accounts.mails == ([("mom@example.com", "Bé An", label)] if label else [])      # serious -> e-mail
+    assert await _mails() == ([(kid["id"], label)] if label else [])      # serious -> e-mail
 
     await app_client.post(f"/api/family/children/{kid['id']}/alerts/seen", headers=parent)
     assert (await app_client.get("/api/family/children", headers=parent)).json()[0]["unread_alerts"] == 0
