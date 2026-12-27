@@ -224,6 +224,10 @@ def test_safety_alert_survives_an_outage_of_the_learning_service(http, family):
 def test_the_alert_mail_survives_an_outage_of_identity_and_of_the_mail_server(http, family):
     _, child, child_id = family
 
+    def ordered():
+        return int(sql("learning", "SELECT count(*) FROM event_outbox WHERE type = 'safety.mail'"
+                                   " AND published_at IS NOT NULL"))
+
 def test_document_chat_and_quiz(http):
     learner = register(http, "learner", grade_level=6)
     with SAMPLE.open("rb") as file:
