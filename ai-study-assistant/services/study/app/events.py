@@ -46,4 +46,7 @@ async def user_deleted(db, payload: Dict):
     return after
 
 
-consumer = Consumer("study", lambda: coredb.async_session(), ProcessedEvent, {USER_DELETED: user_deleted})
+consumer = Consumer("study", lambda: coredb.async_session(), ProcessedEvent, FailedEvent, {USER_DELETED: user_deleted})
+
+if __name__ == "__main__":
+    command(relay, consumer)
