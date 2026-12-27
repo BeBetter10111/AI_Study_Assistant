@@ -39,10 +39,6 @@ async def unlink_child(parent: Principal, child: Principal) -> None:
     await identity.request("DELETE", f"/internal/v1/children/{child.id}", params={"parent_id": str(parent.id)})
 
 
-async def mail_parent(child_id: Any, label: str, when: str) -> None:
-    await identity.post("/internal/v1/safety-mail", {"child_id": str(child_id), "label": label, "when": when})
-
-
 # --- school ----------------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class SchoolClass:
