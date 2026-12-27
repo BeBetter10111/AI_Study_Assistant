@@ -273,3 +273,7 @@ def redis_for_events():
     class FakeRedis(fakeredis.aioredis.FakeRedis):
         """fakeredis leaves the age and the number of deliveries out of XPENDING."""
 
+        def __init__(self, **options):
+            super().__init__(**options)
+            self.deliveries: Dict[tuple, tuple] = {}
+
