@@ -13,7 +13,6 @@ from app import family
 from app.api.dependencies import get_db, user_from_token
 from app.api.endpoints.school_admin import class_out
 from app.config import settings
-from app.core.email import send_safety_alert_email
 from app.models import SchoolClass, User
 
 router = APIRouter(dependencies=[Depends(require_service("identity"))])
