@@ -18,7 +18,8 @@ async def startup() -> None:
     await ensure_schema(coredb.engine, Path(__file__).resolve().parents[1] / "migrations")
 
 
-app = create_app("identity", engine=lambda: coredb.engine, startup=startup, background=[relay.forever])
+app = create_app("identity", engine=lambda: coredb.engine, startup=startup,
+                 background=[relay.forever, consumer.forever])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(family.router, prefix="/api/family", tags=["family"])
 app.include_router(school.router, prefix="/api/school", tags=["school"])
