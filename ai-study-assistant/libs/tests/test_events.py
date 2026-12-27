@@ -12,7 +12,7 @@ from asa_common.config import settings
 from asa_common.testing import redis_for_events
 
 Base = declarative_base()
-Outbox, Processed = events.event_tables(Base)
+Outbox, Processed, Failed = events.event_tables(Base)
 
 
 class Applied(Base):
