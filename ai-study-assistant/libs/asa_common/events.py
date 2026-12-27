@@ -101,7 +101,31 @@ def redis_client():
     return aioredis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=3)
 
 
-class Relay:
+class _Housekeeping:
+    """Deletes old bookkeeping rows, at most once an hour."""
+    sessions: Callable
+    _next_purge = 0.0
+
+    def _expired(self):
+        raise NotImplementedError
+
+    async def purge(self) -> int:
+        async with self.sessions() as db:
+            deleted = (await db.execute(self._expired())).rowcount
+            await db.commit()
+            return deleted
+
+    async def purge_hourly(self) -> None:
+        if time.monotonic() < self._next_purge:
+            return
+        self._next_purge = time.monotonic() + PURGE_EVERY_S
+        try:
+            await self.purge()
+        except Exception as exc:  # noqa: BLE001 - next hour is early enough
+            logger.warning("Old event rows were not deleted (%s)", type(exc).__name__)
+
+
+class Relay(_Housekeeping):
     """Publishes the outbox. ``wake()`` after a commit sends at once instead of at the next poll."""
 
     def __init__(self, sessions: Callable, outbox: type, client=None):
