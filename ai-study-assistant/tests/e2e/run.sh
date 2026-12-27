@@ -28,5 +28,5 @@ export E2E_COMPOSE="docker compose -p asa-e2e --env-file $ENV_FILE -f docker-com
 [ -n "${KEEP:-}" ] || trap '$E2E_COMPOSE --profile tools down -v' EXIT
 
 $E2E_COMPOSE up -d --build --wait --wait-timeout 900 gateway identity study study-worker learning practice \
-  practice-worker document-index document-index-worker judge fake-llm
+  practice-worker document-index document-index-worker judge fake-llm fake-smtp
 ${PYTHON:-python} -m pytest -q -p no:cacheprovider tests/e2e "$@"
