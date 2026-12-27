@@ -226,7 +226,7 @@ async def test_writing_task_alerts_the_parent_once_per_draft(app_client, account
     data = await _report(app_client, parent, kid)
     assert [a["category"] for a in data["alerts"]] == ["self_harm"] and data["days"][-1]["safety"] == 1
     assert "muốn chết" not in json.dumps(data, ensure_ascii=False)
-    assert accounts.mails == [("mom@example.com", "Bé An", SAD)]
+    assert await _mails() == [(kid["id"], SAD)]
 
     await send("check", "Chú hàng xóm sờ vào người em.")          # another kind of event is a new alert
     assert {a["category"] for a in (await _report(app_client, parent, kid))["alerts"]} == {"self_harm", "abuse"}
