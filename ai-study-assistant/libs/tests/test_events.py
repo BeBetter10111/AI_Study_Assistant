@@ -269,3 +269,10 @@ async def test_only_old_and_finished_rows_are_deleted(env):
     assert events.KEEP_PROCESSED > events.KEEP_OUTBOX          # a replay must meet the ids of what was handled
 
 
+def test_the_command_line(env, capsys):
+    sessions, client = env
+    relay = events.Relay(sessions, Outbox, client)
+    events.command(relay, argv=["replay", "--hours", "2"])
+    assert "0 event(s)" in capsys.readouterr().out
+    with pytest.raises(SystemExit):                            # a service that sends nothing cannot replay
+        events.command(consumer=_consumer(sessions, client, _applying()), argv=["replay", "--hours", "2"])
