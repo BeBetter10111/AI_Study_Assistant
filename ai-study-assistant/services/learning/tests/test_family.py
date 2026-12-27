@@ -197,7 +197,16 @@ async def test_pupil_without_a_parent_is_counted_but_leaves_no_alert(app_client,
     await accounts.on_event(CHILD_SAFETY, {"user_id": str(uuid.uuid4()), "category": "self_harm", "linked": False})
     async with coredb.async_session() as db:
         assert (await db.scalars(select(SafetyAlert))).all() == []
-    assert accounts.mails == []
+    assert await _mails() == []
+
+
+async def test_the_alert_and_its_mail_are_saved_together_or_not_at_all(app_client):
+    async with coredb.async_session() as db:
+        await family.add_safety(db, uuid.uuid4(), "abuse", linked=True)
+        await db.rollback()
+    async with coredb.async_session() as db:
+        assert (await db.scalars(select(SafetyAlert))).all() == []
+    assert await _mails() == []
 
 
 async def test_writing_task_alerts_the_parent_once_per_draft(app_client, accounts):
