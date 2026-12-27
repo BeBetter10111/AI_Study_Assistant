@@ -67,5 +67,5 @@ async def class_deleted(db, payload: Dict):
     return _delete_photos(keys)
 
 
-consumer = Consumer("learning", lambda: coredb.async_session(), ProcessedEvent, {
+consumer = Consumer("learning", lambda: coredb.async_session(), ProcessedEvent, FailedEvent, {
     CHILD_TURN: child_turn, CHILD_SAFETY: child_safety, USER_DELETED: user_deleted, CLASS_DELETED: class_deleted})
