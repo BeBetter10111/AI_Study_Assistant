@@ -303,8 +303,7 @@ class Consumer(_Housekeeping):
             start = "(" + page[-1]["message_id"]
 
     async def read_once(self, block_ms: Optional[int] = 5000, retry_idle_ms: int = RETRY_IDLE_MS) -> None:
-        stale = await self.client.xautoclaim(settings.events_stream, self.group, self.name, retry_idle_ms, count=20)
-        await self._process(stale[1])
+        await self._retry_pending(retry_idle_ms)
         for _stream, messages in await self.client.xreadgroup(
                 self.group, self.name, {settings.events_stream: ">"}, count=50, block=block_ms) or []:
             await self._process(messages)
