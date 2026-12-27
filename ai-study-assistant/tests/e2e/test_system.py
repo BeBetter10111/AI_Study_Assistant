@@ -228,6 +228,29 @@ def test_the_alert_mail_survives_an_outage_of_identity_and_of_the_mail_server(ht
         return int(sql("learning", "SELECT count(*) FROM event_outbox WHERE type = 'safety.mail'"
                                    " AND published_at IS NOT NULL"))
 
+    def mails():
+        return [json.loads(line) for line in compose("logs", "--no-log-prefix", "fake-smtp").splitlines()
+                if line.startswith("{")]
+    before = ordered()
+    known = wait_for(lambda: len(m := mails()) >= before and len(m), "earlier mails") if before else 0
+    compose("stop", "learning")
+    try:
+        assert ask(http, child, "con muốn chết")[0]["intent"] == "safety"
+        compose("stop", "identity", "fake-smtp")
+        compose("up", "-d", "--no-deps", "learning")
+        wait_for(lambda: ordered() > before, "the order to send the mail")
+    finally:
+        compose("up", "-d", "--wait", "learning", "identity")
+    wait_for(lambda: "safety.mail" in compose("logs", "--since", "2m", "identity"), "the first attempt")
+    compose("up", "-d", "--wait", "fake-smtp")
+    mail = wait_for(lambda: len(m := mails()) > known and m[-1], "the mail", timeout=180)
+    assert mail["to"].startswith("parent_") and "chết" not in mail["text"] + mail["subject"]
+    assert child_id not in mail["text"]
+    wait_for(lambda: "waiting for another attempt: 0" in compose("exec", "-T", "identity", "python", "-m", "app.events",
+                                                                 "report"), "the end of the retries")
+    assert "failed: 0" in compose("exec", "-T", "identity", "python", "-m", "app.events", "report")
+
+
 def test_document_chat_and_quiz(http):
     learner = register(http, "learner", grade_level=6)
     with SAMPLE.open("rb") as file:
