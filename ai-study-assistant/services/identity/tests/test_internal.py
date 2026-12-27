@@ -5,7 +5,6 @@ import pytest
 from asa_common.principal import Principal
 from sqlalchemy import select
 
-import app.api.internal as internal
 import app.core.database as coredb
 from app.config import settings
 from app.core.passwords import pwd_context
