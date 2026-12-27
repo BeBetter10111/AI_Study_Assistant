@@ -198,18 +198,35 @@ class Consumer(_Housekeeping):
         self.handlers, self.actions, self.client = handlers or {}, actions or {}, client
         self.name = uuid.uuid4().hex
 
-    async def handle(self, fields: Dict[str, str]) -> None:
-        event_id, kind, payload = decode(fields)
-        handler = self.handlers.get(kind)
-        if handler is None:
-            return
-        async with self.sessions() as db:
-            if await db.get(self.processed, event_id) is not None:
-                return
-            db.add(self.processed(id=event_id))
-            await db.flush()
-            after = await handler(db, payload)
-            await db.commit()
+    def _expired(self):
+        return delete(self.processed).where(self.processed.processed_at < _now() - KEEP_PROCESSED)
+
+    async def _known(self, db, event_id: uuid.UUID) -> bool:
+        return await db.get(self.processed, event_id) is not None
+
+    async def _record(self, db, event_id: uuid.UUID) -> None:
+        db.add(self.processed(id=event_id))
+        await db.execute(delete(self.failed).where(self.failed.id == event_id))
+        await db.flush()
+
+    async def apply(self, event_id: uuid.UUID, kind: str, payload: Dict) -> None:
+        """Handle an event unless that was done before. Raises when it could not be handled."""
+        action, handler, after = self.actions.get(kind), self.handlers.get(kind), None
+        if action is not None:
+            async with self.sessions() as db:
+                if await self._known(db, event_id):
+                    return
+            await action(payload)
+            async with self.sessions() as db:
+                await self._record(db, event_id)
+                await db.commit()
+        elif handler is not None:
+            async with self.sessions() as db:
+                if await self._known(db, event_id):
+                    return
+                await self._record(db, event_id)
+                after = await handler(db, payload)
+                await db.commit()
         if after is not None:
             try:
                 await after()
