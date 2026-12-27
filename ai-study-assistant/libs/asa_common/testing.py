@@ -56,7 +56,6 @@ class FakeIdentity:
         FakeIdentity.current = self
         self.users: Dict[uuid.UUID, Account] = {}
         self.classes: Dict[uuid.UUID, SchoolClass] = {}
-        self.mails: List[tuple] = []        # (parent's e-mail, child's name, label)
         self.on_event: Optional[Callable[[str, Dict], Awaitable[None]]] = None
         self.app = FastAPI()
         self._public()
