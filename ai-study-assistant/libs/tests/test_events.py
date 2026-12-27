@@ -9,6 +9,7 @@ from sqlalchemy.orm import declarative_base
 
 from asa_common import events
 from asa_common.config import settings
+from asa_common.testing import redis_for_events
 
 Base = declarative_base()
 Outbox, Processed = events.event_tables(Base)
