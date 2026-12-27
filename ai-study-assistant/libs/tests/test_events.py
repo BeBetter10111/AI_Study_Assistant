@@ -215,3 +215,22 @@ async def test_an_action_is_repeated_until_it_works_and_then_never_again(env):
     sessions, client = env
     relay, calls = events.Relay(sessions, Outbox, client), []
 
+    async def action(payload):
+        calls.append(payload["child_id"])
+        if len(calls) == 1:
+            raise OSError("mail server is down")
+
+    async with sessions() as db:
+        relay.emit(db, events.SAFETY_MAIL, child_id="c")
+        await db.commit()
+    await relay.publish_once()
+    consumer = events.Consumer("identity", sessions, Processed, Failed, actions={events.SAFETY_MAIL: action}, client=client)
+    await consumer.ensure_group()
+    for _ in range(3):
+        await consumer.read_once(block_ms=None, retry_idle_ms=0)
+    assert calls == ["c", "c"]
+    assert await relay.replay(hours=1) == 1 and await relay.publish_once() == 1
+    await consumer.read_once(block_ms=None)
+    assert calls == ["c", "c"]
+
+
