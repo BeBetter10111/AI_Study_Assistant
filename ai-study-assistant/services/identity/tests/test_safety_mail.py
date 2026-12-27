@@ -52,3 +52,6 @@ async def test_a_mail_server_that_is_down_only_delays_the_mail(app_client, sent,
     monkeypatch.setattr(events.consumer, "client", client)
     await client.xadd(common.events_stream, bus.encode(uuid.uuid4(), bus.SAFETY_MAIL, _payload(linked["id"])))
 
+    def refuse(message):
+        raise smtplib.SMTPServerDisconnected("down")
+
