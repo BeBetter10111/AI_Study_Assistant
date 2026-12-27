@@ -47,7 +47,7 @@ async def _send(sessions, relay, **payload):
 
 
 def _consumer(sessions, client, handler, group="learning"):
-    return events.Consumer(group, sessions, Processed, {events.USER_DELETED: handler}, client=client)
+    return events.Consumer(group, sessions, Processed, Failed, {events.USER_DELETED: handler}, client=client)
 
 
 async def test_event_reaches_the_consumer_once(env):
