@@ -26,3 +26,6 @@ class Session(socketserver.StreamRequestHandler):
                 return
 
 
+if __name__ == "__main__":
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    socketserver.ThreadingTCPServer(("", 1025), Session).serve_forever()
