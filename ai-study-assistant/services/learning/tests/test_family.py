@@ -230,7 +230,7 @@ async def test_writing_task_alerts_the_parent_once_per_draft(app_client, account
 
     await send("check", "Chú hàng xóm sờ vào người em.")          # another kind of event is a new alert
     assert {a["category"] for a in (await _report(app_client, parent, kid))["alerts"]} == {"self_harm", "abuse"}
-    assert [m[2] for m in accounts.mails] == [SAD, HURT]
+    assert [label for _, label in await _mails()] == [SAD, HURT]
 
     await accounts.on_event(CHILD_SAFETY, {"user_id": kid["id"], "category": "self_harm", "linked": True})
     assert [m[2] for m in accounts.mails] == [SAD, HURT, SAD]     # chat always alerts
