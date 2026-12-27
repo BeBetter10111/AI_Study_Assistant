@@ -202,12 +202,9 @@ async def add_safety(session, user_id: Any, category: str, linked: bool) -> None
     await _bump(session, uid, safety=1)
     if linked:
         session.add(SafetyAlert(child_id=uid, category=category))
-    return linked and category in HIGH_SEVERITY
-
-
-async def email_parent(user_id: Any, category: str) -> None:
-    when = datetime.now(_local_tz()).strftime("%H:%M ngày %d/%m/%Y")
-    await accounts.mail_parent(user_id, CATEGORY_LABELS.get(category, category), when)
+        if category in HIGH_SEVERITY:
+            relay.emit(session, SAFETY_MAIL, child_id=uid, category=category, label=CATEGORY_LABELS[category],
+                       when=datetime.now(_local_tz()).strftime("%H:%M ngày %d/%m/%Y"))
 
 
 async def record_safety(user: Any, category: str, repeat_after: timedelta) -> None:
