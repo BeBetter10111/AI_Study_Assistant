@@ -36,3 +36,12 @@ def _payload(child_id):
     return {"child_id": str(child_id), "category": "self_harm", "label": "Buồn bã", "when": "10:00"}
 
 
+async def test_the_mail_goes_to_the_parent_only(app_client, sent):
+    linked, alone = await _pupils(app_client)
+    for child_id in (linked["id"], alone["id"], uuid.uuid4()):
+        await events.safety_mail(_payload(child_id))
+    [message] = sent
+    assert message["To"] == "mom@example.com" and "Bé 1" in message["Subject"]
+    assert "Buồn bã" in message.get_content() and "10:00" in message.get_content()
+
+
