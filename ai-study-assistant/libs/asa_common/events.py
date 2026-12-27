@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
-from sqlalchemy import JSON, Column, DateTime, String, Uuid, select
+from sqlalchemy import JSON, Column, DateTime, Integer, String, Uuid, delete, func, select, update
 
 from asa_common.config import settings
 
