@@ -51,7 +51,29 @@ stream. Every receiver remembers what it handled (`processed_events`), so an eve
 | `user.deleted` | identity | study, learning and practice delete what they hold about the user |
 | `class.deleted` | identity | learning deletes the tests, answers and photos of the class |
 | `child.turn` | study | learning counts the activity and the star |
-| `child.safety` | study | learning records the alert and informs the parents; the event has the kind of alert, never the child's words |
+| `child.safety` | study | learning records the alert; the event has the kind of alert, never the child's words |
+| `safety.mail` | learning | identity e-mails the parent about a serious alert |
+
+An event that fails is tried again after 30 seconds, then 1, 2, 4 … minutes, at most one hour apart. After 30 attempts (about
+a day) it moves to the table `failed_events` of the receiving service, and the service logs an `ERROR`. An outage of the
+mail server therefore only delays an alert e-mail. In rare cases a parent gets the same e-mail twice.
+
+Published events are kept for 14 days and the ids of handled events for 30 days. Unsent and failed events are never deleted
+automatically. Every service that sends or receives events has these commands:
+
+```bash
+docker compose exec learning python -m app.events report             # not sent, waiting for another attempt, failed
+docker compose exec learning python -m app.events retry EVENT_ID     # after fixing the cause of a failed event
+docker compose exec study    python -m app.events replay --hours 2   # senders only: after Redis lost data
+```
+
+Redis writes to disk once a second, so a crash can lose the last second of events. Run `replay` in `identity`, `study` and
+`learning` after such a crash. Receivers skip the events they already handled.
+
+**Why not Kafka or sagas?** Five kinds of events on one machine do not need a Kafka broker, which costs 0.5–1 GB of memory;
+the outbox would be needed with Kafka as well. No operation has to be undone across services, which is what a saga is for.
+Reconsider Kafka when the system runs on several machines, sends thousands of events per second, or needs a long event
+history. Reconsider sagas when an operation must succeed or be undone in several services, such as a payment.
 
 **LLM.** Services call one Ollama or vLLM server over HTTP (`LLM_BACKEND`, `OLLAMA_BASE_URL`, `VLLM_BASE_URL`). Each service
 limits its own parallel generations with `MAX_CONCURRENT_GENERATIONS` (study 2, learning 1, practice 1).
