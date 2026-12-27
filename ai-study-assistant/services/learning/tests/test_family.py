@@ -233,7 +233,7 @@ async def test_writing_task_alerts_the_parent_once_per_draft(app_client, account
     assert [label for _, label in await _mails()] == [SAD, HURT]
 
     await accounts.on_event(CHILD_SAFETY, {"user_id": kid["id"], "category": "self_harm", "linked": True})
-    assert [m[2] for m in accounts.mails] == [SAD, HURT, SAD]     # chat always alerts
+    assert [label for _, label in await _mails()] == [SAD, HURT, SAD]     # chat always alerts
 
 
 async def test_writing_alert_repeats_after_the_quiet_time(app_client, accounts, monkeypatch):
