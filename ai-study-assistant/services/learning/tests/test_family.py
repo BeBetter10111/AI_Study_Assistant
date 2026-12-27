@@ -166,6 +166,16 @@ async def test_report_counts_questions_hints_and_correct_answers_with_stars(app_
     assert (await app_client.get("/api/family/kid/status", headers=child)).json()["stars"] == 1
 
 
+async def _mails():
+    """The e-mails the identity service is asked to send, oldest first: (child, label)."""
+    async with coredb.async_session() as db:
+        rows = (await db.scalars(select(EventOutbox).order_by(EventOutbox.created_at))).all()
+    for row in rows:
+        assert row.type == SAFETY_MAIL and set(row.payload) == {"child_id", "category", "label", "when"}
+        assert "muốn chết" not in json.dumps(row.payload, ensure_ascii=False)
+    return [(row.payload["child_id"], row.payload["label"]) for row in rows]
+
+
 @pytest.mark.parametrize("category,label", [("self_harm", SAD), ("abuse", HURT), ("personal_info", None)])
 async def test_safety_alert_reaches_the_parent(app_client, accounts, category, label):
     parent = await _parent(app_client)
