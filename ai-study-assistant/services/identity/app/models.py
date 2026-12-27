@@ -92,4 +92,4 @@ class SchoolClass(Base):
     created_at  = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
-EventOutbox, ProcessedEvent = event_tables(Base)
+EventOutbox, ProcessedEvent, FailedEvent = event_tables(Base)
