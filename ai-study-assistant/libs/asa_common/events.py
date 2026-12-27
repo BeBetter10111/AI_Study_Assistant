@@ -261,15 +261,37 @@ class Consumer(_Housekeeping):
             if "BUSYGROUP" not in str(exc):
                 raise
 
-    async def _process(self, messages) -> None:
-        for message_id, fields in messages:
-            if fields:
-                try:
-                    await self.handle(fields)
-                except ValueError as exc:
-                    logger.error("Dropped a malformed event %s: %s", message_id, exc)
-                except Exception:  # noqa: BLE001 - stays pending; reclaimed after RETRY_IDLE_MS
-                    logger.exception("Event %s failed in %s; it will be retried", message_id, self.group)
+    async def _process(self, message_id: str, fields: Dict[str, str], attempt: int = 1) -> None:
+        try:
+            event = decode(fields)
+        except (KeyError, ValueError) as exc:
+            logger.error("Dropped a malformed event %s (%s)", message_id, type(exc).__name__)
+        else:
+            try:
+                if attempt > MAX_ATTEMPTS:      # the last attempt ended with the process, not with an error
+                    await self._give_up(*event, "Interrupted", attempt - 1)
+                else:
+                    try:
+                        await self.apply(*event)
+                    except Exception as exc:  # noqa: BLE001
+                        if attempt < MAX_ATTEMPTS:
+                            raise
+                        await self._give_up(*event, type(exc).__name__, attempt)
+            except Exception:  # noqa: BLE001 - stays pending
+                logger.exception("Event %s (%s) failed in %s (attempt %d); it will be retried",
+                                 event[0], event[1], self.group, attempt)
+                return
+        await self.client.xack(settings.events_stream, self.group, message_id)
+
+    async def _retry_pending(self, first_ms: int) -> None:
+        """Take over events that failed, here or in an instance that is gone, once they have rested long enough."""
+        stream, start, done = settings.events_stream, "-", 0
+        while done < RETRIES_PER_ROUND:
+            page = await self.client.xpending_range(stream, self.group, start, "+", 100)
+            for entry in page:
+                message_id, attempts = entry["message_id"], max(entry["times_delivered"], 1)
+                wait = retry_wait_ms(attempts, first_ms)
+                if entry["time_since_delivered"] < wait or done >= RETRIES_PER_ROUND:
                     continue
             await self.client.xack(settings.events_stream, self.group, message_id)
 
