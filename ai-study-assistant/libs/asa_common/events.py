@@ -64,7 +64,16 @@ def event_tables(base) -> Tuple[type, type, type]:
         id = Column(Uuid, primary_key=True)
         processed_at = Column(DateTime(timezone=True), nullable=False, default=_now)
 
-    return EventOutbox, ProcessedEvent
+    class FailedEvent(base):
+        __tablename__ = "failed_events"
+        id = Column(Uuid, primary_key=True)
+        type = Column(String(64), nullable=False)
+        payload = Column(JSON, nullable=False)
+        error = Column(String(100), nullable=False)      # the kind of error only: messages may hold personal data
+        attempts = Column(Integer, nullable=False)
+        failed_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+
+    return EventOutbox, ProcessedEvent, FailedEvent
 
 
 def _signature(event_id: str, kind: str, payload: str) -> str:
