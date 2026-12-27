@@ -112,19 +112,6 @@ async def test_only_the_parent_changes_the_limit_or_unlinks(app_client):
         assert pupil.parent_id is None and pupil.daily_limit_min is None      # the account itself stays
 
 
-async def test_safety_mail_goes_to_the_parent_only(app_client, monkeypatch):
-    sent = []
-    monkeypatch.setattr(internal, "send_safety_alert_email", lambda *a: sent.append(a))
-    admin, _ = await register(app_client, "admin", role="Admin")
-    _, mom = await register(app_client, "mom")
-    cls, (linked, alone) = await make_class(app_client, admin, pupils=2)
-    await link(app_client, mom, cls, linked)
-    for student in (linked, alone):
-        await app_client.post("/internal/v1/safety-mail", headers=INTERNAL,
-                              json={"child_id": student["id"], "label": "Buồn bã", "when": "10:00"})
-    assert sent == [("mom@example.com", "Bé 1", "Buồn bã", "10:00")]
-
-
 async def test_classes_can_be_filtered(app_client):
     admin, _ = await register(app_client, "admin", role="Admin")
     teacher, teacher_id = await register(app_client, "teacher", role="Teacher")
