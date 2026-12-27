@@ -4,7 +4,8 @@
   hints, exercises solved correctly, safety events. Days follow school time in Vietnam (UTC+7, no DST).
 * Daily time limit (``daily_limit_min``, kept by the identity service): once used up, chat answers with a fixed "time's up" reply.
 * Safety alerts (``safety_alerts``): category and time only. The child's words are never stored or logged; a
-  parent who needs to know more talks to the child. Self-harm and abuse also e-mail the parent (sent by the identity service).
+  parent who needs to know more talks to the child. Self-harm and abuse also e-mail the parent (event
+  ``safety.mail``; the identity service sends it).
 
 Chat turns and safety events of the chat arrive as events from the study service (app/events.py).
 """
