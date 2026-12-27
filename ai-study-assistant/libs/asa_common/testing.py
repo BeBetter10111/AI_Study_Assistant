@@ -282,3 +282,9 @@ def redis_for_events():
                 count = self.deliveries.get((group, message_id), (0, 0))[0]
                 self.deliveries[group, message_id] = count + 1, time.monotonic()
 
+        async def xreadgroup(self, groupname, *args, **options):
+            answer = await super().xreadgroup(groupname, *args, **options)
+            for _, messages in answer or []:
+                self._delivered(groupname, messages)
+            return answer
+
