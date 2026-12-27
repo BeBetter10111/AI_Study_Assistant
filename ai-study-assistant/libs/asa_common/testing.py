@@ -277,3 +277,8 @@ def redis_for_events():
             super().__init__(**options)
             self.deliveries: Dict[tuple, tuple] = {}
 
+        def _delivered(self, group, messages):
+            for message_id, _ in messages:
+                count = self.deliveries.get((group, message_id), (0, 0))[0]
+                self.deliveries[group, message_id] = count + 1, time.monotonic()
+
