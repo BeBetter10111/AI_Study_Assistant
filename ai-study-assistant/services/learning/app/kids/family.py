@@ -218,7 +218,7 @@ async def record_safety(user: Any, category: str, repeat_after: timedelta) -> No
                 SafetyAlert.created_at >= datetime.now(timezone.utc) - repeat_after).limit(1))
             if recent.first() is not None:
                 return
-            mail = await add_safety(session, user.id, category, is_child(user))
+            await add_safety(session, user.id, category, is_child(user))
             await session.commit()
         if mail:
             await email_parent(user.id, category)
