@@ -9,6 +9,7 @@ from app.api import internal
 from app.api.endpoints import family, kids_practice, kids_vietnamese, kids_writing, school, school_admin, teacher
 from app.core import database as coredb
 from app.events import consumer
+from app.outbox import relay
 from app.school import jobs, photo
 
 logger = logging.getLogger(__name__)
