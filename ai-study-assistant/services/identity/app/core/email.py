@@ -48,7 +48,8 @@ def send_password_reset_email(to_email: str, code: str) -> None:
 
 
 def send_safety_alert_email(to_email: str, child_name: str, category_label: str, when: str) -> None:
-    """Tell a parent that the safety screen caught something serious. The child's words are never included."""
+    """Tell a parent that the safety screen caught something serious. The child's words are never included.
+    Raises when the mail server does not take it: the caller tries again later."""
     if not settings.smtp_host:
         logger.warning("SMTP_HOST is empty - safety alert for a child of %s not e-mailed", to_email)
         return
