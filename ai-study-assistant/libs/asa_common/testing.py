@@ -260,3 +260,13 @@ def gateway_client(service: Any, fake: FakeIdentity) -> httpx.AsyncClient:
     """A client for ``service`` whose signed-in users live in ``fake``. Reset ``identity.transport`` afterwards."""
     identity.transport = httpx.ASGITransport(app=fake.app)
     return httpx.AsyncClient(transport=_Gateway(service, fake), base_url="http://test")
+
+
+def redis_for_events():
+    """Redis for the tests of the event consumer: in memory, or the (empty!) server named by TEST_REDIS_URL."""
+    import fakeredis.aioredis
+    import redis.asyncio as aioredis
+
+    if url := os.environ.get("TEST_REDIS_URL"):
+        return aioredis.from_url(url, decode_responses=True)
+
