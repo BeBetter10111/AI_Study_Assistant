@@ -3,7 +3,7 @@ import logging
 import uuid
 from typing import Dict
 
-from asa_common.events import CHILD_SAFETY, CHILD_TURN, CLASS_DELETED, USER_DELETED, Consumer
+from asa_common.events import CHILD_SAFETY, CHILD_TURN, CLASS_DELETED, USER_DELETED, Consumer, command
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
 
