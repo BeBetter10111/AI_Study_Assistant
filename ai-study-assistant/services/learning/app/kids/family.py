@@ -16,6 +16,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
+from asa_common.events import SAFETY_MAIL
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
