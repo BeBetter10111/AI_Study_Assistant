@@ -48,8 +48,8 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def event_tables(base) -> Tuple[type, type]:
-    """The two bookkeeping tables, in the calling service's own metadata: (EventOutbox, ProcessedEvent)."""
+def event_tables(base) -> Tuple[type, type, type]:
+    """The bookkeeping tables, in the calling service's own metadata: (EventOutbox, ProcessedEvent, FailedEvent)."""
 
     class EventOutbox(base):
         __tablename__ = "event_outbox"
