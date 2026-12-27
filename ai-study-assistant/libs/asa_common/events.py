@@ -41,6 +41,7 @@ SAFETY_MAIL = "safety.mail"            # {"child_id", "category", "label", "when
 
 AfterCommit = Optional[Callable[[], Awaitable[None]]]
 Handler = Callable[[Any, Dict], Awaitable[AfterCommit]]
+Action = Callable[[Dict], Awaitable[None]]
 
 
 def _now() -> datetime:
