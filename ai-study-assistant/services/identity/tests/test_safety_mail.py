@@ -16,3 +16,11 @@ from app.models import ProcessedEvent
 from tests.accounts import link, make_class, register
 
 
+@pytest.fixture
+def sent(monkeypatch):
+    messages = []
+    monkeypatch.setattr(settings, "smtp_host", "mail")
+    monkeypatch.setattr(email, "_send", messages.append)
+    return messages
+
+
