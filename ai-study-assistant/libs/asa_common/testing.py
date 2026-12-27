@@ -288,3 +288,8 @@ def redis_for_events():
                 self._delivered(groupname, messages)
             return answer
 
+        async def xclaim(self, name, groupname, *args, **options):
+            messages = await super().xclaim(name, groupname, *args, **options)
+            self._delivered(groupname, messages)
+            return messages
+
