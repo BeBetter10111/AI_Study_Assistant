@@ -2,7 +2,7 @@
 import uuid
 from typing import Dict
 
-from asa_common.events import USER_DELETED, Consumer, Relay
+from asa_common.events import USER_DELETED, Consumer, Relay, command
 from sqlalchemy import delete, select, update
 
 from app.core import database as coredb
