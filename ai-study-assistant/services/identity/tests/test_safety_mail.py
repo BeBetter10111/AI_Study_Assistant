@@ -24,3 +24,11 @@ def sent(monkeypatch):
     return messages
 
 
+async def _pupils(client):
+    admin, _ = await register(client, "admin", role="Admin")
+    _, mom = await register(client, "mom")
+    cls, (linked, alone) = await make_class(client, admin, pupils=2)
+    await link(client, mom, cls, linked)
+    return linked, alone
+
+
