@@ -211,3 +211,7 @@ async def test_an_event_that_kills_the_process_is_set_aside_without_another_atte
     assert [r.error for r in await _rows(sessions, Failed)] == ["Interrupted"] and await _applied(sessions) == 0
 
 
+async def test_an_action_is_repeated_until_it_works_and_then_never_again(env):
+    sessions, client = env
+    relay, calls = events.Relay(sessions, Outbox, client), []
+
