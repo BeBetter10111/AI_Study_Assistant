@@ -177,4 +177,4 @@ class ProblemGenerationJob(Base):
     finished_at = Column(DateTime(timezone=True), nullable=True)
 
 
-EventOutbox, ProcessedEvent = event_tables(Base)
+EventOutbox, ProcessedEvent, FailedEvent = event_tables(Base)
