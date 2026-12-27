@@ -220,7 +220,5 @@ async def record_safety(user: Any, category: str, repeat_after: timedelta) -> No
                 return
             await add_safety(session, user.id, category, is_child(user))
             await session.commit()
-        if mail:
-            await email_parent(user.id, category)
     except Exception:  # noqa: BLE001 - the child still gets the caring reply
         logger.exception("Could not record a safety alert")
