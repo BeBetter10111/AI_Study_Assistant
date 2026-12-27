@@ -9,7 +9,7 @@ from app.api.endpoints import auth, family, school, school_admin
 from app.config import settings
 from app.core import database as coredb
 from app.core.security_check import enforce_jwt_secret
-from app.events import relay
+from app.events import consumer, relay
 
 
 async def startup() -> None:
