@@ -134,3 +134,11 @@ async def test_forged_event_is_dropped(env):
     await consumer.ensure_group()
     await consumer.read_once(block_ms=None)
     assert (await client.xpending(settings.events_stream, "learning"))["pending"] == 0
+
+
+# --- Repeated failures ---------------------------------------------------------------------------------------------
+async def _rows(sessions, table):
+    async with sessions() as db:
+        return (await db.scalars(select(table))).all()
+
+
