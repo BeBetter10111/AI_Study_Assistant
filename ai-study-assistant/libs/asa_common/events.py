@@ -37,6 +37,7 @@ USER_DELETED = "user.deleted"          # {"user_id"}
 CLASS_DELETED = "class.deleted"        # {"class_id"}
 CHILD_TURN = "child.turn"              # {"user_id", "intent"}
 CHILD_SAFETY = "child.safety"          # {"user_id", "category", "linked": has a parent}: never the words
+SAFETY_MAIL = "safety.mail"            # {"child_id", "category", "label", "when"}: never the words
 
 AfterCommit = Optional[Callable[[], Awaitable[None]]]
 Handler = Callable[[Any, Dict], Awaitable[AfterCommit]]
