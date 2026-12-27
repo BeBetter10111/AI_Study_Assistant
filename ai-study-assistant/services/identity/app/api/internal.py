@@ -124,23 +124,6 @@ async def unlink_child(child_id: str, parent_id: uuid.UUID, db: AsyncSession = D
     return {}
 
 
-class SafetyMail(BaseModel):
-    child_id: uuid.UUID
-    label: str = Field(max_length=200)
-    when: str = Field(max_length=60)
-
-
-@router.post("/safety-mail")
-async def safety_mail(payload: SafetyMail, background: BackgroundTasks, db: AsyncSession = Depends(get_db)):
-    """E-mail the child's parent about a serious safety alert. The child's words are never part of it."""
-    child = await db.get(User, payload.child_id)
-    parent = await db.get(User, child.parent_id) if child is not None and child.parent_id else None
-    if parent is not None and parent.email:
-        background.add_task(send_safety_alert_email, parent.email, child.full_name or child.username, payload.label,
-                            payload.when)
-    return {}
-
-
 # --- classes ---------------------------------------------------------------------------------------------------------
 @router.get("/classes")
 async def classes(teacher_id: Optional[uuid.UUID] = None, class_id: Optional[uuid.UUID] = None,
