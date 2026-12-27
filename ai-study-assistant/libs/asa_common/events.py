@@ -145,6 +145,14 @@ class Relay(_Housekeeping):
         return delete(self.outbox).where(self.outbox.published_at.is_not(None),
                                          self.outbox.created_at < _now() - KEEP_OUTBOX)
 
+    async def replay(self, hours: float) -> int:
+        """Publish again what was published in the last hours, after Redis lost data. Receivers skip what they know."""
+        async with self.sessions() as db:
+            count = (await db.execute(update(self.outbox).where(
+                self.outbox.published_at >= _now() - timedelta(hours=hours)).values(published_at=None))).rowcount
+            await db.commit()
+            return count
+
     async def publish_once(self) -> int:
         self.client = self.client or redis_client()
         async with self.sessions() as db:
