@@ -156,3 +156,8 @@ def test_the_wait_doubles_up_to_an_hour_and_covers_a_day():
     assert 20 * 3600 < sum(waits) < 26 * 3600
 
 
+async def test_a_failed_event_rests_before_the_next_attempt(env):
+    sessions, client = env
+    await _send(sessions, events.Relay(sessions, Outbox, client), user_id="a")
+    attempts = []
+
