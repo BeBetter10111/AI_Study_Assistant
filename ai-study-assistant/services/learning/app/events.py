@@ -41,12 +41,7 @@ async def child_turn(db, payload: Dict):
 
 
 async def child_safety(db, payload: Dict):
-    if not await family.add_safety(db, payload["user_id"], payload["category"], payload["linked"]):
-        return None
-
-    async def after() -> None:
-        await family.email_parent(payload["user_id"], payload["category"])
-    return after
+    await family.add_safety(db, payload["user_id"], payload["category"], payload["linked"])
 
 
 async def user_deleted(db, payload: Dict):
