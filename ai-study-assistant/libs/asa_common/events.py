@@ -351,3 +351,22 @@ async def report(relay: Optional[Relay], consumer: Optional[Consumer]) -> str:
     return "\n".join(lines)
 
 
+def command(relay: Optional[Relay] = None, consumer: Optional[Consumer] = None, argv=None) -> None:
+    """``python -m app.events``: look at the events of one service and repair them."""
+    parser = argparse.ArgumentParser(prog="python -m app.events")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("report", help="events not sent yet, waiting for another attempt, and failed")
+    if consumer is not None:
+        commands.add_parser("retry", help="handle a failed event again").add_argument("event_id", type=uuid.UUID)
+    if relay is not None:
+        commands.add_parser("replay", help="send again what was sent in the last hours, after Redis lost data"
+                            ).add_argument("--hours", type=float, required=True)
+    args = parser.parse_args(argv)
+    if args.command == "report":
+        print(asyncio.run(report(relay, consumer)))
+    elif args.command == "replay":
+        print(f"{asyncio.run(relay.replay(args.hours))} event(s) will be sent again")
+    elif asyncio.run(consumer.retry(args.event_id)):
+        print("done")
+    else:
+        parser.exit(1, "There is no failed event with this id\n")
