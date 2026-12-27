@@ -234,3 +234,19 @@ async def test_an_action_is_repeated_until_it_works_and_then_never_again(env):
     assert calls == ["c", "c"]
 
 
+# --- Repair and clean-up -------------------------------------------------------------------------------------------
+async def test_events_redis_lost_can_be_sent_again(env):
+    sessions, client = env
+    relay = events.Relay(sessions, Outbox, client)
+    consumer = _consumer(sessions, client, _applying())
+    await consumer.ensure_group()
+    await _send(sessions, relay, user_id="seen")
+    await consumer.read_once(block_ms=None)
+    await _send(sessions, relay, user_id="lost")
+    await client.flushall()
+    await consumer.ensure_group()
+    assert await relay.replay(hours=2) == 2 and await relay.publish_once() == 2
+    await consumer.read_once(block_ms=None)
+    assert {r.id for r in await _rows(sessions, Applied)} == {"seen", "lost"}
+
+
