@@ -233,6 +233,15 @@ class Consumer(_Housekeeping):
             except Exception:  # noqa: BLE001 - e.g. files: their own sweep removes what is left
                 logger.exception("Cleanup after event %s (%s) failed", event_id, kind)
 
+    async def retry(self, event_id: uuid.UUID) -> bool:
+        """Handle an event from ``failed_events`` again; False: there is none with this id."""
+        async with self.sessions() as db:
+            row = await db.get(self.failed, event_id)
+        if row is None:
+            return False
+        await self.apply(row.id, row.type, row.payload)
+        return True
+
     async def ensure_group(self) -> None:
         import redis
 
