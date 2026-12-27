@@ -244,4 +244,4 @@ async def test_writing_alert_repeats_after_the_quiet_time(app_client, accounts, 
     for _ in range(2):
         await app_client.post("/api/kids/writing/check", headers=child,
                               json={"prompt": "wr_vat_nuoi", "text": "Em muốn chết."})
-    assert len(accounts.mails) == 2
+    assert len(await _mails()) == 2
