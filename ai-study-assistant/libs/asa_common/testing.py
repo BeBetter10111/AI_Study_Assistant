@@ -270,3 +270,6 @@ def redis_for_events():
     if url := os.environ.get("TEST_REDIS_URL"):
         return aioredis.from_url(url, decode_responses=True)
 
+    class FakeRedis(fakeredis.aioredis.FakeRedis):
+        """fakeredis leaves the age and the number of deliveries out of XPENDING."""
+
