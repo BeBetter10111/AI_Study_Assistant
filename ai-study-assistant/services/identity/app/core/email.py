@@ -64,7 +64,4 @@ def send_safety_alert_email(to_email: str, child_name: str, category_label: str,
         "(miễn phí, 24/7). Để bảo vệ sự riêng tư của bé, nội dung bé gửi không được lưu lại.\n\n"
         "Bố mẹ hãy dành thời gian hỏi han, lắng nghe bé nhé. Xem chi tiết trong mục Gia đình của ứng dụng."
     )
-    try:
-        _send(message)
-    except Exception:
-        logger.exception("Failed to send safety alert email to %s", to_email)
+    _send(message)
