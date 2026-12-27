@@ -182,10 +182,20 @@ class Relay(_Housekeeping):
                 pass
 
 
-class Consumer:
-    def __init__(self, group: str, sessions: Callable, processed: type, handlers: Dict[str, Handler], client=None):
-        self.group, self.sessions, self.processed = group, sessions, processed
-        self.handlers, self.client = handlers, client
+def retry_wait_ms(attempts: int, first_ms: int = RETRY_IDLE_MS) -> int:
+    """How long an event rests after its n-th failed attempt."""
+    return min(first_ms * 2 ** (attempts - 1), RETRY_MAX_MS)
+
+
+class Consumer(_Housekeeping):
+    """``handlers`` change the given session, which is committed together with the event's id. ``actions`` have an
+    effect outside the database (an e-mail) and run without a transaction: after a crash at the wrong moment such an
+    effect may happen twice, but it is never lost."""
+
+    def __init__(self, group: str, sessions: Callable, processed: type, failed: type,
+                 handlers: Optional[Dict[str, Handler]] = None, actions: Optional[Dict[str, Action]] = None, client=None):
+        self.group, self.sessions, self.processed, self.failed = group, sessions, processed, failed
+        self.handlers, self.actions, self.client = handlers or {}, actions or {}, client
         self.name = uuid.uuid4().hex
 
     async def handle(self, fields: Dict[str, str]) -> None:
