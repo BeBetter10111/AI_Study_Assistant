@@ -71,3 +71,8 @@ async def test_a_mail_server_that_is_down_only_delays_the_mail(app_client, sent,
     await client.aclose()
 
 
+async def test_without_a_mail_server_nothing_is_sent_or_retried(app_client, sent, monkeypatch):
+    monkeypatch.setattr(settings, "smtp_host", "")
+    linked, _ = await _pupils(app_client)
+    await events.safety_mail(_payload(linked["id"]))
+    assert sent == []
