@@ -140,6 +140,11 @@ class Relay(_Housekeeping):
     def wake(self) -> None:
         self._wake.set()
 
+    def _expired(self):
+        # By age, not by when it was published: a replay must not extend an event's life beyond KEEP_PROCESSED.
+        return delete(self.outbox).where(self.outbox.published_at.is_not(None),
+                                         self.outbox.created_at < _now() - KEEP_OUTBOX)
+
     async def publish_once(self) -> int:
         self.client = self.client or redis_client()
         async with self.sessions() as db:
