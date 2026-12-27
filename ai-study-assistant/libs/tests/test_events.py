@@ -250,3 +250,22 @@ async def test_events_redis_lost_can_be_sent_again(env):
     assert {r.id for r in await _rows(sessions, Applied)} == {"seen", "lost"}
 
 
+async def test_only_old_and_finished_rows_are_deleted(env):
+    sessions, client = env
+    now, day = events._now(), timedelta(days=1)
+    old, recent = uuid.uuid4(), uuid.uuid4()
+    async with sessions() as db:
+        db.add_all([
+            Outbox(type="old", payload={}, created_at=now - 15 * day, published_at=now),
+            Outbox(type="recent", payload={}, created_at=now - 13 * day, published_at=now - 13 * day),
+            Outbox(type="unsent", payload={}, created_at=now - 99 * day),
+            Processed(id=old, processed_at=now - 31 * day), Processed(id=recent, processed_at=now - 29 * day),
+            Failed(id=old, type="t", payload={}, error="E", attempts=30, failed_at=now - 99 * day)])
+        await db.commit()
+    await events.Relay(sessions, Outbox, client).purge_hourly()
+    await _consumer(sessions, client, _applying()).purge_hourly()
+    assert {r.type for r in await _rows(sessions, Outbox)} == {"recent", "unsent"}
+    assert [r.id for r in await _rows(sessions, Processed)] == [recent] and len(await _rows(sessions, Failed)) == 1
+    assert events.KEEP_PROCESSED > events.KEEP_OUTBOX          # a replay must meet the ids of what was handled
+
+
