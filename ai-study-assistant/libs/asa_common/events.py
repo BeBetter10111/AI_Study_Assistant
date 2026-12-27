@@ -306,7 +306,8 @@ class Consumer(_Housekeeping):
         await self._retry_pending(retry_idle_ms)
         for _stream, messages in await self.client.xreadgroup(
                 self.group, self.name, {settings.events_stream: ">"}, count=50, block=block_ms) or []:
-            await self._process(messages)
+            for message_id, fields in messages:
+                await self._process(message_id, fields)
 
     async def forever(self) -> None:
         ready = False
