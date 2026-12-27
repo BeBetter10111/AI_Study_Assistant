@@ -45,3 +45,10 @@ async def test_the_mail_goes_to_the_parent_only(app_client, sent):
     assert "Buồn bã" in message.get_content() and "10:00" in message.get_content()
 
 
+async def test_a_mail_server_that_is_down_only_delays_the_mail(app_client, sent, monkeypatch):
+    linked, _ = await _pupils(app_client)
+    monkeypatch.setattr(common._target(), "events_signing_key", "k" * 32)
+    client = redis_for_events()
+    monkeypatch.setattr(events.consumer, "client", client)
+    await client.xadd(common.events_stream, bus.encode(uuid.uuid4(), bus.SAFETY_MAIL, _payload(linked["id"])))
+
