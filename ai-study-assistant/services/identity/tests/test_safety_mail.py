@@ -55,3 +55,19 @@ async def test_a_mail_server_that_is_down_only_delays_the_mail(app_client, sent,
     def refuse(message):
         raise smtplib.SMTPServerDisconnected("down")
 
+    async def handled():
+        async with coredb.async_session() as db:
+            return await db.scalar(select(func.count()).select_from(ProcessedEvent))
+
+    with monkeypatch.context() as down:
+        down.setattr(email, "_send", refuse)
+        await events.consumer.ensure_group()
+        await events.consumer.read_once(block_ms=None)
+    assert sent == [] and await handled() == 0
+    for _ in range(2):
+        await events.consumer.read_once(block_ms=None, retry_idle_ms=0)
+    assert len(sent) == 1 and await handled() == 1
+    await client.flushall()
+    await client.aclose()
+
+
