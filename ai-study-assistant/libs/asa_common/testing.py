@@ -293,3 +293,11 @@ def redis_for_events():
             self._delivered(groupname, messages)
             return messages
 
+        async def xpending_range(self, name, groupname, *args, **options):
+            found = []
+            for entry in await super().xpending_range(name, groupname, *args, **options):
+                count, at = self.deliveries[groupname, entry["message_id"]]
+                found.append({**entry, "times_delivered": count, "time_since_delivered": (time.monotonic() - at) * 1000})
+            return found
+
+    return FakeRedis(decode_responses=True)
