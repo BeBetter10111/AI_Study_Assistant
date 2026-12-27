@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.core import database as coredb
 from app.models import KidActivity, KidProfile, SafetyAlert
+from app.outbox import relay
 
 logger = logging.getLogger(__name__)
 
