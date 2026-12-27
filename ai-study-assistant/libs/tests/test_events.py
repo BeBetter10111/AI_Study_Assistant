@@ -161,3 +161,16 @@ async def test_a_failed_event_rests_before_the_next_attempt(env):
     await _send(sessions, events.Relay(sessions, Outbox, client), user_id="a")
     attempts = []
 
+    async def handler(db, payload):
+        attempts.append(1)
+        raise RuntimeError
+
+    consumer = _consumer(sessions, client, handler)
+    await consumer.ensure_group()
+    await consumer.read_once(block_ms=None)
+    await consumer.read_once(block_ms=None)
+    assert len(attempts) == 1
+    await consumer.read_once(block_ms=None, retry_idle_ms=0)
+    assert len(attempts) == 2
+
+
