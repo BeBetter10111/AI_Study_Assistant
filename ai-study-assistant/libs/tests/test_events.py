@@ -142,3 +142,11 @@ async def _rows(sessions, table):
         return (await db.scalars(select(table))).all()
 
 
+def _applying(broken=()):
+    async def handler(db, payload):
+        if payload["user_id"] in broken:
+            raise KeyError("a private detail")
+        db.add(Applied(id=payload["user_id"]))
+    return handler
+
+
