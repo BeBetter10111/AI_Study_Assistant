@@ -200,3 +200,14 @@ async def test_an_event_that_keeps_failing_is_set_aside_and_holds_nothing_up(env
     assert not await consumer.retry(row.id)
 
 
+async def test_an_event_that_kills_the_process_is_set_aside_without_another_attempt(env, monkeypatch):
+    sessions, client = env
+    monkeypatch.setattr(events, "MAX_ATTEMPTS", 1)
+    await _send(sessions, events.Relay(sessions, Outbox, client), user_id="a")
+    consumer = _consumer(sessions, client, _applying())
+    await consumer.ensure_group()
+    await client.xreadgroup("learning", "dead", {settings.events_stream: ">"})      # delivered, never finished
+    await consumer.read_once(block_ms=None, retry_idle_ms=0)
+    assert [r.error for r in await _rows(sessions, Failed)] == ["Interrupted"] and await _applied(sessions) == 0
+
+
