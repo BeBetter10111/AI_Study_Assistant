@@ -3,7 +3,9 @@
 * The sender adds an outbox row in the SAME transaction as the change it announces (``emit``); ``relay_forever``
   publishes it. A crash in between only delays the event.
 * Delivery is at least once. The receiver records the event id in the same transaction as the handler's changes, so
-  a repeated delivery does nothing. A failing handler leaves the event pending, and it is tried again later.
+  a repeated delivery does nothing. A failing handler leaves the event pending; it is tried again after a growing
+  wait and, after ``MAX_ATTEMPTS`` (about a day), put into ``failed_events`` for a person to look at.
+* Operating it: ``python -m app.events report | retry EVENT_ID | replay --hours N`` in the service's container.
 """
 import asyncio
 import hashlib
