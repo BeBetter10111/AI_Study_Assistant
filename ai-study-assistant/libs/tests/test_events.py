@@ -27,7 +27,7 @@ async def env(tmp_path, monkeypatch):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    client = redis_for_events()
     yield sessions, client
     await client.aclose()
     await engine.dispose()
