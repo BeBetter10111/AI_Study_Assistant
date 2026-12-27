@@ -1,4 +1,5 @@
 """Test doubles shared by the services' test suites. Not used by running services."""
+import os
 import re
 import uuid
 from dataclasses import dataclass, field
